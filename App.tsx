@@ -1,0 +1,1775 @@
+import React, { useState, useEffect, useRef } from "react";
+import { QRCodeScanner } from "./components/qr-code-scanner/QRCodeScanner";
+import {
+  ChatSession,
+  AnalysisEntry,
+  Message,
+  CriteriaConfig,
+  HeatmapAnalysis,
+  SalesScript,
+} from "./types";
+import { ChatWindow } from "./components/chat-window/ChatWindow";
+import { ConnectionInstance } from "./components/sidebar/types";
+import { Dashboard } from "./components/dashboard/Dashboard";
+import { LoadingScreen } from "./components/loading";
+import { MainLayout } from "./components/layout";
+import { whatsappAPI } from "./src/services/whatsapp-api";
+import { Login } from "./pages/login";
+import { Register } from "./pages/register";
+import { ResetPassword } from "./pages/reset-password";
+import { NewPassword } from "./pages/new-password";
+import { WelcomeScreen } from "./pages/welcome";
+import { PaywallScreen } from "./pages/paywall";
+import { useAuth } from "./src/hooks/useAuth";
+import { usePlan } from "./src/hooks/usePlan";
+import { CriteriaConfigComponent } from "./components/criteria-config/CriteriaConfig";
+import { CriteriaOnboardingChoice } from "./components/criteria-onboarding/CriteriaOnboardingChoice";
+import { CriteriaOnboardingWizard } from "./components/criteria-onboarding/CriteriaOnboardingWizard";
+import type { OnboardingMode, CriteriaOnboardingAnswers } from "./components/criteria-onboarding/types";
+import { supabasePersistence } from "./src/services/supabase-persistence";
+import { promptService } from "./src/services/prompt-service";
+import { CreditsPage } from "./pages/credits/CreditsPage";
+import { SettingsPanel } from "./components/settings/SettingsPanel";
+import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
+
+type AuthPage = "login" | "register" | "reset";
+
+// Constantes para localStorage
+const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
+const STORAGE_KEY_CRITERIA = "whatsapp_coach_criteria";
+
+// Limite de conversas para exibir na interface (melhora performance)
+// Exibe apenas as N conversas mais recentes
+const MAX_DISPLAYED_CONVERSATIONS = 50;
+
+/**
+ * Normaliza um JID para garantir consistência e evitar duplicatas
+ * Remove sufixos como :18, converte LIDs para PNs quando possível
+ */
+const normalizeJid = (jid: string | undefined): string => {
+  if (!jid) return "";
+
+  // Remover sufixos como :18 (device ID)
+  let normalized = jid.split(":")[0];
+
+  // Se for grupo, retornar como está
+  if (normalized.includes("@g.us")) {
+    return normalized;
+  }
+
+  // Se for LID, tentar manter como está por enquanto (será normalizado pelo backend)
+  // O backend já envia o JID normalizado via extractBestIdentifier
+  return normalized;
+};
+
+// Funções utilitárias para persistência
+const loadSessionsFromStorage = (): ChatSession[] => {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY_SESSIONS);
+    console.log(
+      "📦 Carregando sessões do localStorage:",
+      stored ? "encontrado" : "vazio",
+    );
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      // Validar estrutura básica
+      if (Array.isArray(parsed)) {
+        // FILTRO CRÍTICO: Remover grupos e status imediatamente ao carregar
+        const filtered = parsed.filter((session: ChatSession) => {
+          // Remover grupos
+          const isGroup =
+            session.contactJid?.includes("@g.us") ||
+            session.id?.includes("@g.us");
+          if (isGroup) {
+            console.log("🧹 Removendo grupo do localStorage:", session.id);
+            return false;
+          }
+
+          // Remover status (pode vir em diferentes formatos: status@broadcast, status@lid, status@, etc)
+          // Conforme documentação do Baileys, status aparecem como status@broadcast
+          const isStatus =
+            session.contactJid?.includes("status@") ||
+            session.id?.includes("status@") ||
+            session.contactJid?.includes("@broadcast") ||
+            session.id?.includes("@broadcast") ||
+            session.contactJid === "status@broadcast" ||
+            session.id === "status@broadcast";
+          if (isStatus) {
+            console.log("🧹 Removendo status do localStorage:", session.id);
+            return false;
+          }
+
+          // FILTRO ADICIONAL: Remover sessões que têm apenas mensagens não suportadas
+          // Essas geralmente são status ou protocolMessages que já foram salvas
+          if (session.messages && session.messages.length > 0) {
+            const allUnsupported = session.messages.every(
+              (msg) =>
+                msg.text === "[Mídia ou mensagem não suportada]" ||
+                msg.text?.trim() === "[Mídia ou mensagem não suportada]",
+            );
+            if (allUnsupported) {
+              console.log(
+                "🧹 Removendo sessão com apenas mensagens não suportadas (possível status):",
+                session.id,
+              );
+              return false;
+            }
+          }
+
+          return true;
+        });
+
+        // Se grupos ou status foram removidos, salvar de volta imediatamente
+        if (filtered.length !== parsed.length) {
+          localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(filtered));
+          const removedCount = parsed.length - filtered.length;
+          console.log(
+            `🧹 ${removedCount} sessão(ões) inválida(s) removida(s) do localStorage (grupos e status)`,
+          );
+        }
+
+        console.log(`📦 ${filtered.length} sessões carregadas do localStorage`);
+        return filtered;
+      }
+    }
+  } catch (error) {
+    console.error("Erro ao carregar sessões do localStorage:", error);
+  }
+  return [];
+};
+
+const saveSessionsToStorage = (sessions: ChatSession[]) => {
+  try {
+    // Filtrar sessões inválidas antes de salvar
+    const validSessions = sessions
+      .filter((session) => {
+        // Remover sessões de status (pode vir em diferentes formatos)
+        if (session.contactJid?.includes("status@")) return false;
+        if (session.id?.includes("status@")) return false;
+        if (session.contactJid?.includes("@broadcast")) return false;
+        if (session.id?.includes("@broadcast")) return false;
+
+        // FILTRO ADICIONAL: Remover sessões que têm apenas mensagens não suportadas
+        // Essas geralmente são status ou protocolMessages
+        if (session.messages && session.messages.length > 0) {
+          const allUnsupported = session.messages.every(
+            (msg) =>
+              msg.text === "[Mídia ou mensagem não suportada]" ||
+              msg.text?.trim() === "[Mídia ou mensagem não suportada]",
+          );
+          if (allUnsupported) {
+            return false;
+          }
+        }
+
+        // FILTRO: Remover conversas de grupo
+        if (session.contactJid?.includes("@g.us")) return false;
+        if (session.id?.includes("@g.us")) return false;
+        if (!session.contactJid || !session.id) return false;
+        return true;
+      })
+      .filter(
+        (session, idx, arr) =>
+          // Remover duplicatas por ID
+          arr.findIndex((s) => s.id === session.id) === idx,
+      );
+
+    // Limitar quantidade de mensagens por sessão para não estourar o localStorage
+    // Reduzido para 100 mensagens por sessão para evitar problemas de quota
+    const sessionsToStore = validSessions.map((session) => ({
+      ...session,
+      messages: session.messages.slice(-100), // Manter últimas 100 mensagens por conversa
+    }));
+    localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessionsToStore));
+    console.log(
+      `💾 ${sessionsToStore.length} sessões válidas salvas no localStorage (${sessions.length - sessionsToStore.length} filtradas)`,
+    );
+  } catch (error) {
+    console.error("Erro ao salvar sessões no localStorage:", error);
+    // Se der erro de quota, tentar salvar com menos mensagens
+    try {
+      const validSessions = sessions
+        .filter((session) => {
+          // Remover sessões de status (pode vir em diferentes formatos)
+          if (session.contactJid?.includes("status@")) return false;
+          if (session.id?.includes("status@")) return false;
+          if (session.contactJid?.includes("@broadcast")) return false;
+          if (session.id?.includes("@broadcast")) return false;
+          // FILTRO: Remover conversas de grupo
+          if (session.contactJid?.includes("@g.us")) return false;
+          if (session.id?.includes("@g.us")) return false;
+          if (!session.contactJid || !session.id) return false;
+          return true;
+        })
+        .filter(
+          (session, idx, arr) =>
+            arr.findIndex((s) => s.id === session.id) === idx,
+        );
+
+      // Redução ainda mais agressiva em caso de erro de quota
+      const minimalSessions = validSessions.map((session) => ({
+        ...session,
+        messages: session.messages.slice(-50), // Apenas últimas 50 mensagens
+        analysisHistory: session.analysisHistory.slice(-5), // Apenas últimas 5 análises
+        heatmapHistory: session.heatmapHistory?.slice(-3), // Apenas últimos 3 heatmaps
+        salesScriptHistory: session.salesScriptHistory?.slice(-3), // Apenas últimos 3 scripts
+      }));
+      localStorage.setItem(
+        STORAGE_KEY_SESSIONS,
+        JSON.stringify(minimalSessions),
+      );
+    } catch {
+      console.error(
+        "Não foi possível salvar sessões mesmo com dados reduzidos",
+      );
+    }
+  }
+};
+
+const loadCriteriaFromStorage = (): Map<string, CriteriaConfig> => {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY_CRITERIA);
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      return new Map(Object.entries(parsed));
+    }
+  } catch (error) {
+    console.error("Erro ao carregar critérios do localStorage:", error);
+  }
+  return new Map();
+};
+
+const saveCriteriaToStorage = (criteria: Map<string, CriteriaConfig>) => {
+  try {
+    const obj = Object.fromEntries(criteria);
+    localStorage.setItem(STORAGE_KEY_CRITERIA, JSON.stringify(obj));
+  } catch (error) {
+    console.error("Erro ao salvar critérios no localStorage:", error);
+  }
+};
+
+const App: React.FC = () => {
+  const {
+    user,
+    loading: authLoading,
+    error: authError,
+    isRecoveryMode,
+    signIn,
+    signUp,
+    signOut,
+    resetPassword,
+    updatePassword,
+    clearError,
+    clearRecoveryMode,
+  } = useAuth();
+  const { plan, loading: planLoading, refresh: refreshPlan, canAnalyze } = usePlan(user?.id);
+  const [authPage, setAuthPage] = useState<AuthPage>(() => {
+    const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
+    return params.get("subscription") === "success" ? "register" : "login";
+  });
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [showQRScanner, setShowQRScanner] = useState(false);
+  const [isConnected, setIsConnected] = useState(false);
+  const [connections, setConnections] = useState<ConnectionInstance[]>([]);
+  const [currentView, setCurrentView] = useState<
+    "chats" | "dashboard" | "settings"
+  >("chats");
+  const [settingsSubView, setSettingsSubView] = useState<"main" | "credits">("main");
+  const [instanceCriteria, setInstanceCriteria] = useState<
+    Map<string, CriteriaConfig>
+  >(new Map());
+  const instanceCriteriaRef = useRef(instanceCriteria);
+  instanceCriteriaRef.current = instanceCriteria;
+
+  const [historyLoadingByInstance, setHistoryLoadingByInstance] = useState<Record<string, boolean>>({});
+  const [instanceIdsWithSessions, setInstanceIdsWithSessions] = useState<Set<string>>(new Set());
+  /** ID da sessão cujas mensagens estão sendo carregadas (paginação sob demanda) */
+  const [messagesLoadingSessionId, setMessagesLoadingSessionId] = useState<string | null>(null);
+
+  // Estado para controlar carregamento inicial das conexões
+  const [loadingConnections, setLoadingConnections] = useState(true);
+  // Flag para indicar se já carregou do localStorage
+  const [hasLoadedFromStorage, setHasLoadedFromStorage] = useState(false);
+  // Controla exibição do modal de critérios após primeira conexão
+  const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
+  // Fluxo onboarding: choice (Rápido/Completo) ou wizard; opção "texto livre" abre CriteriaConfigComponent
+  const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
+  const [onboardingMode, setOnboardingMode] = useState<OnboardingMode>("full");
+  const [showTextCriteriaEditor, setShowTextCriteriaEditor] = useState(false);
+  // ID da instância que acabou de conectar (para associar critérios)
+  const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
+
+  /** Busca fotos de perfil em lote para sessões que têm contactJid mas não têm profilePicture (ex.: carregadas do Supabase ou do histórico). */
+  const fillMissingProfilePictures = (sessionsToFill: ChatSession[]) => {
+    const needPhoto = sessionsToFill.filter(
+      (s) =>
+        s.contactJid &&
+        !s.contactJid.includes("@g.us") &&
+        !s.contactJid.includes("status@") &&
+        !s.contactJid.includes("@broadcast") &&
+        !s.profilePicture?.trim(),
+    );
+    if (needPhoto.length === 0) return;
+    const byInstance = new Map<string, string[]>();
+    for (const s of needPhoto) {
+      const dash = s.id.lastIndexOf("-");
+      if (dash <= 0) continue;
+      const instId = s.id.substring(0, dash);
+      if (!byInstance.has(instId)) byInstance.set(instId, []);
+      byInstance.get(instId)!.push(s.contactJid!);
+    }
+    (async () => {
+      const updates = new Map<string, string>();
+      for (const [instId, jids] of byInstance) {
+        const uniqueJids = [...new Set(jids)];
+        const batchSize = 25;
+        for (let i = 0; i < uniqueJids.length; i += batchSize) {
+          const chunk = uniqueJids.slice(i, i + batchSize);
+          const result = await whatsappAPI.getProfilePictures(instId, chunk);
+          for (const [jid, url] of Object.entries(result)) {
+            if (url) updates.set(jid, url);
+          }
+        }
+      }
+      if (updates.size === 0) return;
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (!s.contactJid) return s;
+          const url = updates.get(s.contactJid);
+          if (url) return { ...s, profilePicture: url };
+          return s;
+        }),
+      );
+    })();
+  };
+
+  // Vincular assinatura pendente (quem pagou antes de cadastrar)
+  useEffect(() => {
+    if (!user?.email) return;
+    const run = async () => {
+      try {
+        const claimed = await claimPendingSubscription();
+        if (claimed) refreshPlan();
+      } catch {
+        // silencioso
+      }
+    };
+    run();
+  }, [user?.email]);
+
+  // Redirecionar para checkout quando vier da LP com params (usuário já logado)
+  useEffect(() => {
+    if (!user || loadingConnections) return;
+    const params = new URLSearchParams(window.location.search);
+    const checkout = params.get("checkout");
+    const channelsParam = params.get("channels");
+    const leadsParam = params.get("leads");
+    if (checkout !== "1" || !channelsParam || !leadsParam) return;
+
+    const channels = parseInt(channelsParam, 10);
+    const leads = parseInt(leadsParam, 10);
+    if (isNaN(channels) || isNaN(leads) || channels < 1 || channels > 10 || leads < 50 || leads > 1000) return;
+
+    const run = async () => {
+      try {
+        const result = await createCheckout(channels, leads);
+        if (result?.initPoint) {
+          window.history.replaceState({}, "", window.location.pathname);
+          window.location.href = result.initPoint;
+        }
+      } catch (err) {
+        console.error("Erro checkout:", err);
+      }
+    };
+    run();
+  }, [user, loadingConnections]);
+
+  // Ao logar: usar cache (localStorage) e critérios do Supabase; conversas vêm sempre do WhatsApp (fetchHistory)
+  useEffect(() => {
+    if (user && !hasLoadedFromStorage) {
+      const loadInitial = async () => {
+        // 1) Cache: carregar sessões do localStorage para exibir imediatamente (evita tela vazia no reload)
+        const cached = loadSessionsFromStorage();
+        if (cached.length > 0) {
+          setSessions(cached);
+          console.log(`📦 ${cached.length} sessões do cache (localStorage)`);
+          fillMissingProfilePictures(cached);
+        }
+
+        // 2) Critérios e prompt global do Supabase (não carregamos conversas do Supabase)
+        try {
+          const [storedCriteria, promptRes] = await Promise.all([
+            supabasePersistence.getCriteria(user.id),
+            promptService.getCriteria(user.id),
+          ]);
+
+          if (storedCriteria.size > 0) {
+            setInstanceCriteria(storedCriteria);
+          }
+
+          // Aplicar prompt global às sessões em cache
+          const globalPrompt = promptRes.data?.generated_prompt?.trim();
+          if (globalPrompt && cached.length > 0) {
+            setSessions((prev) =>
+              prev.map((s) => ({
+                ...s,
+                customPrompt: s.customPrompt?.trim() || globalPrompt,
+              })),
+            );
+          }
+        } catch (err) {
+          console.error("Erro ao carregar critérios do Supabase:", err);
+        }
+
+        setHasLoadedFromStorage(true);
+      };
+
+      loadInitial();
+    }
+  }, [user, hasLoadedFromStorage]);
+
+  // Mensagens vêm apenas do WhatsApp (historyBatch); não carregamos conversas/mensagens do Supabase
+
+  // Ao abrir Ajustes, recarregar critérios do Supabase para exibir o que está salvo (evita tela vazia após refresh)
+  useEffect(() => {
+    if (!user || currentView !== "settings") return;
+    const loadCriteriaForSettings = async () => {
+      const stored = await supabasePersistence.getCriteria(user.id);
+      if (stored.size > 0) setInstanceCriteria(stored);
+    };
+    loadCriteriaForSettings();
+  }, [user, currentView]);
+
+  // Persistir sessões apenas no localStorage (cache); conversas/mensagens não vão para o Supabase
+  useEffect(() => {
+    if (!hasLoadedFromStorage || !user) return;
+
+    const timeoutId = setTimeout(() => {
+      saveSessionsToStorage(sessions);
+    }, 2000);
+
+    return () => clearTimeout(timeoutId);
+  }, [sessions, hasLoadedFromStorage, user]);
+
+  // Conectar WebSocket e carregar instâncias ao fazer login
+  useEffect(() => {
+    if (!user) return;
+
+    console.log("🔄 useEffect de conexões iniciado - user:", user.email);
+
+    const initializeConnections = async () => {
+      setLoadingConnections(true);
+      try {
+        console.log("🔌 Conectando WebSocket...");
+        whatsappAPI.connect();
+
+        // Tentar restaurar sessão automaticamente
+        const restoredInstance = await whatsappAPI.autoRestoreSession();
+
+        if (restoredInstance) {
+          console.log(
+            "✅ Sessão restaurada automaticamente:",
+            restoredInstance.id,
+          );
+        }
+
+        // Carregar todas as instâncias (incluindo a restaurada)
+        const instances = await loadInstances();
+        console.log("📱 Instâncias carregadas:", instances.length);
+
+        // Backend retornou 0 instâncias: pode ser reconexão (troca de aba). Não limpar se o usuário tem instâncias no Supabase.
+        if (instances.length === 0) {
+          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          if (userSavedInstances && userSavedInstances.length > 0) {
+            // Usuário já tinha conexão; manter na tela de chat e reconsultar em seguida (evita cair na Welcome ao trocar de aba)
+            setIsConnected(true);
+            setConnections(
+              userSavedInstances.map((r: { instance_id: string; name?: string }) => ({
+                id: r.instance_id,
+                name: (r as { name?: string }).name || r.instance_id,
+                status: "connecting" as const,
+                connectedAt: undefined,
+                phoneNumber: undefined,
+              }))
+            );
+            // Recarregar critérios do Supabase para Ajustes exibir o que está salvo
+            const storedCriteria = await supabasePersistence.getCriteria(user.id);
+            if (storedCriteria.size > 0) setInstanceCriteria(storedCriteria);
+            const retry = () => loadInstances();
+            setTimeout(retry, 1000);
+            setTimeout(retry, 3000);
+            console.log("📱 Backend sem instâncias no momento; mantendo chat e reconsultando (troca de aba?)");
+          } else {
+            setSessions([]);
+            setInstanceCriteria(new Map());
+            supabasePersistence.deleteAllConversations(user.id).catch(() => {});
+            supabasePersistence.removeAllInstances(user.id).catch(() => {});
+            console.log("🧹 Startup: nenhuma instância no backend, dados limpos");
+          }
+        } else {
+          // Usuário já tinha WhatsApp conectado (Supabase): ir direto pro chat mesmo se status ainda for "connecting"
+          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          const savedInstanceIds = new Set((userSavedInstances || []).map((r: { instance_id: string }) => r.instance_id));
+          const backendIds = new Set(instances.map((i) => i.id));
+          const hasMatchingInstance = [...savedInstanceIds].some((id) => backendIds.has(id));
+          const hasActiveAlready = instances.some((c) => c.status === "active");
+          if (hasMatchingInstance && !hasActiveAlready) {
+            setIsConnected(true);
+            console.log("📱 Usuário já tinha instância salva; indo para o chat (conexão pode estar reconectando)");
+          }
+
+          // Remover sessões de instâncias que não existem mais
+          const activeIds = new Set(instances.map((i) => i.id));
+          setSessions((prev) => {
+            const cleaned = prev.filter((s) => {
+              const instId = s.id.substring(0, s.id.lastIndexOf("-"));
+              return activeIds.has(instId);
+            });
+            if (cleaned.length !== prev.length) {
+              console.log(
+                `🧹 Startup: removidas ${prev.length - cleaned.length} sessão(ões) de instâncias antigas`,
+              );
+            }
+            return cleaned;
+          });
+
+          // Sempre puxar conversas e mensagens do WhatsApp ao iniciar sessão (só quando instância já está "active")
+          // Se estiver "connecting", o histórico será pedido ao receber instance_connected
+          const HISTORY_COUNT = 200;
+          for (const inst of instances) {
+            if (inst.status !== "active") continue;
+            const requestHistory = () => {
+              console.log("📥 Solicitando histórico do WhatsApp para instância:", inst.id);
+              whatsappAPI.fetchHistory(inst.id, HISTORY_COUNT).catch((err) => {
+                if (import.meta.env.DEV) console.error("Erro ao buscar histórico:", inst.id, err);
+              });
+            };
+            requestHistory();
+            setTimeout(requestHistory, 8000);
+          }
+
+          // Se ainda há instâncias "connecting", reconsultar em 2s e 5s para atualizar quando ficar "connected"
+          const anyConnecting = instances.some((c) => c.status === "connecting");
+          if (anyConnecting) {
+            const retry = () => loadInstances();
+            setTimeout(retry, 2000);
+            setTimeout(retry, 5000);
+          }
+        }
+      } catch (error) {
+        console.error("Erro ao inicializar conexões:", error);
+      } finally {
+        setLoadingConnections(false);
+      }
+    };
+
+    initializeConnections();
+
+    const handleMessage = (data: { instanceId: string; message: any }) => {
+      console.log("📨 App.tsx recebeu mensagem:", data);
+      const { instanceId, message } = data;
+
+      // Extrair JIDs antes de qualquer processamento
+      const fromJid = message.from || "";
+      const toJid = message.to || "";
+
+      // #region agent log
+      fetch(
+        "http://127.0.0.1:7244/ingest/4c588078-cb72-4b05-91b7-3d96536f9ac0",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            location: "App.tsx:519",
+            message: "Mensagem recebida no frontend",
+            data: {
+              fromJid,
+              toJid,
+              contactName: message.contactName,
+              body: message.body?.substring(0, 50),
+              isFromMe: message.isFromMe,
+            },
+            timestamp: Date.now(),
+            sessionId: "debug-session",
+            runId: "run1",
+            hypothesisId: "F",
+          }),
+        },
+      ).catch(() => {});
+      // #endregion
+
+      // FILTRO CRÍTICO: Ignorar mensagens de status ANTES de processar
+      // Status pode aparecer em from, to, ou ambos
+      if (
+        fromJid.includes("status@") ||
+        toJid.includes("status@") ||
+        fromJid.includes("@broadcast") ||
+        toJid.includes("@broadcast")
+      ) {
+        console.log("🚫 Ignorando mensagem de status:", { fromJid, toJid });
+        // #region agent log
+        fetch(
+          "http://127.0.0.1:7244/ingest/4c588078-cb72-4b05-91b7-3d96536f9ac0",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              location: "App.tsx:540",
+              message: "STATUS FILTRADO no frontend",
+              data: { fromJid, toJid },
+              timestamp: Date.now(),
+              sessionId: "debug-session",
+              runId: "run1",
+              hypothesisId: "F",
+            }),
+          },
+        ).catch(() => {});
+        // #endregion
+        return;
+      }
+
+      // FILTRO: Ignorar mensagens de grupo (não exibir conversas de grupo)
+      if (fromJid.includes("@g.us") || toJid.includes("@g.us")) {
+        console.log("🚫 Ignorando mensagem de grupo:", { fromJid, toJid });
+        return;
+      }
+
+      const contactName = message.contactName || message.from.split("@")[0];
+      const isFromMe = message.isFromMe || false;
+      const sender: "client" | "agent" = isFromMe ? "agent" : "client";
+      const clientJid = isFromMe ? message.to : message.from;
+
+      // Verificação adicional de segurança
+      if (
+        !clientJid ||
+        clientJid.includes("status@") ||
+        clientJid.includes("@broadcast") ||
+        clientJid.includes("@g.us")
+      ) {
+        console.log("🚫 Ignorando mensagem inválida:", {
+          clientJid,
+          fromJid,
+          toJid,
+        });
+        return;
+      }
+
+      // Normalizar clientJid para evitar duplicatas por variações (LID vs PN, :18, etc)
+      const normalizedClientJid = normalizeJid(clientJid);
+      const sessionId = `${instanceId}-${normalizedClientJid}`;
+      const messageTimestamp = message.timestamp; // timestamp em milissegundos
+      const isHistorical = message.isHistorical || false;
+
+      console.log(
+        `📨 Processando mensagem para sessão ${sessionId}:`,
+        message.body?.substring(0, 50),
+      );
+
+      setSessions((prev) => {
+        // Verificar duplicatas antes de processar
+        const duplicateIds = prev
+          .filter((s, idx) => prev.findIndex((p) => p.id === s.id) !== idx)
+          .map((s) => s.id);
+
+        let session = prev.find((s) => s.id === sessionId);
+
+        // VERIFICAÇÃO ADICIONAL: Procurar sessão existente pelo contactJid normalizado E instanceId
+        // Isso evita duplicatas quando o mesmo contato tem JIDs diferentes (LID vs PN)
+        // IMPORTANTE: Só consolidar se for a mesma instância
+        // Também verificar sessões com formato simplificado (instanceId perdido)
+        if (!session) {
+          const existingSessionByContact = prev.find((s) => {
+            if (!s.contactJid) return false;
+            const normalizedExisting = normalizeJid(s.contactJid);
+            if (normalizedExisting !== normalizedClientJid) return false;
+
+            // Verificar se é a mesma instância
+            const existingInstanceId = s.id.split("-")[0];
+            const existingSessionIdParts = s.id.split("-");
+
+            // Caso 1: Mesma instância (exato)
+            if (existingInstanceId === instanceId) return true;
+
+            // Caso 2: Sessão antiga com formato simplificado ("instance") e nova com formato completo
+            // Se a sessão existente tem apenas "instance" e a nova tem o instanceId completo,
+            // verificar se o contactJid é o mesmo (mesmo contato, mesma instância, formato diferente)
+            if (
+              existingInstanceId === "instance" &&
+              instanceId.startsWith("instance-")
+            ) {
+              // Verificar se o contactJid normalizado é o mesmo
+              return true; // Mesmo contato, provavelmente mesma instância (formato antigo)
+            }
+
+            return false;
+          });
+
+          if (existingSessionByContact) {
+            console.log(
+              `⚠️ Duplicata detectada: sessão existente ${existingSessionByContact.id} para o mesmo contato ${normalizedClientJid} na instância ${instanceId}`,
+            );
+            // Usar a sessão existente e atualizar o contactJid para o normalizado
+            session = existingSessionByContact;
+            session.contactJid = normalizedClientJid;
+            // Atualizar o ID da sessão para o normalizado
+            session.id = sessionId;
+
+            // IMPORTANTE: Atualizar prev para refletir a mudança de ID
+            // Isso garante que quando a mensagem for adicionada, a sessão será encontrada pelo novo ID
+            prev = prev.map((s) => {
+              if (s.id === existingSessionByContact.id) {
+                return {
+                  ...s,
+                  id: sessionId,
+                  contactJid: normalizedClientJid,
+                };
+              }
+              return s;
+            });
+          }
+        }
+
+        // Criar nova mensagem
+        const newMessage: Message = {
+          id: message.id,
+          sender: sender,
+          text: message.body,
+          timestamp: new Date(messageTimestamp).toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          contactName: contactName,
+          rawTimestamp: messageTimestamp, // Guardar timestamp original para ordenação
+          ...(message.mediaType && { mediaType: message.mediaType }),
+        };
+
+        if (!session) {
+          // VERIFICAÇÃO FINAL: Garantir que não estamos criando sessão para grupo
+          // Mesmo que tenha passado pelos filtros anteriores, verificar novamente aqui
+          if (clientJid?.includes("@g.us") || sessionId.includes("@g.us")) {
+            console.log("⚠️ Tentativa de criar sessão para grupo bloqueada:", {
+              clientJid,
+              sessionId,
+            });
+            return prev; // Não criar sessão para grupo
+          }
+
+          let instanceCriteriaConfig: CriteriaConfig | undefined;
+          for (const [instId, criteria] of instanceCriteriaRef.current.entries()) {
+            if (sessionId.startsWith(instId + "-")) {
+              instanceCriteriaConfig = criteria;
+              break;
+            }
+          }
+
+          // Criar sessão com a primeira mensagem
+          session = {
+            id: sessionId,
+            contactName: contactName,
+            lastMessage: message.body,
+            timestamp: new Date(messageTimestamp).toLocaleTimeString("pt-BR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            }),
+            lastMessageTimestamp: messageTimestamp,
+            messages: [newMessage],
+            analysisHistory: [],
+            criteriaConfig: instanceCriteriaConfig,
+            contactJid: normalizedClientJid,
+            profilePicture: undefined,
+          };
+
+          // Buscar foto de perfil assincronamente
+          whatsappAPI
+            .getProfilePicture(instanceId, normalizedClientJid)
+            .then((profilePic) => {
+              if (profilePic) {
+                setSessions((prevSessions) =>
+                  prevSessions.map((s) =>
+                    s.id === sessionId
+                      ? { ...s, profilePicture: profilePic }
+                      : s,
+                  ),
+                );
+              }
+            })
+            .catch((err) =>
+              console.error("Erro ao buscar foto de perfil:", err),
+            );
+
+          // Verificar se já existe sessão com mesmo ID antes de adicionar
+          const existingSession = prev.find((s) => s.id === sessionId);
+
+          if (existingSession) {
+            return prev; // Não adicionar duplicata
+          }
+
+          // Adicionar nova sessão e ordenar por última mensagem (mais recente primeiro)
+          const updatedSessions = [...prev, session].sort((a, b) => {
+            const aTime = a.lastMessageTimestamp || 0;
+            const bTime = b.lastMessageTimestamp || 0;
+            return bTime - aTime; // Ordem decrescente (mais recente primeiro)
+          });
+
+          return updatedSessions;
+        }
+
+        // Verificar se mensagem já existe
+        const messageExists = session.messages.some((m) => m.id === message.id);
+        if (messageExists) return prev;
+
+        // VERIFICAÇÃO FINAL DE SEGURANÇA: Garantir que não estamos adicionando mensagem de status
+        // Mesmo que tenha passado pelos filtros anteriores, verificar novamente aqui
+        if (
+          clientJid?.includes("status@") ||
+          clientJid?.includes("@broadcast") ||
+          fromJid.includes("status@") ||
+          toJid.includes("status@") ||
+          fromJid.includes("@broadcast") ||
+          toJid.includes("@broadcast") ||
+          sessionId.includes("status@") ||
+          sessionId.includes("@broadcast")
+        ) {
+          console.log(
+            "🚫 Tentativa de adicionar mensagem de status bloqueada:",
+            {
+              clientJid,
+              fromJid,
+              toJid,
+              sessionId,
+            },
+          );
+          return prev; // Não adicionar mensagem de status
+        }
+
+        // Atualizar sessão existente
+        const updatedSessions = prev.map((s) => {
+          if (s.id === sessionId) {
+            // Adicionar mensagem e ordenar por timestamp
+            const updatedMessages = [...s.messages, newMessage].sort((a, b) => {
+              const aTime = a.rawTimestamp || 0;
+              const bTime = b.rawTimestamp || 0;
+              return aTime - bTime;
+            });
+
+            // Encontrar a mensagem mais recente para atualizar lastMessage
+            const latestMessage = updatedMessages[updatedMessages.length - 1];
+            const latestTimestamp =
+              latestMessage.rawTimestamp || messageTimestamp;
+
+            // Atualizar nome do contato se recebemos um nome melhor (não numérico)
+            const currentNameIsNumeric = /^\+?\d[\d\s\-()]+$/.test(
+              s.contactName,
+            );
+            const newNameIsNumeric = /^\+?\d[\d\s\-()]+$/.test(contactName);
+            const shouldUpdateName = currentNameIsNumeric && !newNameIsNumeric;
+
+            return {
+              ...s,
+              messages: updatedMessages,
+              lastMessage: latestMessage.text,
+              timestamp: new Date(latestTimestamp).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              lastMessageTimestamp: latestTimestamp,
+              ...(shouldUpdateName && { contactName: contactName }),
+            };
+          }
+          return s;
+        });
+
+        // Remover duplicatas antes de ordenar
+        const uniqueSessions = updatedSessions.filter(
+          (s, idx, arr) => arr.findIndex((sess) => sess.id === s.id) === idx,
+        );
+
+        // Ordenar sessões por última mensagem (mais recente primeiro)
+        const sortedSessions = uniqueSessions.sort((a, b) => {
+          const aTime = a.lastMessageTimestamp || 0;
+          const bTime = b.lastMessageTimestamp || 0;
+          return bTime - aTime;
+        });
+
+        return sortedSessions;
+      });
+    };
+
+    const handleInstanceConnected = (data: { instanceId?: string }) => {
+      loadInstances();
+      // Quando a instância fica conectada, solicitar histórico (evita erro "não conectada" ao abrir antes do socket estar pronto)
+      if (data?.instanceId) {
+        console.log("📥 Instância conectada; solicitando histórico:", data.instanceId);
+        whatsappAPI.fetchHistory(data.instanceId, 200).catch((err) => {
+          if (import.meta.env.DEV) console.error("Erro ao buscar histórico:", data.instanceId, err);
+        });
+      }
+    };
+    const handleInstanceDisconnected = () => {
+      loadInstances();
+      setSessions([]);
+      setInstanceCriteria(new Map());
+      if (user) {
+        supabasePersistence.deleteAllConversations(user.id).catch(() => {});
+        supabasePersistence.removeAllInstances(user.id).catch(() => {});
+      }
+      console.log("🧹 Dados limpos por desconexão de instância");
+    };
+
+    const handleHistoryBatch = (data: {
+      instanceId: string;
+      batches: Array<{
+        sessionId: string;
+        contactName: string;
+        contactJid: string;
+        messages: Array<{
+          id: string;
+          body: string;
+          timestamp: number;
+          contactName?: string;
+          isFromMe?: boolean;
+        }>;
+      }>;
+    }) => {
+      const { instanceId, batches } = data;
+      if (!batches?.length) return;
+
+      setInstanceIdsWithSessions((prev) => new Set(prev).add(instanceId));
+
+      setSessions((prev) => {
+        const byId = new Map<string, ChatSession>(prev.map((s) => [s.id, { ...s }]));
+        for (const batch of batches) {
+          const sessionId = batch.sessionId;
+          const contactName = batch.contactName || "Contato";
+          const messages: Message[] = batch.messages.map((m) => {
+            const msg = m as { mediaType?: Message["mediaType"] };
+            return {
+              id: m.id,
+              sender: (m.isFromMe ? "agent" : "client") as "agent" | "client",
+              text: m.body,
+              timestamp: new Date(m.timestamp).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+              }),
+              contactName: m.contactName || contactName,
+              rawTimestamp: m.timestamp,
+              ...(msg.mediaType && { mediaType: msg.mediaType }),
+            };
+          }).sort((a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0));
+
+          const existing = byId.get(sessionId);
+          if (existing) {
+            const mergedIds = new Set(existing.messages.map((x) => x.id));
+            for (const msg of messages) {
+              if (!mergedIds.has(msg.id)) {
+                existing.messages.push(msg);
+                mergedIds.add(msg.id);
+              }
+            }
+            existing.messages.sort((a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0));
+            const last = existing.messages[existing.messages.length - 1];
+            existing.lastMessage = last?.text ?? existing.lastMessage;
+            existing.lastMessageTimestamp = last?.rawTimestamp ?? existing.lastMessageTimestamp;
+            existing.timestamp = last
+              ? new Date(last.rawTimestamp || 0).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+              : existing.timestamp;
+          } else {
+            let criteriaConfig: CriteriaConfig | undefined;
+            for (const [instId, criteria] of instanceCriteriaRef.current.entries()) {
+              if (sessionId.startsWith(instId + "-")) {
+                criteriaConfig = criteria;
+                break;
+              }
+            }
+            const last = messages[messages.length - 1];
+            byId.set(sessionId, {
+              id: sessionId,
+              contactName,
+              lastMessage: last?.text ?? "",
+              timestamp: last
+                ? new Date(last.rawTimestamp || 0).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+                : "",
+              lastMessageTimestamp: last?.rawTimestamp ?? 0,
+              messages,
+              analysisHistory: [],
+              criteriaConfig,
+              contactJid: batch.contactJid,
+              profilePicture: undefined,
+            });
+          }
+        }
+        const next = Array.from(byId.values()).sort(
+          (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
+        );
+        fillMissingProfilePictures(next);
+        return next;
+      });
+      console.log(`📚 Histórico aplicado: ${batches.length} conversas`);
+    };
+
+    whatsappAPI.on("message", handleMessage);
+    whatsappAPI.on("historyBatch", handleHistoryBatch);
+    whatsappAPI.on("instance_connected", handleInstanceConnected);
+    whatsappAPI.on("instance_disconnected", handleInstanceDisconnected);
+
+    const handleHistorySyncStarted = (data: { instanceId: string }) => {
+      setHistoryLoadingByInstance((prev) => ({ ...prev, [data.instanceId]: true }));
+    };
+    const handleHistorySyncComplete = (data: { instanceId: string }) => {
+      setHistoryLoadingByInstance((prev) => ({ ...prev, [data.instanceId]: false }));
+    };
+    whatsappAPI.on("historySyncStarted", handleHistorySyncStarted);
+    whatsappAPI.on("historySyncComplete", handleHistorySyncComplete);
+
+    return () => {
+      whatsappAPI.off("message", handleMessage);
+      whatsappAPI.off("historyBatch", handleHistoryBatch);
+      whatsappAPI.off("instance_connected", handleInstanceConnected);
+      whatsappAPI.off("instance_disconnected", handleInstanceDisconnected);
+      whatsappAPI.off("historySyncStarted", handleHistorySyncStarted);
+      whatsappAPI.off("historySyncComplete", handleHistorySyncComplete);
+    };
+    // Dependência por user?.id evita re-inicializar ao trocar de aba (auth pode emitir novo objeto user com mesmo id)
+  }, [user?.id]);
+
+  // Ao voltar para a aba: apenas atualizar lista de instâncias (sem reconectar nem loading)
+  useEffect(() => {
+    if (!user?.id) return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        loadInstances();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [user?.id]);
+
+  // Aplicar critérios da instância quando atualizados
+  useEffect(() => {
+    if (instanceCriteria.size === 0) return;
+
+    setSessions((prev) => {
+      let hasChanges = false;
+      const updated = prev.map((session) => {
+        if (!session.criteriaConfig) {
+          for (const [instanceId, criteria] of instanceCriteria.entries()) {
+            if (session.id.startsWith(instanceId + "-")) {
+              hasChanges = true;
+              return { ...session, criteriaConfig: criteria };
+            }
+          }
+        }
+        return session;
+      });
+      return hasChanges ? updated : prev;
+    });
+  }, [instanceCriteria]);
+
+  const loadInstances = async (): Promise<ConnectionInstance[]> => {
+    try {
+      const instances = await whatsappAPI.getInstances();
+      const backendConnections: ConnectionInstance[] = instances.map(
+        (inst) => ({
+          id: inst.id,
+          name: inst.name,
+          status:
+            inst.status === "connected"
+              ? "active"
+              : inst.status === "connecting" || inst.status === "qr_ready"
+                ? "connecting"
+                : "inactive",
+          connectedAt: inst.connectedAt
+            ? new Date(inst.connectedAt).toLocaleString("pt-BR")
+            : undefined,
+          phoneNumber: inst.phoneNumber,
+        }),
+      );
+      const backendIds = new Set(backendConnections.map((c) => c.id));
+      let merged: ConnectionInstance[] = [...backendConnections];
+
+      // Incluir instâncias salvas no Supabase que o backend não tem (ex.: servidor reiniciou)
+      if (user?.id) {
+        const userSavedInstances = await supabasePersistence.getInstances(user.id);
+        for (const r of userSavedInstances || []) {
+          const row = r as { instance_id: string; name?: string };
+          const id = row.instance_id;
+          if (!backendIds.has(id)) {
+            merged.push({
+              id,
+              name: row.name || id,
+              status: "connecting",
+              connectedAt: undefined,
+              phoneNumber: undefined,
+            });
+          }
+        }
+      }
+
+      setConnections(merged);
+      setIsConnected(merged.some((c) => c.status === "active"));
+      return merged;
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error("Erro ao carregar instâncias:", error);
+      }
+      // Em caso de erro na API, tentar exibir ao menos o que está no Supabase
+      if (user?.id) {
+        try {
+          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          if (userSavedInstances?.length > 0) {
+            const fallback: ConnectionInstance[] = userSavedInstances.map(
+              (r: { instance_id: string; name?: string }) => ({
+                id: r.instance_id,
+                name: r.name || r.instance_id,
+                status: "connecting" as const,
+                connectedAt: undefined,
+                phoneNumber: undefined,
+              }),
+            );
+            setConnections(fallback);
+            setIsConnected(false);
+            return fallback;
+          }
+        } catch {
+          // ignora
+        }
+      }
+      return [];
+    }
+  };
+
+  const handleLogout = async () => {
+    setSessions([]);
+    setInstanceCriteria(new Map());
+    setConnections([]);
+    setIsConnected(false);
+    setHasLoadedFromStorage(false);
+    await signOut();
+  };
+
+  const handleConnectWhatsApp = async (instanceId?: string) => {
+    try {
+      setShowQRScanner(false);
+
+      const instances = await loadInstances();
+      const activeInstanceIds = new Set(instances.map((i) => i.id));
+
+      // Limpar sessões de instâncias que não estão mais ativas
+      setSessions((prev) =>
+        prev.filter((s) => {
+          const sessInstId = s.id.substring(0, s.id.lastIndexOf("-"));
+          return activeInstanceIds.has(sessInstId);
+        }),
+      );
+
+      // Salvar instância no Supabase
+      if (user && instanceId) {
+        const inst = instances.find((i) => i.id === instanceId);
+        supabasePersistence.saveInstance(
+          user.id, instanceId, inst?.name || instanceId, inst?.phoneNumber,
+        ).catch(() => {});
+      }
+
+      setIsConnected(true);
+
+      if (instanceId) {
+        setNewConnectedInstanceId(instanceId);
+      }
+
+      setTimeout(async () => {
+        const targetId = instanceId || instances[0]?.id;
+        if (targetId && !instanceCriteria.has(targetId)) {
+          const hasSaved = user && (await supabasePersistence.hasSavedCriteria(user.id));
+          if (hasSaved) {
+            const criteriaMap = await supabasePersistence.getCriteria(user!.id);
+            if (criteriaMap.size > 0) {
+              setInstanceCriteria(criteriaMap);
+            }
+          } else {
+            setShowCriteriaSetup(true);
+          }
+        }
+      }, 3000);
+    } catch (error) {
+      console.error("Erro ao conectar:", error);
+    }
+  };
+
+  const handleAddConnection = () => {
+    if (plan && connections.length >= plan.channelsLimit) {
+      setCurrentView("settings");
+      setSettingsSubView("credits");
+      return;
+    }
+    setShowQRScanner(true);
+  };
+
+  const handleInitialCriteriaSave = (criteria: CriteriaConfig, generatedPrompt?: string) => {
+    const targetId = newConnectedInstanceId || connections[0]?.id;
+    if (targetId) {
+      updateInstanceCriteria(targetId, criteria);
+    }
+    setShowCriteriaSetup(false);
+    setShowOnboardingWizard(false);
+    setShowTextCriteriaEditor(false);
+    setNewConnectedInstanceId(null);
+  };
+
+  const handleDisconnectInstance = async (id: string) => {
+    try {
+      setSessions((prev) => prev.filter((s) => !s.id.startsWith(id + "-")));
+      setConnections((prev) => prev.filter((c) => c.id !== id));
+      if (activeSessionId?.startsWith(id + "-")) {
+        setActiveSessionId(null);
+      }
+
+      try {
+        await whatsappAPI.deleteInstance(id);
+      } catch (apiError) {
+        // Instância pode não estar em memória no backend (ex.: servidor reiniciou) → 404 é esperado
+        if (import.meta.env.DEV) {
+          console.warn("Backend deleteInstance falhou (pode ser 404):", apiError);
+        }
+      }
+
+      if (user) {
+        await supabasePersistence.deleteConversationsByInstance(user.id, id);
+        await supabasePersistence.removeInstance(user.id, id);
+      }
+      setInstanceCriteria((prev) => {
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+
+      const updatedConnections = await loadInstances();
+      if (
+        updatedConnections.length === 0 ||
+        !updatedConnections.some((c) => c.status === "active")
+      ) {
+        setIsConnected(false);
+      }
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error("Erro ao remover instância:", error);
+      }
+      await loadInstances();
+      alert("Erro ao remover conexão. Tente novamente.");
+    }
+  };
+
+  const updateSessionPrompt = (sessionId: string, newPrompt: string) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId ? { ...s, customPrompt: newPrompt } : s,
+      ),
+    );
+  };
+
+  const updateSessionCriteria = (
+    sessionId: string,
+    criteria: CriteriaConfig,
+    generatedPrompt?: string,
+  ) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId
+          ? {
+              ...s,
+              criteriaConfig: criteria,
+              // Se tiver prompt gerado, atualizar o customPrompt da sessão
+              customPrompt: generatedPrompt || s.customPrompt,
+            }
+          : s,
+      ),
+    );
+  };
+
+  const updateInstanceCriteria = (
+    instanceId: string,
+    criteria: CriteriaConfig,
+    generatedPrompt?: string,
+  ) => {
+    setInstanceCriteria((prev) => {
+      const newMap = new Map(prev);
+      newMap.set(instanceId, criteria);
+      return newMap;
+    });
+
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id.startsWith(instanceId + "-")) {
+          return {
+            ...s,
+            criteriaConfig: criteria,
+            customPrompt: generatedPrompt ?? s.customPrompt,
+          };
+        }
+        return s;
+      }),
+    );
+  };
+
+  const handleSaveHeatmapAnalysis = (
+    sessionId: string,
+    heatmap: HeatmapAnalysis,
+    session?: ChatSession,
+  ) => {
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id === sessionId) {
+          const newHeatmapHistory = s.heatmapHistory || [];
+          return {
+            ...s,
+            heatmapHistory: [
+              {
+                id: Date.now().toString(),
+                timestamp: new Date().toLocaleString("pt-BR"),
+                analysis: heatmap,
+              },
+              ...newHeatmapHistory,
+            ],
+          };
+        }
+        return s;
+      }),
+    );
+    if (user?.id) {
+      const persist = () =>
+        supabasePersistence.saveHeatmap(user.id, sessionId, heatmap).catch((err) =>
+          console.error("Erro ao salvar heatmap no Supabase:", err),
+        );
+      if (session) {
+        supabasePersistence.upsertConversation(user.id, session).then(() => persist());
+      } else {
+        persist();
+      }
+    }
+  };
+
+  const handleSaveAnalysis = (sessionId: string, analysis: AnalysisEntry, session?: ChatSession) => {
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === sessionId
+          ? { ...s, analysisHistory: [analysis, ...s.analysisHistory] }
+          : s,
+      ),
+    );
+    if (user?.id) {
+      const payload = { id: analysis.id, timestamp: analysis.timestamp, promptUsed: analysis.promptUsed, result: analysis.result };
+      const persist = () =>
+        supabasePersistence.saveAnalysis(user.id, sessionId, payload).catch((err) =>
+          console.error("Erro ao salvar análise no Supabase:", err),
+        );
+      if (session) {
+        supabasePersistence.upsertConversation(user.id, session).then(() => persist());
+      } else {
+        persist();
+      }
+    }
+  };
+
+  const handleInjectMessage = (sessionId: string, message: Message) => {
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id === sessionId) {
+          return {
+            ...s,
+            messages: [...s.messages, message],
+            lastMessage: message.text,
+            timestamp: message.timestamp,
+          };
+        }
+        return s;
+      }),
+    );
+  };
+
+  const handleMarkAsSale = (sessionId: string, markedAsSale: boolean) => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === sessionId ? { ...s, markedAsSale } : s)),
+    );
+  };
+
+  /** Refaz a busca da foto de perfil quando a imagem falha (ex.: URL expirada). */
+  const handleProfilePictureError = (sessionId: string) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    if (!session?.contactJid) return;
+    const dash = sessionId.lastIndexOf("-");
+    if (dash <= 0) return;
+    const instanceId = sessionId.substring(0, dash);
+    whatsappAPI
+      .getProfilePicture(instanceId, session.contactJid, false)
+      .then((url) => {
+        if (url) {
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === sessionId ? { ...s, profilePicture: url } : s,
+            ),
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
+  /** Carrega mais 500 mensagens (mais antigas) para a conversa; usado por "Ver mais" / "Carregar mais 500". */
+  const loadMoreMessages = async (sessionId: string, beforeTimestamp: number) => {
+    if (!user?.id) return;
+    setMessagesLoadingSessionId(sessionId);
+    try {
+      const { messages: newMessages, hasMore } = await supabasePersistence.getMessagesForConversation(
+        user.id,
+        sessionId,
+        { before: beforeTimestamp, limit: supabasePersistence.MESSAGES_PAGE_SIZE },
+      );
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? { ...s, messages: [...newMessages, ...s.messages], messagesHasMore: hasMore }
+            : s,
+        ),
+      );
+    } catch (err) {
+      console.error("Erro ao carregar mais mensagens:", err);
+    } finally {
+      setMessagesLoadingSessionId(null);
+    }
+  };
+
+  const handleSaveSalesScript = (sessionId: string, script: SalesScript) => {
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id === sessionId) {
+          const newScriptHistory = s.salesScriptHistory || [];
+          return {
+            ...s,
+            salesScriptHistory: [
+              {
+                id: Date.now().toString(),
+                timestamp: new Date().toLocaleString("pt-BR"),
+                script,
+              },
+              ...newScriptHistory,
+            ],
+          };
+        }
+        return s;
+      }),
+    );
+  };
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
+
+  // Exibir apenas conversas das conexões atuais; incluir instanceIds que já receberam historyBatch
+  const displayedSessions = React.useMemo(() => {
+    const connectionIds = new Set(connections.map((c) => c.id));
+    const ids = new Set([...connectionIds, ...instanceIdsWithSessions]);
+    return sessions.filter((s) => {
+      const dash = s.id.lastIndexOf("-");
+      if (dash <= 0) return false;
+      const instanceId = s.id.substring(0, dash);
+      return ids.has(instanceId);
+    });
+  }, [sessions, connections, instanceIdsWithSessions]);
+
+  const activeDisplayedSession =
+    activeSessionId && displayedSessions.some((s) => s.id === activeSessionId)
+      ? displayedSessions.find((s) => s.id === activeSessionId) || null
+      : null;
+
+  const isHistoryLoading = Object.values(historyLoadingByInstance).some(Boolean);
+
+  // Tela de carregamento inicial
+  if (authLoading && !user && !isRecoveryMode) {
+    return <LoadingScreen />;
+  }
+
+  // Tela de nova senha (após clicar no link do email)
+  if (isRecoveryMode) {
+    return (
+      <NewPassword
+        loading={authLoading}
+        error={authError}
+        onUpdatePassword={updatePassword}
+        onClearError={clearError}
+        onNavigateToLogin={() => {
+          clearRecoveryMode();
+          setAuthPage("login");
+        }}
+      />
+    );
+  }
+
+  // Telas de autenticação
+  if (!user) {
+    if (authPage === "register") {
+      const subscriptionSuccess = new URLSearchParams(window.location.search).get("subscription") === "success";
+      return (
+        <Register
+          loading={authLoading}
+          error={authError}
+          onSignUp={signUp}
+          onClearError={clearError}
+          onNavigateToLogin={() => setAuthPage("login")}
+          subscriptionSuccess={subscriptionSuccess}
+        />
+      );
+    }
+
+    if (authPage === "reset") {
+      return (
+        <ResetPassword
+          loading={authLoading}
+          error={authError}
+          onResetPassword={resetPassword}
+          onClearError={clearError}
+          onNavigateToLogin={() => setAuthPage("login")}
+        />
+      );
+    }
+
+    return (
+      <Login
+        loading={authLoading}
+        error={authError}
+        onSignIn={signIn}
+        onClearError={clearError}
+        onNavigateToRegister={() => setAuthPage("register")}
+        onNavigateToReset={() => setAuthPage("reset")}
+      />
+    );
+  }
+
+  // Paywall: usuário logado sem plano ativo não acessa o app
+  if (user && !planLoading && plan && !plan.hasPlan) {
+    return (
+      <PaywallScreen
+        userName={user.name || user.email || "Usuário"}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Tela de Conexão QR Code
+  if (showQRScanner) {
+    return (
+      <QRCodeScanner
+        onConnect={handleConnectWhatsApp}
+        onCancel={() => setShowQRScanner(false)}
+      />
+    );
+  }
+
+  // Tela de carregamento enquanto verifica conexões existentes
+  if (loadingConnections) {
+    return <LoadingScreen />;
+  }
+
+  // Modal de configuração de critérios (após conexão ou ao pular)
+  if (showCriteriaSetup) {
+    const defaultCriteria: CriteriaConfig = {
+      estrutura: "",
+      spiced: "",
+      solucao: "",
+      objeções: "",
+      rapport: "",
+    };
+
+    if (showTextCriteriaEditor) {
+      return (
+        <CriteriaConfigComponent
+          criteria={undefined}
+          userId={user?.id}
+          instanceId={newConnectedInstanceId ?? undefined}
+          onSave={handleInitialCriteriaSave}
+          onCancel={() => {
+            setShowTextCriteriaEditor(false);
+          }}
+        />
+      );
+    }
+
+    if (showOnboardingWizard) {
+      return (
+        <CriteriaOnboardingWizard
+          mode={onboardingMode}
+          onComplete={async (answers: CriteriaOnboardingAnswers) => {
+            if (user) {
+              await supabasePersistence.saveCriteriaAnswers(
+                user.id,
+                newConnectedInstanceId ?? null,
+                answers,
+                onboardingMode,
+              );
+            }
+            handleInitialCriteriaSave(defaultCriteria);
+          }}
+          onCancel={() => {
+            setShowOnboardingWizard(false);
+          }}
+        />
+      );
+    }
+
+    return (
+      <CriteriaOnboardingChoice
+        onChoose={(mode) => {
+          setOnboardingMode(mode);
+          setShowOnboardingWizard(true);
+        }}
+        onEditTextCriteria={() => setShowTextCriteriaEditor(true)}
+        onCancel={() => {
+          setShowCriteriaSetup(false);
+          setIsConnected(true);
+        }}
+      />
+    );
+  }
+
+  // Tela de boas-vindas (sem conexão)
+  if (!isConnected) {
+    return (
+      <WelcomeScreen
+        userName={user.name}
+        onLogout={handleLogout}
+        onConnect={handleAddConnection}
+        onConnectAPI={() => {
+          alert("Conexão via WhatsApp API será implementada em breve.");
+        }}
+        onSkip={async () => {
+          setShowCriteriaSetup(true);
+        }}
+      />
+    );
+  }
+
+  // Dashboard Principal
+  return (
+    <MainLayout
+      userId={user?.id}
+      sessions={displayedSessions}
+      activeSessionId={activeSessionId}
+      onSelectSession={setActiveSessionId}
+      userName={user.name}
+      onLogout={handleLogout}
+      onUpdateSessionPrompt={updateSessionPrompt}
+      onAddConnection={handleAddConnection}
+      connections={connections}
+      onDisconnectInstance={handleDisconnectInstance}
+      currentView={currentView}
+      onViewChange={(view) => {
+        if (view === "settings") setSettingsSubView("main");
+        setCurrentView(view);
+      }}
+      instanceCriteria={instanceCriteria}
+      onUpdateInstanceCriteria={updateInstanceCriteria}
+      settingsSubView={settingsSubView}
+      onOpenCredits={() => {
+        setCurrentView("settings");
+        setSettingsSubView("credits");
+      }}
+      onBackFromCredits={() => setSettingsSubView("main")}
+      onProfilePictureError={handleProfilePictureError}
+      historyLoading={isHistoryLoading}
+    >
+      {currentView === "dashboard" ? (
+        <Dashboard sessions={displayedSessions} connections={connections} />
+      ) : currentView === "settings" ? (
+        settingsSubView === "credits" ? (
+          <CreditsPage
+            plan={plan}
+            connectionsCount={connections.length}
+            onRefresh={refreshPlan}
+            planLoading={planLoading}
+          />
+        ) : (
+          <SettingsPanel
+            userId={user?.id}
+            connections={connections}
+            sessions={displayedSessions}
+            onAddConnection={handleAddConnection}
+            onDisconnectInstance={handleDisconnectInstance}
+            onReconnect={async (instanceId) => {
+              try {
+                await whatsappAPI.restoreSession(instanceId);
+                await loadInstances();
+              } catch (e) {
+                if (import.meta.env.DEV) console.error("Erro ao reconectar:", e);
+              }
+            }}
+            instanceCriteria={instanceCriteria}
+            onUpdateInstanceCriteria={updateInstanceCriteria}
+            plan={plan}
+            planLoading={planLoading}
+            onRefreshPlan={refreshPlan}
+            onOpenCredits={() => {
+              setCurrentView("settings");
+              setSettingsSubView("credits");
+            }}
+            onLogout={handleLogout}
+          />
+        )
+      ) : (
+        <ChatWindow
+          session={activeDisplayedSession}
+          userId={user?.id}
+          rightPanel={
+            currentView === "settings" && settingsSubView === "credits" ? (
+              <CreditsPage
+                plan={plan}
+                connectionsCount={connections.length}
+                onRefresh={refreshPlan}
+                planLoading={planLoading}
+              />
+            ) :             currentView === "settings" ? (
+              <SettingsPanel
+                userId={user?.id}
+                connections={connections}
+                onAddConnection={handleAddConnection}
+                onDisconnectInstance={handleDisconnectInstance}
+                onReconnect={async (instanceId) => {
+                  try {
+                    await whatsappAPI.restoreSession(instanceId);
+                    await loadInstances();
+                  } catch (e) {
+                    if (import.meta.env.DEV) console.error("Erro ao reconectar:", e);
+                  }
+                }}
+                instanceCriteria={instanceCriteria}
+                onUpdateInstanceCriteria={updateInstanceCriteria}
+                onOpenCredits={() => {
+                  setCurrentView("settings");
+                  setSettingsSubView("credits");
+                }}
+                onLogout={handleLogout}
+              />
+            ) : undefined
+          }
+          onUpdateSessionPrompt={updateSessionPrompt}
+          onUpdateSessionCriteria={updateSessionCriteria}
+          onSaveAnalysis={handleSaveAnalysis}
+          onSaveHeatmap={handleSaveHeatmapAnalysis}
+          onInjectMessage={handleInjectMessage}
+          onMarkAsSale={handleMarkAsSale}
+          onSaveSalesScript={handleSaveSalesScript}
+          instanceCriteria={instanceCriteria}
+          plan={plan}
+          canAnalyze={canAnalyze}
+          onIncrementUsage={async () => {
+            await incrementLeadUsage();
+            refreshPlan();
+          }}
+          onFetchHistory={async (instanceId) => {
+            await whatsappAPI.fetchHistory(instanceId);
+          }}
+          onProfilePictureError={handleProfilePictureError}
+          messagesLoading={messagesLoadingSessionId === activeDisplayedSession?.id}
+          onLoadMoreMessages={loadMoreMessages}
+        />
+      )}
+    </MainLayout>
+  );
+};
+
+export default App;
