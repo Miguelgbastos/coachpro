@@ -270,6 +270,8 @@ const App: React.FC = () => {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [showQRScanner, setShowQRScanner] = useState(false);
+  /** Limite de canais atingido a partir da Welcome: mostra Créditos (MainLayout não está montado). */
+  const [showCreditsFromWelcome, setShowCreditsFromWelcome] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [connections, setConnections] = useState<ConnectionInstance[]>([]);
   const [currentView, setCurrentView] = useState<
@@ -1197,9 +1199,17 @@ const App: React.FC = () => {
   };
 
   const handleAddConnection = () => {
-    if (plan && connections.length >= plan.channelsLimit) {
-      setCurrentView("settings");
-      setSettingsSubView("credits");
+    const atChannelLimit =
+      plan &&
+      plan.channelsLimit > 0 &&
+      connections.length >= plan.channelsLimit;
+    if (atChannelLimit) {
+      if (isConnected) {
+        setCurrentView("settings");
+        setSettingsSubView("credits");
+      } else {
+        setShowCreditsFromWelcome(true);
+      }
       return;
     }
     setShowQRScanner(true);
@@ -1548,6 +1558,30 @@ const App: React.FC = () => {
         userName={user.name || user.email || "Usuário"}
         onLogout={handleLogout}
       />
+    );
+  }
+
+  // Limite de canais (fluxo Welcome sem MainLayout): upgrade visível
+  if (showCreditsFromWelcome && user && plan) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 p-4 md:p-8">
+        <div className="max-w-3xl mx-auto">
+          <button
+            type="button"
+            onClick={() => setShowCreditsFromWelcome(false)}
+            className="mb-6 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded"
+            aria-label="Voltar à tela inicial"
+          >
+            ← Voltar
+          </button>
+          <CreditsPage
+            plan={plan}
+            connectionsCount={connections.length}
+            onRefresh={refreshPlan}
+            planLoading={planLoading}
+          />
+        </div>
+      </div>
     );
   }
 

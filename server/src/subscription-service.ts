@@ -36,7 +36,9 @@ export interface CreateSubscriptionResult {
 }
 
 /**
- * Cria plano de assinatura e assinatura no Mercado Pago
+ * Assinatura para usuário logado: redirect no Mercado Pago (status pending + init_point).
+ * Evita o fluxo PreApprovalPlan + assinatura ligada ao plano, que a API do MP passou a
+ * rejeitar sem card_token_id no servidor.
  */
 export async function createSubscription(
   params: CreateSubscriptionParams
@@ -51,40 +53,29 @@ export async function createSubscription(
   }
 
   const client = new MercadoPagoConfig({ accessToken: mpAccessToken });
-  const preApprovalPlan = new PreApprovalPlan(client);
   const preApproval = new PreApproval(client);
 
   const now = new Date();
-  const startDate = now.toISOString();
   const endDate = new Date(now.getFullYear() + 2, now.getMonth(), now.getDate()).toISOString();
+  const startDate = now.toISOString();
 
-  const planBody = {
+  const body = {
     reason: `Coach Pro - ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
+    external_reference: `${params.userId}|${params.channels}|${params.leadsPerMonth}`,
+    payer_email: params.userEmail,
     auto_recurring: {
       frequency: 1,
       frequency_type: "months" as const,
-      transaction_amount: totalAmount,
-      currency_id: "BRL",
       start_date: startDate,
       end_date: endDate,
+      transaction_amount: totalAmount,
+      currency_id: "BRL",
     },
     back_url: `${baseUrl}/app?subscription=success`,
+    status: "pending" as const,
   };
 
-  const plan = await preApprovalPlan.create({ body: planBody });
-  if (!plan.id) {
-    throw new Error("Falha ao criar plano no Mercado Pago");
-  }
-
-  const subscriptionBody = {
-    preapproval_plan_id: plan.id,
-    reason: planBody.reason,
-    external_reference: `${params.userId}|${params.channels}|${params.leadsPerMonth}`,
-    payer_email: params.userEmail,
-    back_url: planBody.back_url,
-  };
-
-  const subscription = await preApproval.create({ body: subscriptionBody });
+  const subscription = await preApproval.create({ body });
   if (!subscription.id) {
     throw new Error("Falha ao criar assinatura no Mercado Pago");
   }
@@ -96,7 +87,8 @@ export async function createSubscription(
   return {
     initPoint: subscription.init_point,
     preapprovalId: subscription.id,
-    planId: plan.id,
+    planId: "",
+    status: subscription.status,
   };
 }
 

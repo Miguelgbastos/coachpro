@@ -24,6 +24,19 @@ const IconLoader = () => (
   </svg>
 );
 
+/** Alinhado com POST /api/checkout/create (subscription-routes): 50–1000 */
+const CHECKOUT_LEADS_MIN = 50;
+const CHECKOUT_LEADS_MAX = 1000;
+const CHECKOUT_CHANNELS_MIN = 1;
+const CHECKOUT_CHANNELS_MAX = 10;
+
+const clampChannels = (n: number) =>
+  Math.min(CHECKOUT_CHANNELS_MAX, Math.max(CHECKOUT_CHANNELS_MIN, Math.round(n)));
+const clampLeadsForCheckout = (n: number) => {
+  const stepped = Math.round(n / 50) * 50;
+  return Math.min(CHECKOUT_LEADS_MAX, Math.max(CHECKOUT_LEADS_MIN, stepped));
+};
+
 interface CreditsPageProps {
   plan: UserPlan | null;
   connectionsCount: number;
@@ -38,13 +51,27 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
   planLoading = false,
 }) => {
   const [loading, setLoading] = useState(false);
-  const [channels, setChannels] = useState(plan?.channelsLimit || 3);
-  const [leadsPerMonth, setLeadsPerMonth] = useState(plan?.leadsPerMonth || 200);
+  const [channels, setChannels] = useState(() =>
+    clampChannels(plan?.channelsLimit || 3),
+  );
+  const [leadsPerMonth, setLeadsPerMonth] = useState(() =>
+    clampLeadsForCheckout(plan?.leadsPerMonth || 200),
+  );
+
+  // Plano pode carregar depois (ex.: leads_per_month=20000 no DB) — nunca enviar fora do limite da API
+  React.useEffect(() => {
+    if (!plan) return;
+    setChannels((c) => clampChannels(plan.channelsLimit || c));
+    setLeadsPerMonth((l) => clampLeadsForCheckout(plan.leadsPerMonth || l));
+  }, [plan?.channelsLimit, plan?.leadsPerMonth]);
 
   const handleBuyMore = async () => {
     setLoading(true);
     try {
-      const result = await createCheckout(channels, leadsPerMonth);
+      const result = await createCheckout(
+        clampChannels(channels),
+        clampLeadsForCheckout(leadsPerMonth),
+      );
       if (result?.initPoint) {
         window.location.href = result.initPoint;
       }
