@@ -1,10 +1,12 @@
 import React from "react";
 import { PaywallScreenProps } from "./types";
 
+/** LP noutro domínio (coachpro.ia.br); override com VITE_LANDING_CHECKOUT_URL se necessário */
 const CHECKOUT_URL =
-  typeof window !== "undefined"
-    ? `${window.location.origin.replace(/\/app\/?$/, "")}/checkout`
-    : "/checkout";
+  typeof import.meta.env.VITE_LANDING_CHECKOUT_URL === "string" &&
+  import.meta.env.VITE_LANDING_CHECKOUT_URL.length > 0
+    ? import.meta.env.VITE_LANDING_CHECKOUT_URL
+    : "https://coachpro.ia.br/checkout";
 
 export const PaywallScreen: React.FC<PaywallScreenProps> = ({
   userName,

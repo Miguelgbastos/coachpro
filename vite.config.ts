@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
   const isBuild = mode === "production";
   return {
-    base: '/app/',
+    base: "/",
     server: {
       port: 3000,
       host: "0.0.0.0",

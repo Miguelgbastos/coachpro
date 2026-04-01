@@ -360,7 +360,7 @@ const App: React.FC = () => {
     run();
   }, [user?.email]);
 
-  // Redirecionar para checkout quando vier da LP com params (usuário já logado)
+  // Checkout Mercado Pago: params na URL (ex.: vindo da landing coachpro.ia.br)
   useEffect(() => {
     if (!user || loadingConnections) return;
     const params = new URLSearchParams(window.location.search);

@@ -4,7 +4,8 @@ import { createClient } from "@supabase/supabase-js";
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const mpAccessToken = process.env.MP_ACCESS_TOKEN;
-const baseUrl = process.env.BASE_URL || "https://coachpro.ia.br";
+/** URL pública do app (retorno Mercado Pago). A LP fica noutro domínio/repo. */
+const baseUrl = (process.env.BASE_URL || "https://app.coachpro.ia.br").replace(/\/$/, "");
 
 let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 if (supabaseUrl && supabaseServiceKey) {
@@ -71,7 +72,7 @@ export async function createSubscription(
       transaction_amount: totalAmount,
       currency_id: "BRL",
     },
-    back_url: `${baseUrl}/app?subscription=success`,
+    back_url: `${baseUrl}/?subscription=success`,
     status: "pending" as const,
   };
 
@@ -129,7 +130,7 @@ export async function createSubscriptionGuestWithWallet(
       transaction_amount: totalAmount,
       currency_id: "BRL",
     },
-    back_url: `${baseUrl}/app?subscription=success`,
+    back_url: `${baseUrl}/?subscription=success`,
     status: "pending",
   };
 
@@ -163,7 +164,7 @@ export async function createSubscriptionGuestWithWallet(
 /**
  * Cria assinatura no MP sem usuário (pagamento antes do cadastro)
  * external_reference: pending|email|channels|leads
- * back_url leva para /app?subscription=success para criar conta
+ * back_url leva para /?subscription=success no app (domínio app.*)
  */
 export async function createSubscriptionGuest(
   params: CreateSubscriptionGuestParams
@@ -196,7 +197,7 @@ export async function createSubscriptionGuest(
       start_date: startDate,
       end_date: endDate,
     },
-    back_url: `${baseUrl}/app?subscription=success`,
+    back_url: `${baseUrl}/?subscription=success`,
   };
 
   const plan = await preApprovalPlan.create({ body: planBody });

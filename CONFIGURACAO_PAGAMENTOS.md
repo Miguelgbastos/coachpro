@@ -66,7 +66,7 @@ npm run build
 
 ## Fluxo resumido
 
-1. **LP** → Usuário escolhe canais + leads → clica "Começar" → redireciona para `/app?checkout=1&channels=X&leads=Y`
+1. **Landing (outro domínio)** → redireciona para o app em `https://app.coachpro.ia.br/?checkout=1&channels=X&leads=Y`
 2. **App** → Se não logado, mostra login. Após login, chama API de checkout e redireciona para Mercado Pago
 3. **Mercado Pago** → Usuário paga e autoriza recorrência mensal
 4. **Webhook** → MP notifica → backend cria/atualiza `user_plans` e `payments`
