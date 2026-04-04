@@ -22,10 +22,12 @@ import { WelcomeScreen } from "./pages/welcome";
 import { PaywallScreen } from "./pages/paywall";
 import { useAuth } from "./src/hooks/useAuth";
 import { usePlan } from "./src/hooks/usePlan";
-import { CriteriaConfigComponent } from "./components/criteria-config/CriteriaConfig";
 import { CriteriaOnboardingChoice } from "./components/criteria-onboarding/CriteriaOnboardingChoice";
+import { CriteriaFrameworkPicker } from "./components/criteria-onboarding/CriteriaFrameworkPicker";
 import { CriteriaOnboardingWizard } from "./components/criteria-onboarding/CriteriaOnboardingWizard";
 import type { OnboardingMode, CriteriaOnboardingAnswers } from "./components/criteria-onboarding/types";
+import type { FrameworkRow } from "./src/services/framework-service";
+import { getQuestionsForFrameworkMode } from "./src/services/framework-service";
 import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
 import { CreditsPage } from "./pages/credits/CreditsPage";
@@ -295,10 +297,11 @@ const App: React.FC = () => {
   const [hasLoadedFromStorage, setHasLoadedFromStorage] = useState(false);
   // Controla exibição do modal de critérios após primeira conexão
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
-  // Fluxo onboarding: choice (Rápido/Completo) ou wizard; opção "texto livre" abre CriteriaConfigComponent
+  // Fluxo onboarding: escolha de framework → Rápido/Completo → wizard (sem edição em texto livre neste fluxo)
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
   const [onboardingMode, setOnboardingMode] = useState<OnboardingMode>("full");
-  const [showTextCriteriaEditor, setShowTextCriteriaEditor] = useState(false);
+  /** Framework escolhido no passo anterior a Rápido/Completo (perguntas vêm do Supabase). */
+  const [onboardingFramework, setOnboardingFramework] = useState<FrameworkRow | null>(null);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
 
@@ -1222,8 +1225,16 @@ const App: React.FC = () => {
     }
     setShowCriteriaSetup(false);
     setShowOnboardingWizard(false);
-    setShowTextCriteriaEditor(false);
+    setOnboardingFramework(null);
     setNewConnectedInstanceId(null);
+  };
+
+  const handleSkipCriteriaOnboarding = () => {
+    setShowCriteriaSetup(false);
+    setShowOnboardingWizard(false);
+    setOnboardingFramework(null);
+    setNewConnectedInstanceId(null);
+    setCurrentView("dashboard");
   };
 
   const handleDisconnectInstance = async (id: string) => {
@@ -1610,24 +1621,13 @@ const App: React.FC = () => {
       rapport: "",
     };
 
-    if (showTextCriteriaEditor) {
-      return (
-        <CriteriaConfigComponent
-          criteria={undefined}
-          userId={user?.id}
-          instanceId={newConnectedInstanceId ?? undefined}
-          onSave={handleInitialCriteriaSave}
-          onCancel={() => {
-            setShowTextCriteriaEditor(false);
-          }}
-        />
-      );
-    }
-
-    if (showOnboardingWizard) {
+    if (showOnboardingWizard && onboardingFramework) {
+      const wizardQuestions = getQuestionsForFrameworkMode(onboardingFramework, onboardingMode);
       return (
         <CriteriaOnboardingWizard
           mode={onboardingMode}
+          questions={wizardQuestions}
+          frameworkName={onboardingFramework.name}
           onComplete={async (answers: CriteriaOnboardingAnswers) => {
             if (user) {
               await supabasePersistence.saveCriteriaAnswers(
@@ -1635,6 +1635,7 @@ const App: React.FC = () => {
                 newConnectedInstanceId ?? null,
                 answers,
                 onboardingMode,
+                onboardingFramework.id,
               );
             }
             handleInitialCriteriaSave(defaultCriteria);
@@ -1646,17 +1647,29 @@ const App: React.FC = () => {
       );
     }
 
+    if (onboardingFramework) {
+      return (
+        <CriteriaOnboardingChoice
+          onChoose={(mode) => {
+            setOnboardingMode(mode);
+            setShowOnboardingWizard(true);
+          }}
+          onPular={handleSkipCriteriaOnboarding}
+          onCancel={() => {
+            setOnboardingFramework(null);
+          }}
+        />
+      );
+    }
+
     return (
-      <CriteriaOnboardingChoice
-        onChoose={(mode) => {
-          setOnboardingMode(mode);
-          setShowOnboardingWizard(true);
-        }}
-        onEditTextCriteria={() => setShowTextCriteriaEditor(true)}
+      <CriteriaFrameworkPicker
+        onConfirm={(fw) => setOnboardingFramework(fw)}
         onCancel={() => {
           setShowCriteriaSetup(false);
           setIsConnected(true);
         }}
+        onPular={handleSkipCriteriaOnboarding}
       />
     );
   }

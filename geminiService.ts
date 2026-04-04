@@ -145,7 +145,7 @@ export const analyzeConversationWithHeatmap = async (
     criteriaTextOverride && criteriaTextOverride.trim()
       ? criteriaTextOverride.trim()
       : `* **ESTRUTURA:** ${criteriaConfig.estrutura}
-* **SPICED:** ${criteriaConfig.spiced}
+* **SPIN (diagnóstico):** ${criteriaConfig.spiced}
 * **SOLUÇÃO:** ${criteriaConfig.solucao}
 * **OBJEÇÕES:** ${criteriaConfig.objeções}
 * **RAPPORT:** ${criteriaConfig.rapport}`;
@@ -162,7 +162,7 @@ ${criteriaBlock}
 
 1. Leia toda a conversa identificando quem é o **Vendedor** e quem é o **Cliente**.
 2. Para cada pilar, verifique se o vendedor cumpriu os requisitos do gabarito.
-3. Seja rigoroso: se o critério pede para "identificar o prazo de compra" e o vendedor não perguntou, a nota em SPICED deve ser baixa.
+3. Seja rigoroso: se o critério pede para "identificar o prazo de compra" e o vendedor não perguntou, a nota em SPIN (pilar spiced no JSON) deve ser baixa.
 4. No WhatsApp, valorize a clareza e a capacidade de manter o cliente engajado (evitar que o cliente pare de responder).
 5. As notas devem ser de 0.0 a 10.0, com uma casa decimal.
 6. A nota_final é a média aritmética das 5 notas dos pilares.
@@ -609,7 +609,7 @@ export const generateCustomPrompt = async (
     criteriaFromAnswers && criteriaFromAnswers.trim()
       ? criteriaFromAnswers.trim()
       : `* **ESTRUTURA:** ${criteria.estrutura}
-* **SPICED:** ${criteria.spiced}
+* **SPIN (diagnóstico):** ${criteria.spiced}
 * **SOLUÇÃO:** ${criteria.solucao}
 * **OBJEÇÕES:** ${criteria.objeções}
 * **RAPPORT:** ${criteria.rapport}`;

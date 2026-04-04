@@ -56,13 +56,16 @@ export interface SucessoAnswers {
   probabilidadeFechamento?: boolean;
 }
 
-/** Todas as respostas do questionário por bloco */
+/** Valores possíveis por campo de resposta (inclui chaves dinâmicas das perguntas exclusivas). */
+export type AnswerFieldValue = string | boolean | string[] | undefined;
+
+/** Todas as respostas do questionário por bloco (campos fixos + answerKeys do Supabase). */
 export interface CriteriaOnboardingAnswers {
-  contexto?: ContextoAnswers;
-  qualificacao?: QualificacaoAnswers;
-  diagnostico?: DiagnosticoAnswers;
-  postura?: PosturaAnswers;
-  sucesso?: SucessoAnswers;
+  contexto?: ContextoAnswers & Record<string, AnswerFieldValue>;
+  qualificacao?: QualificacaoAnswers & Record<string, AnswerFieldValue>;
+  diagnostico?: DiagnosticoAnswers & Record<string, AnswerFieldValue>;
+  postura?: PosturaAnswers & Record<string, AnswerFieldValue>;
+  sucesso?: SucessoAnswers & Record<string, AnswerFieldValue>;
 }
 
 export type QuestionType =

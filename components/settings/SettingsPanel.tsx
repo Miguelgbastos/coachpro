@@ -3,8 +3,15 @@ import { CriteriaConfig, ChatSession, SalesScript } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
 import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
 import { CriteriaOnboardingChoice } from "../criteria-onboarding/CriteriaOnboardingChoice";
+import { CriteriaFrameworkPicker } from "../criteria-onboarding/CriteriaFrameworkPicker";
 import { CriteriaOnboardingWizard } from "../criteria-onboarding/CriteriaOnboardingWizard";
+import { getFlatQuestionsForLegacyWizard } from "../criteria-onboarding/constants";
 import type { OnboardingMode, CriteriaOnboardingAnswers } from "../criteria-onboarding/types";
+import {
+  fetchFrameworkById,
+  getQuestionsForFrameworkMode,
+  type FrameworkRow,
+} from "@/src/services/framework-service";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { generateIdealScriptFromClosedSales } from "@/geminiService";
 import { SalesScriptModal } from "../sales-script/SalesScriptModal";
@@ -79,6 +86,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [refinarOnboardingMode, setRefinarOnboardingMode] = useState<OnboardingMode>("full");
   const [showRefinarWizard, setShowRefinarWizard] = useState(false);
   const [refinarInitialAnswers, setRefinarInitialAnswers] = useState<CriteriaOnboardingAnswers | undefined>(undefined);
+  const [refinarShowFrameworkPicker, setRefinarShowFrameworkPicker] = useState(false);
+  const [refinarFramework, setRefinarFramework] = useState<FrameworkRow | null>(null);
+  const [refinarLegacyMode, setRefinarLegacyMode] = useState(false);
 
   const [idealScript, setIdealScript] = useState<SalesScript | null>(null);
   const [loadingIdealScript, setLoadingIdealScript] = useState(false);
@@ -116,25 +126,70 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     }
   };
 
-  // Ao abrir Refinar para uma instância, carregar respostas salvas primeiro; depois abrir wizard (com respostas) ou choice
+  const resetRefinarFlow = () => {
+    setRefinarCriteriaInstanceId(null);
+    setRefinarLoadingAnswers(false);
+    setRefinarInitialAnswers(undefined);
+    setShowRefinarWizard(false);
+    setRefinarShowFrameworkPicker(false);
+    setRefinarFramework(null);
+    setRefinarLegacyMode(false);
+  };
+
+  // Ao abrir Refinar: carregar respostas; com framework_id abre wizard direto; legado sem framework_id usa perguntas do código; vazio → escolher framework no Supabase
   React.useEffect(() => {
     if (!refinarCriteriaInstanceId || !userId) return;
     let cancelled = false;
     setRefinarLoadingAnswers(true);
     setRefinarInitialAnswers(undefined);
     setShowRefinarWizard(false);
-    supabasePersistence.getCriteriaAnswers(userId, refinarCriteriaInstanceId).then((saved) => {
-      if (cancelled) return;
-      setRefinarLoadingAnswers(false);
-      if (saved?.answers && Object.keys(saved.answers).length > 0) {
-        setRefinarInitialAnswers(saved.answers);
-        setRefinarOnboardingMode(saved.onboarding_mode);
-        setShowRefinarWizard(true);
-      }
-    }).catch(() => {
-      if (!cancelled) setRefinarLoadingAnswers(false);
-    });
-    return () => { cancelled = true; };
+    setRefinarShowFrameworkPicker(false);
+    setRefinarFramework(null);
+    setRefinarLegacyMode(false);
+
+    const hasAnswerContent = (a: CriteriaOnboardingAnswers | undefined) => {
+      if (!a) return false;
+      return Object.values(a).some(
+        (bloco) => bloco && typeof bloco === "object" && Object.keys(bloco as object).length > 0,
+      );
+    };
+
+    supabasePersistence
+      .getCriteriaAnswers(userId, refinarCriteriaInstanceId)
+      .then(async (saved) => {
+        if (cancelled) return;
+        setRefinarLoadingAnswers(false);
+        if (!saved) {
+          setRefinarShowFrameworkPicker(true);
+          return;
+        }
+        const hasContent = hasAnswerContent(saved.answers);
+        if (hasContent && saved.framework_id) {
+          const fw = await fetchFrameworkById(saved.framework_id);
+          if (cancelled) return;
+          if (fw) {
+            setRefinarFramework(fw);
+            setRefinarInitialAnswers(saved.answers);
+            setRefinarOnboardingMode(saved.onboarding_mode);
+            setShowRefinarWizard(true);
+            return;
+          }
+        }
+        if (hasContent) {
+          setRefinarLegacyMode(true);
+          setRefinarInitialAnswers(saved.answers);
+          setRefinarOnboardingMode(saved.onboarding_mode);
+          setShowRefinarWizard(true);
+          return;
+        }
+        setRefinarShowFrameworkPicker(true);
+      })
+      .catch(() => {
+        if (!cancelled) setRefinarLoadingAnswers(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [refinarCriteriaInstanceId, userId]);
 
   return (
@@ -399,9 +454,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       {hasCriteria ? "✏️ Editar" : "+ Adicionar"}
                     </button>
                     <button
+                      type="button"
                       onClick={() => {
                         setRefinarCriteriaInstanceId(conn.id);
-                        setShowRefinarWizard(false);
                       }}
                       className="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all"
                     >
@@ -519,11 +574,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         />
       )}
 
+      {refinarCriteriaInstanceId && refinarShowFrameworkPicker && !refinarLoadingAnswers && (
+        <CriteriaFrameworkPicker
+          onConfirm={(fw) => {
+            setRefinarFramework(fw);
+            setRefinarShowFrameworkPicker(false);
+          }}
+          onCancel={resetRefinarFlow}
+        />
+      )}
+
       {refinarCriteriaInstanceId && refinarLoadingAnswers && (
         <div
           className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] p-4"
           style={{ pointerEvents: "auto" }}
-          onClick={() => { setRefinarCriteriaInstanceId(null); setRefinarLoadingAnswers(false); }}
+          onClick={resetRefinarFlow}
         >
           <div
             className="bg-white rounded-2xl shadow-xl px-8 py-6 flex flex-col items-center gap-4"
@@ -535,30 +600,33 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {refinarCriteriaInstanceId && !refinarLoadingAnswers && !showRefinarWizard && (
-        <CriteriaOnboardingChoice
-          onChoose={(mode) => {
-            setRefinarOnboardingMode(mode);
-            setRefinarInitialAnswers(undefined);
-            setShowRefinarWizard(true);
-          }}
-          onEditTextCriteria={() => {
-            setRefinarCriteriaInstanceId(null);
-            setShowRefinarWizard(false);
-            setEditingCriteriaInstanceId(refinarCriteriaInstanceId);
-          }}
-          onCancel={() => {
-            setRefinarCriteriaInstanceId(null);
-            setShowRefinarWizard(false);
-            setRefinarInitialAnswers(undefined);
-          }}
-        />
-      )}
+      {refinarCriteriaInstanceId &&
+        !refinarLoadingAnswers &&
+        !showRefinarWizard &&
+        !refinarShowFrameworkPicker &&
+        refinarFramework && (
+          <CriteriaOnboardingChoice
+            onChoose={(mode) => {
+              setRefinarOnboardingMode(mode);
+              setRefinarInitialAnswers(undefined);
+              setShowRefinarWizard(true);
+            }}
+            onCancel={resetRefinarFlow}
+          />
+        )}
 
       {refinarCriteriaInstanceId && showRefinarWizard && (
         <CriteriaOnboardingWizard
-          key={refinarCriteriaInstanceId + (refinarInitialAnswers ? "-edit" : "-new")}
+          key={`${refinarCriteriaInstanceId}-${refinarLegacyMode ? "legacy" : refinarFramework?.id}-${refinarOnboardingMode}-${refinarInitialAnswers ? "edit" : "new"}`}
           mode={refinarOnboardingMode}
+          questions={
+            refinarLegacyMode
+              ? getFlatQuestionsForLegacyWizard(refinarOnboardingMode)
+              : refinarFramework
+                ? getQuestionsForFrameworkMode(refinarFramework, refinarOnboardingMode)
+                : []
+          }
+          frameworkName={refinarLegacyMode ? undefined : refinarFramework?.name}
           initialAnswers={refinarInitialAnswers}
           onComplete={async (answers: CriteriaOnboardingAnswers) => {
             if (userId) {
@@ -567,6 +635,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 refinarCriteriaInstanceId,
                 answers,
                 refinarOnboardingMode,
+                refinarLegacyMode ? null : refinarFramework?.id ?? null,
               );
             }
             const defaultCriteria: CriteriaConfig = {
@@ -577,11 +646,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               rapport: "",
             };
             onUpdateInstanceCriteria(refinarCriteriaInstanceId, defaultCriteria);
-            setRefinarCriteriaInstanceId(null);
-            setRefinarInitialAnswers(undefined);
-            setShowRefinarWizard(false);
+            resetRefinarFlow();
           }}
-          onCancel={() => setShowRefinarWizard(false)}
+          onCancel={() => {
+            setShowRefinarWizard(false);
+            if (refinarLegacyMode) resetRefinarFlow();
+          }}
         />
       )}
 

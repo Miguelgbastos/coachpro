@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { CriteriaConfig } from '../../types';
 import { CriteriaConfigProps } from './types';
 import { promptService } from '../../src/services/prompt-service';
@@ -8,7 +8,7 @@ import { buildCriteriaFromAnswers } from '../../src/services/criteria-builder';
 
 const DEFAULT_CRITERIA: CriteriaConfig = {
   estrutura: 'Abertura adequada, apresentação profissional, identificação de necessidade, fechamento claro.',
-  spiced: 'Situação, Problema, Impacto, Consequência, Emoção, Decisão identificados corretamente.',
+  spiced: 'Situação, Problema, Implicação, Necessidade (SPIN) explorados na conversa.',
   solucao: 'Apresentação clara da solução, benefícios destacados, valor percebido pelo cliente.',
   objeções: 'Identificação de objeções, tratamento adequado, transformação em oportunidade.',
   rapport: 'Conexão empática, comunicação clara, engajamento mantido, tom profissional e amigável.'
@@ -17,7 +17,14 @@ const DEFAULT_CRITERIA: CriteriaConfig = {
 const isEmptyCriteria = (c: CriteriaConfig): boolean =>
   !c || Object.values(c).every((v) => !String(v).trim());
 
-export const CriteriaConfigComponent: React.FC<CriteriaConfigProps> = ({ criteria, userId, instanceId, onSave, onCancel }) => {
+export const CriteriaConfigComponent: React.FC<CriteriaConfigProps> = ({
+  criteria,
+  userId,
+  instanceId,
+  frameworkId,
+  onSave,
+  onCancel,
+}) => {
   const [formData, setFormData] = useState<CriteriaConfig>(criteria || DEFAULT_CRITERIA);
   const [isSaving, setIsSaving] = useState(false);
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
@@ -25,12 +32,24 @@ export const CriteriaConfigComponent: React.FC<CriteriaConfigProps> = ({ criteri
   const [showPromptPreview, setShowPromptPreview] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [suggestedFromDb, setSuggestedFromDb] = useState(false);
+  const [resolvedFrameworkId, setResolvedFrameworkId] = useState<string | null | undefined>(undefined);
 
-  // Ao abrir o modal com userId, buscar critérios e prompt já salvos no banco (para exibir e editar)
+  const resolvePersistFrameworkId = useCallback(async (): Promise<string | null | undefined> => {
+    if (frameworkId !== undefined) return frameworkId;
+    if (userId && instanceId) {
+      const row = await supabasePersistence.getCriteriaAnswers(userId, instanceId);
+      if (row) return row.framework_id;
+    }
+    return undefined;
+  }, [frameworkId, userId, instanceId]);
+
+  // Ao abrir o modal com userId, resolver framework_id e buscar critérios/prompt já salvos no banco
   useEffect(() => {
     if (!userId) return;
     const loadExisting = async () => {
-      const res = await promptService.getCriteria(userId);
+      const fid = await resolvePersistFrameworkId();
+      setResolvedFrameworkId(fid);
+      const res = await promptService.getCriteria(userId, fid);
       if (res.data) {
         if (isEmptyCriteria(criteria || {})) {
           setFormData({
@@ -49,7 +68,7 @@ export const CriteriaConfigComponent: React.FC<CriteriaConfigProps> = ({ criteri
       }
     };
     loadExisting();
-  }, [userId, criteria]);
+  }, [userId, instanceId, frameworkId, criteria, resolvePersistFrameworkId]);
 
   // Bloquear scroll e interação do body quando o modal está aberto
   useEffect(() => {
@@ -117,8 +136,17 @@ export const CriteriaConfigComponent: React.FC<CriteriaConfigProps> = ({ criteri
 
       // Salvar no Supabase se tiver userId
       if (userId) {
-        const response = await promptService.saveCriteria(userId, formData, promptToSave);
-        
+        const fid =
+          resolvedFrameworkId !== undefined
+            ? resolvedFrameworkId
+            : await resolvePersistFrameworkId();
+        if (resolvedFrameworkId === undefined) {
+          setResolvedFrameworkId(fid);
+        }
+        const response = await promptService.saveCriteria(userId, formData, promptToSave, {
+          frameworkId: fid,
+        });
+
         if (response.error) {
           throw new Error(response.error.message);
         }

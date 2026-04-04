@@ -278,3 +278,14 @@ export function getQuestionsForWizard(mode: "quick" | "full"): Map<(typeof BLOCO
 export function getQuestionById(id: string): QuestionDefinition | undefined {
   return CRITERIA_QUESTIONS.find((q) => q.id === id);
 }
+
+/** Lista plana de perguntas (legado) quando não há framework no Supabase. */
+export function getFlatQuestionsForLegacyWizard(mode: "quick" | "full"): QuestionDefinition[] {
+  const map = getQuestionsForWizard(mode);
+  const out: QuestionDefinition[] = [];
+  for (const bloco of BLOCOS_ORDER) {
+    const qs = map.get(bloco);
+    if (qs) out.push(...qs);
+  }
+  return out;
+}

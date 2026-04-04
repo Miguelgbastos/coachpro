@@ -321,14 +321,19 @@ export const supabasePersistence = {
     instanceId: string | null | undefined,
     answers: CriteriaOnboardingAnswers,
     mode: OnboardingMode,
+    frameworkId?: string | null,
   ): Promise<void> {
     if (!supabase) return;
-    await supabase.from('criteria_answers').upsert({
+    const row: Record<string, unknown> = {
       user_id: userId,
       instance_id: instanceId ?? null,
       answers: answers as unknown as Record<string, unknown>,
       onboarding_mode: mode,
-    }, { onConflict: 'user_id,instance_id' });
+    };
+    if (frameworkId !== undefined) {
+      row.framework_id = frameworkId;
+    }
+    await supabase.from('criteria_answers').upsert(row, { onConflict: 'user_id,instance_id' });
   },
 
   /**
@@ -338,19 +343,25 @@ export const supabasePersistence = {
   async getCriteriaAnswers(
     userId: string,
     instanceId?: string | null,
-  ): Promise<{ answers: CriteriaOnboardingAnswers; onboarding_mode: OnboardingMode } | null> {
+  ): Promise<{
+    answers: CriteriaOnboardingAnswers;
+    onboarding_mode: OnboardingMode;
+    framework_id: string | null;
+  } | null> {
     if (!supabase) return null;
     const { data, error } = await supabase
       .from('criteria_answers')
-      .select('answers, onboarding_mode')
+      .select('answers, onboarding_mode, framework_id')
       .eq('user_id', userId)
       .is('instance_id', instanceId ?? null)
       .maybeSingle();
 
     if (error || !data) return null;
+    const fid = (data as { framework_id?: string | null }).framework_id;
     return {
       answers: (data.answers as CriteriaOnboardingAnswers) ?? {},
       onboarding_mode: (data.onboarding_mode as OnboardingMode) ?? 'full',
+      framework_id: typeof fid === 'string' ? fid : null,
     };
   },
 
@@ -361,15 +372,21 @@ export const supabasePersistence = {
   async hasSavedCriteria(userId: string): Promise<boolean> {
     if (!supabase) return false;
     const [promptsRes, criteriaRes] = await Promise.all([
-      supabase.from('prompts').select('estrutura, generated_prompt').eq('user_id', userId).maybeSingle(),
+      supabase
+        .from('prompts')
+        .select('estrutura, generated_prompt')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .limit(1),
       supabase.from('criteria_answers').select('id').eq('user_id', userId).limit(1),
     ]);
+    const promptRow = promptsRes.data?.[0] as { estrutura?: string; generated_prompt?: string } | undefined;
     const hasPrompt =
-      promptsRes.data &&
-      typeof (promptsRes.data as { estrutura?: string }).estrutura === 'string' &&
-      (promptsRes.data as { estrutura: string }).estrutura.trim().length > 0 &&
-      typeof (promptsRes.data as { generated_prompt?: string }).generated_prompt === 'string' &&
-      (promptsRes.data as { generated_prompt: string }).generated_prompt.trim().length > 0;
+      promptRow &&
+      typeof promptRow.estrutura === 'string' &&
+      promptRow.estrutura.trim().length > 0 &&
+      typeof promptRow.generated_prompt === 'string' &&
+      promptRow.generated_prompt.trim().length > 0;
     const hasCriteriaAnswers = (criteriaRes.data?.length ?? 0) > 0;
     return hasPrompt || hasCriteriaAnswers;
   },
@@ -383,16 +400,24 @@ export const supabasePersistence = {
       .from('prompts')
       .select('*')
       .eq('user_id', userId)
-      .maybeSingle();
+      .order('updated_at', { ascending: false })
+      .limit(1);
 
-    if (error || !data) return new Map();
+    const row = data?.[0];
+    if (error || !row) return new Map();
+
+    const r = row as Record<string, unknown>;
+    const frameworkText =
+      (typeof r.spiced === 'string' && r.spiced) ||
+      (typeof r.prompt_framework === 'string' && r.prompt_framework) ||
+      '';
 
     const config: CriteriaConfig = {
-      estrutura: typeof data.estrutura === 'string' ? data.estrutura : '',
-      spiced: typeof data.spiced === 'string' ? data.spiced : '',
-      solucao: typeof data.solucao === 'string' ? data.solucao : '',
-      objeções: typeof (data as { objecoes?: string }).objecoes === 'string' ? (data as { objecoes: string }).objecoes : '',
-      rapport: typeof data.rapport === 'string' ? data.rapport : '',
+      estrutura: typeof row.estrutura === 'string' ? row.estrutura : '',
+      spiced: frameworkText,
+      solucao: typeof row.solucao === 'string' ? row.solucao : '',
+      objeções: typeof (row as { objecoes?: string }).objecoes === 'string' ? (row as { objecoes: string }).objecoes : '',
+      rapport: typeof row.rapport === 'string' ? row.rapport : '',
     };
 
     const instances = await this.getInstances(userId);

@@ -6,7 +6,7 @@ import { HeatmapScoreProps } from './types';
 
 const PILARES = [
   { key: 'estrutura', label: 'ESTRUTURA', emoji: '📋' },
-  { key: 'spiced', label: 'SPICED', emoji: '🔍' },
+  { key: 'spiced', label: 'SPIN', emoji: '🔍' },
   { key: 'solucao', label: 'SOLUÇÃO', emoji: '💡' },
   { key: 'objeções', label: 'OBJEÇÕES', emoji: '🛡️' },
   { key: 'rapport', label: 'RAPPORT', emoji: '🤝' },

@@ -1,6 +1,6 @@
-import React, { useState, useMemo } from "react";
-import type { OnboardingMode, CriteriaOnboardingAnswers } from "./types";
-import { getQuestionsForWizard } from "./constants";
+import React, { useMemo, useState } from "react";
+import type { OnboardingMode, CriteriaOnboardingAnswers, QuestionDefinition } from "./types";
+import { groupQuestionsByBloco, questionsToById } from "./build-wizard-steps";
 import {
   StepContexto,
   StepQualificacao,
@@ -11,7 +11,7 @@ import {
 
 const STEP_TITLES: Record<string, string> = {
   contexto: "Contexto do Negócio",
-  qualificacao: "Qualificação (MEDDIC)",
+  qualificacao: "Qualificação",
   diagnostico: "Diagnóstico (SPICED/SPIN)",
   postura: "Postura (Challenger)",
   sucesso: "Definição de Sucesso",
@@ -19,6 +19,10 @@ const STEP_TITLES: Record<string, string> = {
 
 interface CriteriaOnboardingWizardProps {
   mode: OnboardingMode;
+  /** Perguntas do framework (Supabase); ordem e blocos derivados daqui. */
+  questions: QuestionDefinition[];
+  /** Nome do framework para o título (opcional). */
+  frameworkName?: string;
   initialAnswers?: CriteriaOnboardingAnswers;
   onComplete: (answers: CriteriaOnboardingAnswers) => void;
   onCancel: () => void;
@@ -26,6 +30,8 @@ interface CriteriaOnboardingWizardProps {
 
 export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> = ({
   mode,
+  questions,
+  frameworkName,
   initialAnswers,
   onComplete,
   onCancel,
@@ -33,14 +39,9 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const [answers, setAnswers] = useState<CriteriaOnboardingAnswers>(() => initialAnswers ?? {});
 
-  const steps = useMemo(() => {
-    const map = getQuestionsForWizard(mode);
-    return Array.from(map.entries()).map(([bloco, questions]) => ({
-      bloco,
-      title: STEP_TITLES[bloco] ?? bloco,
-      questionIds: questions.map((q) => q.id),
-    }));
-  }, [mode]);
+  const questionsById = useMemo(() => questionsToById(questions), [questions]);
+
+  const steps = useMemo(() => groupQuestionsByBloco(questions), [questions]);
 
   const currentStep = steps[currentStepIndex];
   const isFirst = currentStepIndex === 0;
@@ -76,7 +77,7 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
   const renderStepContent = () => {
     if (!currentStep) return null;
     const { bloco, questionIds } = currentStep;
-    const stepProps = { questionIds, answers, onChange: handleChange };
+    const stepProps = { questionIds, answers, onChange: handleChange, questionsById };
     switch (bloco) {
       case "contexto":
         return <StepContexto {...stepProps} />;
@@ -93,6 +94,35 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
     }
   };
 
+  if (steps.length === 0) {
+    return (
+      <div
+        className="fixed inset-0 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 flex items-center justify-center z-[100] p-4"
+        style={{ pointerEvents: "auto" }}
+        onClick={onCancel}
+      >
+        <div
+          className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8"
+          onClick={(e) => e.stopPropagation()}
+          role="alert"
+        >
+          <p className="text-slate-800 font-bold mb-2">Nenhuma pergunta disponível</p>
+          <p className="text-sm text-slate-500 mb-6">
+            Este framework não tem perguntas configuradas para o modo {mode === "quick" ? "rápido" : "completo"}.
+            Verifique `perguntas_base_*` e `perguntas_exclusivas_*` no Supabase.
+          </p>
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full py-3 bg-slate-200 text-slate-800 font-bold rounded-xl hover:bg-slate-300"
+          >
+            Fechar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 flex items-center justify-center z-[100] p-4"
@@ -107,8 +137,14 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-xl font-black text-slate-800">Critérios de Avaliação</h2>
+              {frameworkName && (
+                <p className="text-xs font-bold text-emerald-600 mt-0.5 uppercase tracking-wide">
+                  {frameworkName}
+                </p>
+              )}
               <p className="text-sm text-slate-500 mt-1">
-                Etapa {currentStepIndex + 1} de {steps.length}: {currentStep?.title}
+                Etapa {currentStepIndex + 1} de {steps.length}:{" "}
+                {STEP_TITLES[currentStep?.bloco ?? ""] ?? currentStep?.bloco}
               </p>
             </div>
             <button
