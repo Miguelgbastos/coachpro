@@ -1074,10 +1074,29 @@ const App: React.FC = () => {
   const loadInstances = async (): Promise<ConnectionInstance[]> => {
     try {
       const instances = await whatsappAPI.getInstances();
+      const savedById = new Map<
+        string,
+        { name?: string; phone_number?: string | null }
+      >();
+      if (user?.id) {
+        const userSavedInstances = await supabasePersistence.getInstances(user.id);
+        for (const r of userSavedInstances || []) {
+          const row = r as {
+            instance_id: string;
+            name?: string;
+            phone_number?: string | null;
+          };
+          savedById.set(row.instance_id, {
+            name: row.name,
+            phone_number: row.phone_number,
+          });
+        }
+      }
+
       const backendConnections: ConnectionInstance[] = instances.map(
         (inst) => ({
           id: inst.id,
-          name: inst.name,
+          name: savedById.get(inst.id)?.name || inst.name,
           status:
             inst.status === "connected"
               ? "active"
@@ -1087,7 +1106,7 @@ const App: React.FC = () => {
           connectedAt: inst.connectedAt
             ? new Date(inst.connectedAt).toLocaleString("pt-BR")
             : undefined,
-          phoneNumber: inst.phoneNumber,
+          phoneNumber: inst.phoneNumber || savedById.get(inst.id)?.phone_number || undefined,
         }),
       );
       const backendIds = new Set(backendConnections.map((c) => c.id));
@@ -1095,17 +1114,14 @@ const App: React.FC = () => {
 
       // Incluir instâncias salvas no Supabase que o backend não tem (ex.: servidor reiniciou)
       if (user?.id) {
-        const userSavedInstances = await supabasePersistence.getInstances(user.id);
-        for (const r of userSavedInstances || []) {
-          const row = r as { instance_id: string; name?: string };
-          const id = row.instance_id;
+        for (const [id, row] of savedById.entries()) {
           if (!backendIds.has(id)) {
             merged.push({
               id,
               name: row.name || id,
               status: "connecting",
               connectedAt: undefined,
-              phoneNumber: undefined,
+              phoneNumber: row.phone_number || undefined,
             });
           }
         }
@@ -1124,12 +1140,12 @@ const App: React.FC = () => {
           const userSavedInstances = await supabasePersistence.getInstances(user.id);
           if (userSavedInstances?.length > 0) {
             const fallback: ConnectionInstance[] = userSavedInstances.map(
-              (r: { instance_id: string; name?: string }) => ({
+              (r: { instance_id: string; name?: string; phone_number?: string | null }) => ({
                 id: r.instance_id,
                 name: r.name || r.instance_id,
                 status: "connecting" as const,
                 connectedAt: undefined,
-                phoneNumber: undefined,
+                phoneNumber: r.phone_number || undefined,
               }),
             );
             setConnections(fallback);
@@ -1141,6 +1157,30 @@ const App: React.FC = () => {
         }
       }
       return [];
+    }
+  };
+
+  const handleRenameConnection = async (instanceId: string, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+
+    const phoneNumber = connections.find((c) => c.id === instanceId)?.phoneNumber;
+    setConnections((prev) =>
+      prev.map((conn) => {
+        if (conn.id === instanceId) {
+          return { ...conn, name: trimmed };
+        }
+        return conn;
+      }),
+    );
+
+    if (user?.id) {
+      await supabasePersistence.saveInstance(
+        user.id,
+        instanceId,
+        trimmed,
+        phoneNumber,
+      );
     }
   };
 
@@ -1721,7 +1761,13 @@ const App: React.FC = () => {
       historyLoading={isHistoryLoading}
     >
       {currentView === "dashboard" ? (
-        <Dashboard sessions={displayedSessions} connections={connections} />
+        <Dashboard
+          userId={user?.id}
+          userName={user?.name}
+          sessions={displayedSessions}
+          connections={connections}
+          onRenameConnection={handleRenameConnection}
+        />
       ) : currentView === "settings" ? (
         settingsSubView === "credits" ? (
           <CreditsPage
@@ -1734,7 +1780,6 @@ const App: React.FC = () => {
           <SettingsPanel
             userId={user?.id}
             connections={connections}
-            sessions={displayedSessions}
             onAddConnection={handleAddConnection}
             onDisconnectInstance={handleDisconnectInstance}
             onReconnect={async (instanceId) => {
