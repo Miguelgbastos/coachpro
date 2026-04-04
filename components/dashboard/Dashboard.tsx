@@ -3,8 +3,14 @@ import { fetchDashboardInsights } from "@/src/services/dashboard-api";
 import type {
   DashboardInsightsResult,
   DashboardDataForInsights,
+  SalesScript,
 } from "@/types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { supabasePersistence } from "@/src/services/supabase-persistence";
+import { generateIdealScriptFromClosedSales } from "@/geminiService";
+import { SalesScriptModal } from "../sales-script/SalesScriptModal";
+import { showErrorToUser } from "@/src/utils/error-handler";
+import { formatDisplayName } from "@/src/utils/name-format";
 
 const PILARES = [
   { key: "estrutura", label: "ESTRUTURA", emoji: "📋" },
@@ -35,20 +41,97 @@ const getScoreColor100 = (value: number): string => {
   return "bg-red-500";
 };
 
-const getShortInstanceName = (sourceId: string): string => {
-  const parts = sourceId.split("-");
-  return parts.length > 1 ? parts[parts.length - 1] : sourceId;
-};
-
 export const Dashboard: React.FC<DashboardProps> = ({
+  userId,
+  userName,
   sessions,
   connections,
+  onRenameConnection,
 }) => {
   const [aiInsights, setAiInsights] = useState<DashboardInsightsResult | null>(
     null,
   );
   const [isGeneratingInsights, setIsGeneratingInsights] = useState(false);
   const [insightsError, setInsightsError] = useState("");
+  const [idealScript, setIdealScript] = useState<SalesScript | null>(null);
+  const [loadingIdealScript, setLoadingIdealScript] = useState(false);
+  const [generatingIdealScript, setGeneratingIdealScript] = useState(false);
+  const [showIdealScriptModal, setShowIdealScriptModal] = useState(false);
+  const [editingNameSourceId, setEditingNameSourceId] = useState<string | null>(
+    null,
+  );
+  const [nameDraft, setNameDraft] = useState("");
+  const [savingNameSourceId, setSavingNameSourceId] = useState<string | null>(
+    null,
+  );
+
+  const formatPhoneNumber = (raw?: string): string => {
+    if (!raw) return "Sem telefone";
+    const digits = raw.replace(/\D/g, "");
+
+    // +55 (11) 99999-9999
+    if (digits.length === 13 && digits.startsWith("55")) {
+      return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 9)}-${digits.slice(9)}`;
+    }
+    // +55 (11) 9999-9999
+    if (digits.length === 12 && digits.startsWith("55")) {
+      return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 8)}-${digits.slice(8)}`;
+    }
+    // (11) 99999-9999
+    if (digits.length === 11) {
+      return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+    }
+    // (11) 9999-9999
+    if (digits.length === 10) {
+      return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+    }
+
+    return raw.startsWith("+") ? raw : `+${digits}`;
+  };
+
+  const resolveDisplayName = (sourceName: string, connectionName?: string) => {
+    const fallback = formatDisplayName(userName || "Usuário") || "Usuário";
+    const candidate = (connectionName || sourceName || "").trim();
+    const looksLikeInstanceTime = /^inst[aâ]ncia\s+\d{1,2}:\d{2}:\d{2}$/i.test(
+      candidate,
+    );
+    if (!candidate || looksLikeInstanceTime) return fallback;
+    return formatDisplayName(candidate) || fallback;
+  };
+
+  useEffect(() => {
+    if (!userId) return;
+    setLoadingIdealScript(true);
+    supabasePersistence
+      .getIdealScript(userId, null)
+      .then((s) => {
+        setIdealScript(s ?? null);
+        setLoadingIdealScript(false);
+      })
+      .catch(() => setLoadingIdealScript(false));
+  }, [userId]);
+
+  const closedSalesSessions = useMemo(
+    () => sessions.filter((s) => s.markedAsSale === true),
+    [sessions],
+  );
+
+  const handleGenerateIdealScript = async () => {
+    if (!userId || closedSalesSessions.length === 0) return;
+    setGeneratingIdealScript(true);
+    setShowIdealScriptModal(true);
+    try {
+      const script =
+        await generateIdealScriptFromClosedSales(closedSalesSessions);
+      await supabasePersistence.saveIdealScript(userId, null, script);
+      setIdealScript(script);
+    } catch (error) {
+      showErrorToUser(error, "Erro ao gerar script ideal");
+      setShowIdealScriptModal(false);
+    } finally {
+      setGeneratingIdealScript(false);
+    }
+  };
 
   // Agrupar sessões por fonte (instância)
   const sourceStats = useMemo(() => {
@@ -304,6 +387,39 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }, [sourceStats, overallAverage]);
 
   const delays = [1000, 2000, 4000];
+  const connectionById = useMemo(
+    () => new Map(connections.map((c) => [c.id, c])),
+    [connections],
+  );
+
+  const startEditingName = (sourceId: string) => {
+    const currentName = connectionById.get(sourceId)?.name || "";
+    setEditingNameSourceId(sourceId);
+    setNameDraft(currentName);
+  };
+
+  const cancelEditingName = () => {
+    setEditingNameSourceId(null);
+    setNameDraft("");
+  };
+
+  const saveEditedName = async (sourceId: string) => {
+    const trimmed = nameDraft.trim();
+    if (!trimmed || !onRenameConnection) {
+      cancelEditingName();
+      return;
+    }
+    try {
+      setSavingNameSourceId(sourceId);
+      await onRenameConnection(sourceId, trimmed);
+      cancelEditingName();
+    } catch (error) {
+      showErrorToUser(error, "Erro ao atualizar nome da instância");
+    } finally {
+      setSavingNameSourceId(null);
+    }
+  };
+
   const handleGenerateInsights = async () => {
     if (!dashboardDataForInsights || isGeneratingInsights) return;
     setIsGeneratingInsights(true);
@@ -492,29 +608,83 @@ export const Dashboard: React.FC<DashboardProps> = ({
               >
                 {/* Instance Header */}
                 <div className="p-6 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <h3 className="text-xl font-bold text-slate-900">
-                        Instância {getShortInstanceName(source.sourceId)}
-                      </h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-medium border border-slate-200">
-                        Ativa
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-4 mt-2 text-sm text-slate-500">
-                      <span>{source.totalSessions} sessões</span>
-                      <span
-                        className="w-1 h-1 rounded-full bg-slate-300"
-                        aria-hidden
-                      />
-                      <span>{source.heatmaps.length} heatmaps</span>
-                      <span
-                        className="w-1 h-1 rounded-full bg-slate-300"
-                        aria-hidden
-                      />
-                      <span>{source.totalAnalyses} análises completas</span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const conn = connectionById.get(source.sourceId);
+                    const phoneLabel = formatPhoneNumber(conn?.phoneNumber);
+                    const displayName = resolveDisplayName(
+                      source.sourceName,
+                      conn?.name,
+                    );
+                    const isEditing = editingNameSourceId === source.sourceId;
+                    const isSaving = savingNameSourceId === source.sourceId;
+                    return (
+                      <div>
+                        <div className="flex items-center gap-3 flex-wrap">
+                          {!isEditing ? (
+                            <h3 className="text-xl font-bold text-slate-900">
+                              {phoneLabel} - {displayName}
+                            </h3>
+                          ) : (
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-sm font-semibold text-slate-700">
+                                {phoneLabel}
+                              </span>
+                              <span className="text-slate-300">-</span>
+                              <input
+                                type="text"
+                                value={nameDraft}
+                                onChange={(e) => setNameDraft(e.target.value)}
+                                className="px-3 py-1.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                placeholder="Nome da instância"
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveEditedName(source.sourceId)}
+                                disabled={isSaving}
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
+                              >
+                                {isSaving ? "Salvando..." : "Salvar"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelEditingName}
+                                disabled={isSaving}
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          )}
+                          <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-medium border border-slate-200">
+                            Ativa
+                          </span>
+                          {!isEditing && (
+                            <button
+                              type="button"
+                              onClick={() => startEditingName(source.sourceId)}
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            >
+                              Editar nome
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-4 mt-2 text-sm text-slate-500">
+                          <span>{source.totalSessions} sessões</span>
+                          <span
+                            className="w-1 h-1 rounded-full bg-slate-300"
+                            aria-hidden
+                          />
+                          <span>{source.heatmaps.length} heatmaps</span>
+                          <span
+                            className="w-1 h-1 rounded-full bg-slate-300"
+                            aria-hidden
+                          />
+                          <span>{source.totalAnalyses} análises completas</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div className="flex flex-col items-end">
                     <div className="flex items-baseline gap-1">
                       <span className="text-4xl font-black text-slate-900">
@@ -746,6 +916,74 @@ export const Dashboard: React.FC<DashboardProps> = ({
           )}
         </div>
 
+        {/* Script ideal (a partir de vendas fechadas) */}
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+          <div className="flex items-center gap-3 mb-2">
+            <div
+              className="p-2 bg-emerald-50 rounded-lg text-emerald-600"
+              aria-hidden
+            >
+              <svg
+                className="w-5 h-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z"
+                />
+              </svg>
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Script ideal</h2>
+              <p className="text-sm text-slate-500">
+                Baseado nas conversas marcadas como vendas fechadas
+              </p>
+            </div>
+          </div>
+
+          {loadingIdealScript ? (
+            <p className="text-sm text-slate-400 py-4">Carregando...</p>
+          ) : idealScript ? (
+            <div className="py-2">
+              <p className="text-sm font-bold text-slate-700 mb-2">
+                {idealScript.titulo}
+              </p>
+              <p className="text-xs text-slate-500 line-clamp-2 mb-3">
+                {idealScript.resumo_conversa}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowIdealScriptModal(true)}
+                className="text-sm font-semibold text-emerald-600 hover:text-emerald-700"
+              >
+                Ver script completo
+              </button>
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500 py-2">
+              Gere um script único com base nas conversas marcadas como vendas
+              fechadas.
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={handleGenerateIdealScript}
+            disabled={closedSalesSessions.length < 1 || generatingIdealScript}
+            className="mt-3 w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {generatingIdealScript
+              ? "Gerando..."
+              : closedSalesSessions.length < 1
+                ? "Marque conversas como vendas fechadas para gerar"
+                : "Gerar script ideal"}
+          </button>
+        </div>
+
         {/* Insights do Coach (IA) */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <div className="flex items-center gap-3 mb-4">
@@ -884,6 +1122,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
           )}
         </div>
       </div>
+
+      {showIdealScriptModal && (
+        <SalesScriptModal
+          script={idealScript}
+          isLoading={generatingIdealScript}
+          onClose={() => setShowIdealScriptModal(false)}
+        />
+      )}
     </div>
   );
 };

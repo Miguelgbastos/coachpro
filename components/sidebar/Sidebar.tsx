@@ -2,6 +2,7 @@ import React, { useState, useMemo } from "react";
 import { ChatSession } from "@/types";
 import { SidebarProps, ConnectionInstance } from "./types";
 import { getDisplayContactName } from "@/src/utils/contact-display";
+import { formatDisplayName } from "@/src/utils/name-format";
 
 export const Sidebar: React.FC<SidebarProps> = ({
   userId,
@@ -28,6 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const view = currentView;
   const [searchFilter, setSearchFilter] = useState("");
+  const displayUserName = formatDisplayName(userName) || "Usuário";
 
   // Limite de conversas para exibir (aumentado para histórico mais completo)
   const MAX_DISPLAYED_CONVERSATIONS = 500;
@@ -125,10 +127,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="p-4 border-b bg-slate-900 text-white flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-900/20">
-              {userName.charAt(0)}
+              {displayUserName.charAt(0)}
             </div>
             <div>
-              <p className="font-bold text-sm truncate w-32">{userName}</p>
+              <p className="font-bold text-sm truncate w-32">{displayUserName}</p>
               <p className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
                 Dashboard Admin
               </p>

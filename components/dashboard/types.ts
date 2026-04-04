@@ -2,9 +2,12 @@ import { ChatSession, HeatmapAnalysis } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
 
 export interface DashboardProps {
-    sessions: ChatSession[];
-    connections: ConnectionInstance[];
-  }
+  userId?: string;
+  userName?: string;
+  sessions: ChatSession[];
+  connections: ConnectionInstance[];
+  onRenameConnection?: (instanceId: string, name: string) => Promise<void> | void;
+}
   
   export interface SourceStats {
     sourceId: string;

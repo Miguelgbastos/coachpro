@@ -1,21 +1,21 @@
 import React, { useState } from "react";
-import { CriteriaConfig, ChatSession, SalesScript } from "@/types";
+import { CriteriaConfig } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
 import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
 import { CriteriaOnboardingChoice } from "../criteria-onboarding/CriteriaOnboardingChoice";
 import { CriteriaFrameworkPicker } from "../criteria-onboarding/CriteriaFrameworkPicker";
 import { CriteriaOnboardingWizard } from "../criteria-onboarding/CriteriaOnboardingWizard";
 import { getFlatQuestionsForLegacyWizard } from "../criteria-onboarding/constants";
-import type { OnboardingMode, CriteriaOnboardingAnswers } from "../criteria-onboarding/types";
+import type {
+  OnboardingMode,
+  CriteriaOnboardingAnswers,
+} from "../criteria-onboarding/types";
 import {
   fetchFrameworkById,
   getQuestionsForFrameworkMode,
   type FrameworkRow,
 } from "@/src/services/framework-service";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
-import { generateIdealScriptFromClosedSales } from "@/geminiService";
-import { SalesScriptModal } from "../sales-script/SalesScriptModal";
-import { showErrorToUser } from "@/src/utils/error-handler";
 import type { UserPlan } from "@/src/services/plan-api";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
@@ -43,8 +43,6 @@ const getStatusText = (status: ConnectionInstance["status"]) => {
 export interface SettingsPanelProps {
   userId: string | undefined;
   connections: ConnectionInstance[];
-  /** Sessões de chat (para filtrar vendas fechadas e gerar script ideal) */
-  sessions?: ChatSession[];
   onAddConnection: () => void;
   onDisconnectInstance: (id: string) => void;
   /** Chamado para tentar reconectar uma instância salva (ex.: após reinício do servidor) */
@@ -66,7 +64,6 @@ export interface SettingsPanelProps {
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   userId,
   connections,
-  sessions = [],
   onAddConnection,
   onDisconnectInstance,
   onReconnect,
@@ -81,50 +78,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [editingCriteriaInstanceId, setEditingCriteriaInstanceId] = useState<
     string | null
   >(null);
-  const [refinarCriteriaInstanceId, setRefinarCriteriaInstanceId] = useState<string | null>(null);
+  const [refinarCriteriaInstanceId, setRefinarCriteriaInstanceId] = useState<
+    string | null
+  >(null);
   const [refinarLoadingAnswers, setRefinarLoadingAnswers] = useState(false);
-  const [refinarOnboardingMode, setRefinarOnboardingMode] = useState<OnboardingMode>("full");
+  const [refinarOnboardingMode, setRefinarOnboardingMode] =
+    useState<OnboardingMode>("full");
   const [showRefinarWizard, setShowRefinarWizard] = useState(false);
-  const [refinarInitialAnswers, setRefinarInitialAnswers] = useState<CriteriaOnboardingAnswers | undefined>(undefined);
-  const [refinarShowFrameworkPicker, setRefinarShowFrameworkPicker] = useState(false);
-  const [refinarFramework, setRefinarFramework] = useState<FrameworkRow | null>(null);
-  const [refinarLegacyMode, setRefinarLegacyMode] = useState(false);
-
-  const [idealScript, setIdealScript] = useState<SalesScript | null>(null);
-  const [loadingIdealScript, setLoadingIdealScript] = useState(false);
-  const [generatingIdealScript, setGeneratingIdealScript] = useState(false);
-  const [showIdealScriptModal, setShowIdealScriptModal] = useState(false);
-
-  // Carregar script ideal salvo ao montar
-  React.useEffect(() => {
-    if (!userId) return;
-    setLoadingIdealScript(true);
-    supabasePersistence.getIdealScript(userId, null).then((s) => {
-      setIdealScript(s ?? null);
-      setLoadingIdealScript(false);
-    }).catch(() => setLoadingIdealScript(false));
-  }, [userId]);
-
-  const closedSalesSessions = React.useMemo(
-    () => sessions.filter((s) => s.markedAsSale === true),
-    [sessions],
+  const [refinarInitialAnswers, setRefinarInitialAnswers] = useState<
+    CriteriaOnboardingAnswers | undefined
+  >(undefined);
+  const [refinarShowFrameworkPicker, setRefinarShowFrameworkPicker] =
+    useState(false);
+  const [refinarFramework, setRefinarFramework] = useState<FrameworkRow | null>(
+    null,
   );
-
-  const handleGenerateIdealScript = async () => {
-    if (!userId || closedSalesSessions.length === 0) return;
-    setGeneratingIdealScript(true);
-    setShowIdealScriptModal(true);
-    try {
-      const script = await generateIdealScriptFromClosedSales(closedSalesSessions);
-      await supabasePersistence.saveIdealScript(userId, null, script);
-      setIdealScript(script);
-    } catch (error) {
-      showErrorToUser(error, "Erro ao gerar script ideal");
-      setShowIdealScriptModal(false);
-    } finally {
-      setGeneratingIdealScript(false);
-    }
-  };
+  const [refinarLegacyMode, setRefinarLegacyMode] = useState(false);
 
   const resetRefinarFlow = () => {
     setRefinarCriteriaInstanceId(null);
@@ -150,7 +119,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     const hasAnswerContent = (a: CriteriaOnboardingAnswers | undefined) => {
       if (!a) return false;
       return Object.values(a).some(
-        (bloco) => bloco && typeof bloco === "object" && Object.keys(bloco as object).length > 0,
+        (bloco) =>
+          bloco &&
+          typeof bloco === "object" &&
+          Object.keys(bloco as object).length > 0,
       );
     };
 
@@ -194,10 +166,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="p-3 sm:p-4 border-b bg-slate-900 text-white flex-shrink-0">
+      <div className="p-3 sm:p-4 border-b bg-slate-900 text-white shrink-0">
         <h3 className="font-bold flex items-center gap-2 text-sm sm:text-base">
           <svg
-            className="w-5 h-5 text-emerald-400 flex-shrink-0"
+            className="w-5 h-5 text-emerald-400 shrink-0"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -229,7 +201,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <button
               type="button"
               onClick={onOpenCredits}
-              className="w-full p-5 bg-gradient-to-br from-emerald-50 to-white border-2 border-emerald-200 rounded-2xl shadow-sm flex items-center justify-between gap-4 hover:border-emerald-300 hover:from-emerald-50/80 transition-all text-left"
+              className="w-full p-5 bg-linear-to-br from-emerald-50 to-white border-2 border-emerald-200 rounded-2xl shadow-sm flex items-center justify-between gap-4 hover:border-emerald-300 hover:from-emerald-50/80 transition-all text-left"
               aria-label="Meu Plano e Créditos"
             >
               <div className="flex items-center gap-4">
@@ -250,26 +222,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
                 <div>
                   {planLoading ? (
-                    <p className="text-sm text-slate-500">Carregando plano...</p>
+                    <p className="text-sm text-slate-500">
+                      Carregando plano...
+                    </p>
                   ) : plan?.hasPlan ? (
                     <>
                       <p className="font-bold text-slate-800 text-base">
-                        {plan.channelsLimit} canal(is) · {plan.leadsPerMonth} leads/mês
+                        {plan.channelsLimit} canal(is) · {plan.leadsPerMonth}{" "}
+                        leads/mês
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {plan.leadsAuditedThisMonth} de {plan.leadsPerMonth} análises usadas este mês
+                        {plan.leadsAuditedThisMonth} de {plan.leadsPerMonth}{" "}
+                        análises usadas este mês
                         {plan.periodEnd && (
-                          <> · Renovação: {new Date(plan.periodEnd).toLocaleDateString("pt-BR")}</>
+                          <>
+                            {" "}
+                            · Renovação:{" "}
+                            {new Date(plan.periodEnd).toLocaleDateString(
+                              "pt-BR",
+                            )}
+                          </>
                         )}
                       </p>
                     </>
                   ) : (
-                    <p className="font-bold text-slate-800 text-base">Ver plano e créditos</p>
+                    <p className="font-bold text-slate-800 text-base">
+                      Ver plano e créditos
+                    </p>
                   )}
                 </div>
               </div>
               <svg
-                className="w-6 h-6 text-emerald-500 flex-shrink-0"
+                className="w-6 h-6 text-emerald-500 shrink-0"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -323,9 +307,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                     <div>
                       <span className="text-xs font-bold text-slate-700">
-                        {conn.phoneNumber
-                          ? `+${conn.phoneNumber}`
-                          : conn.name}
+                        {conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name}
                       </span>
                       {conn.connectedAt && (
                         <p className="text-[10px] text-slate-400">
@@ -438,9 +420,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         className={`w-2 h-2 rounded-full ${getStatusColor(conn.status)}`}
                       />
                       <span className="text-xs font-black text-slate-800">
-                        {conn.phoneNumber
-                          ? `+${conn.phoneNumber}`
-                          : conn.name}
+                        {conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name}
                       </span>
                     </div>
                     <button
@@ -484,44 +464,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </p>
               </div>
             )}
-          </div>
-        </div>
-
-        {/* Script ideal (a partir de vendas fechadas) */}
-        <div className="space-y-3">
-          <div className="flex justify-between items-center px-1">
-            <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Script ideal
-            </h5>
-          </div>
-          <div className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm">
-            {loadingIdealScript ? (
-              <p className="text-xs text-slate-400">Carregando...</p>
-            ) : idealScript ? (
-              <div>
-                <p className="text-xs font-bold text-slate-700 mb-2">{idealScript.titulo}</p>
-                <p className="text-[10px] text-slate-500 line-clamp-2 mb-3">{idealScript.resumo_conversa}</p>
-                <button
-                  type="button"
-                  onClick={() => setShowIdealScriptModal(true)}
-                  className="text-xs font-bold text-emerald-600 hover:text-emerald-700"
-                >
-                  Ver script completo
-                </button>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500 mb-2">
-                Gere um script único com base nas conversas marcadas como vendas fechadas.
-              </p>
-            )}
-            <button
-              type="button"
-              onClick={handleGenerateIdealScript}
-              disabled={closedSalesSessions.length < 1 || generatingIdealScript}
-              className="mt-2 w-full py-2 px-3 text-xs font-bold rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {generatingIdealScript ? "Gerando..." : closedSalesSessions.length < 1 ? "Marque conversas como vendas fechadas para gerar" : "Gerar script ideal"}
-            </button>
           </div>
         </div>
 
@@ -574,19 +516,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         />
       )}
 
-      {refinarCriteriaInstanceId && refinarShowFrameworkPicker && !refinarLoadingAnswers && (
-        <CriteriaFrameworkPicker
-          onConfirm={(fw) => {
-            setRefinarFramework(fw);
-            setRefinarShowFrameworkPicker(false);
-          }}
-          onCancel={resetRefinarFlow}
-        />
-      )}
+      {refinarCriteriaInstanceId &&
+        refinarShowFrameworkPicker &&
+        !refinarLoadingAnswers && (
+          <CriteriaFrameworkPicker
+            onConfirm={(fw) => {
+              setRefinarFramework(fw);
+              setRefinarShowFrameworkPicker(false);
+            }}
+            onCancel={resetRefinarFlow}
+          />
+        )}
 
       {refinarCriteriaInstanceId && refinarLoadingAnswers && (
         <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-[100] p-4"
+          className="fixed inset-0 bg-black/50 flex items-center justify-center z-100 p-4"
           style={{ pointerEvents: "auto" }}
           onClick={resetRefinarFlow}
         >
@@ -594,8 +538,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             className="bg-white rounded-2xl shadow-xl px-8 py-6 flex flex-col items-center gap-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-10 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" aria-hidden />
-            <p className="text-sm font-medium text-slate-700">Carregando suas respostas...</p>
+            <div
+              className="w-10 h-10 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"
+              aria-hidden
+            />
+            <p className="text-sm font-medium text-slate-700">
+              Carregando suas respostas...
+            </p>
           </div>
         </div>
       )}
@@ -623,7 +572,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             refinarLegacyMode
               ? getFlatQuestionsForLegacyWizard(refinarOnboardingMode)
               : refinarFramework
-                ? getQuestionsForFrameworkMode(refinarFramework, refinarOnboardingMode)
+                ? getQuestionsForFrameworkMode(
+                    refinarFramework,
+                    refinarOnboardingMode,
+                  )
                 : []
           }
           frameworkName={refinarLegacyMode ? undefined : refinarFramework?.name}
@@ -635,7 +587,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 refinarCriteriaInstanceId,
                 answers,
                 refinarOnboardingMode,
-                refinarLegacyMode ? null : refinarFramework?.id ?? null,
+                refinarLegacyMode ? null : (refinarFramework?.id ?? null),
               );
             }
             const defaultCriteria: CriteriaConfig = {
@@ -645,21 +597,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               objeções: "",
               rapport: "",
             };
-            onUpdateInstanceCriteria(refinarCriteriaInstanceId, defaultCriteria);
+            onUpdateInstanceCriteria(
+              refinarCriteriaInstanceId,
+              defaultCriteria,
+            );
             resetRefinarFlow();
           }}
           onCancel={() => {
             setShowRefinarWizard(false);
             if (refinarLegacyMode) resetRefinarFlow();
           }}
-        />
-      )}
-
-      {showIdealScriptModal && (
-        <SalesScriptModal
-          script={idealScript}
-          isLoading={generatingIdealScript}
-          onClose={() => setShowIdealScriptModal(false)}
         />
       )}
     </div>
