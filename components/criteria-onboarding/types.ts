@@ -66,6 +66,8 @@ export interface CriteriaOnboardingAnswers {
   diagnostico?: DiagnosticoAnswers & Record<string, AnswerFieldValue>;
   postura?: PosturaAnswers & Record<string, AnswerFieldValue>;
   sucesso?: SucessoAnswers & Record<string, AnswerFieldValue>;
+  /** Frameworks escolhidos no picker (multi-seleção). Persistido em `criteria_answers.answers`. */
+  selectedFrameworkIds?: string[];
 }
 
 export type QuestionType =
