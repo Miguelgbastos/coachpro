@@ -52,7 +52,7 @@ Este ficheiro resume o contexto da sessão anterior para continuares noutro ambi
 
 ## Variáveis e ficheiros sensíveis
 
-- **Não commitar:** `.env` na raiz, `server/.env` (chaves Supabase, Mercado Pago, tokens).
+- **Não commitar:** `.env` na raiz, `server/.env` (chaves Supabase, Stripe, tokens).
 - Em **outra VPS**, depois do clone/checkout, copiar/configurar `.env` e `server/.env` manualmente ou a partir de backup seguro.
 
 ---

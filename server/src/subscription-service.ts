@@ -1,16 +1,23 @@
-import { MercadoPagoConfig, PreApprovalPlan, PreApproval } from "mercadopago";
+import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const mpAccessToken = process.env.MP_ACCESS_TOKEN;
-/** URL pública do app (retorno Mercado Pago). A LP fica noutro domínio/repo. */
+const stripeSecretKey = process.env.STRIPE_SECRET_KEY;
+/** URL pública do app (success/cancel do Stripe Checkout). */
 const baseUrl = (process.env.BASE_URL || "https://app.coachpro.ia.br").replace(/\/$/, "");
 
 let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 if (supabaseUrl && supabaseServiceKey) {
   supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 }
+
+const getStripe = (): Stripe => {
+  if (!stripeSecretKey) {
+    throw new Error("STRIPE_SECRET_KEY não configurado");
+  }
+  return new Stripe(stripeSecretKey);
+};
 
 const CHANNEL_PRICE = 99;
 const LEAD_PRICE = 1;
@@ -26,7 +33,8 @@ export interface CreateSubscriptionGuestParams {
   email: string;
   channels: number;
   leadsPerMonth: number;
-  cardTokenId: string;
+  /** Legado Mercado Pago — ignorado; o pagamento é no Stripe Checkout. */
+  cardTokenId?: string;
 }
 
 export interface CreateSubscriptionResult {
@@ -36,117 +44,106 @@ export interface CreateSubscriptionResult {
   status?: string;
 }
 
+function monthlyTotalBRL(channels: number, leadsPerMonth: number): number {
+  return channels * CHANNEL_PRICE + leadsPerMonth * LEAD_PRICE;
+}
+
+async function createStripeSubscriptionSession(params: {
+  externalRef: string;
+  customerEmail: string;
+  channels: number;
+  leadsPerMonth: number;
+  clientReferenceId?: string;
+}): Promise<{ url: string; sessionId: string }> {
+  const stripe = getStripe();
+  const totalAmount = monthlyTotalBRL(params.channels, params.leadsPerMonth);
+  if (totalAmount < 1) {
+    throw new Error("Valor mínimo de assinatura é R$1");
+  }
+
+  const session = await stripe.checkout.sessions.create({
+    mode: "subscription",
+    customer_email: params.customerEmail,
+    client_reference_id: params.clientReferenceId,
+    metadata: {
+      external_ref: params.externalRef,
+      channels: String(params.channels),
+      leads_per_month: String(params.leadsPerMonth),
+    },
+    line_items: [
+      {
+        price_data: {
+          currency: "brl",
+          product_data: {
+            name: `Coach Pro — ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
+          },
+          unit_amount: Math.round(totalAmount * 100),
+          recurring: { interval: "month" },
+        },
+        quantity: 1,
+      },
+    ],
+    success_url: `${baseUrl}/?subscription=success`,
+    cancel_url: `${baseUrl}/?subscription=cancel`,
+    subscription_data: {
+      metadata: {
+        external_ref: params.externalRef,
+        channels: String(params.channels),
+        leads_per_month: String(params.leadsPerMonth),
+      },
+    },
+  });
+
+  if (!session.url) {
+    throw new Error("Stripe não retornou URL de checkout");
+  }
+
+  return { url: session.url, sessionId: session.id };
+}
+
 /**
- * Assinatura para usuário logado: redirect no Mercado Pago (status pending + init_point).
- * Evita o fluxo PreApprovalPlan + assinatura ligada ao plano, que a API do MP passou a
- * rejeitar sem card_token_id no servidor.
+ * Assinatura para usuário logado: redirect no Stripe Checkout.
  */
 export async function createSubscription(
   params: CreateSubscriptionParams
 ): Promise<CreateSubscriptionResult> {
-  if (!mpAccessToken) {
-    throw new Error("MP_ACCESS_TOKEN não configurado");
-  }
-
-  const totalAmount = params.channels * CHANNEL_PRICE + params.leadsPerMonth * LEAD_PRICE;
-  if (totalAmount < 1) {
-    throw new Error("Valor mínimo de assinatura é R$1");
-  }
-
-  const client = new MercadoPagoConfig({ accessToken: mpAccessToken });
-  const preApproval = new PreApproval(client);
-
-  const now = new Date();
-  const endDate = new Date(now.getFullYear() + 2, now.getMonth(), now.getDate()).toISOString();
-  const startDate = now.toISOString();
-
-  const body = {
-    reason: `Coach Pro - ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
-    external_reference: `${params.userId}|${params.channels}|${params.leadsPerMonth}`,
-    payer_email: params.userEmail,
-    auto_recurring: {
-      frequency: 1,
-      frequency_type: "months" as const,
-      start_date: startDate,
-      end_date: endDate,
-      transaction_amount: totalAmount,
-      currency_id: "BRL",
-    },
-    back_url: `${baseUrl}/?subscription=success`,
-    status: "pending" as const,
-  };
-
-  const subscription = await preApproval.create({ body });
-  if (!subscription.id) {
-    throw new Error("Falha ao criar assinatura no Mercado Pago");
-  }
-
-  if (!subscription.init_point) {
-    throw new Error("Mercado Pago não retornou URL de checkout");
-  }
+  const externalRef = `${params.userId}|${params.channels}|${params.leadsPerMonth}`;
+  const { url, sessionId } = await createStripeSubscriptionSession({
+    externalRef,
+    customerEmail: params.userEmail,
+    channels: params.channels,
+    leadsPerMonth: params.leadsPerMonth,
+    clientReferenceId: params.userId,
+  });
 
   return {
-    initPoint: subscription.init_point,
-    preapprovalId: subscription.id,
+    initPoint: url,
+    preapprovalId: sessionId,
     planId: "",
-    status: subscription.status,
+    status: "open",
   };
 }
 
 /**
- * Cria assinatura no MP para pagamento com conta Mercado Pago (redirect)
- * Status "pending" = cliente paga no ambiente MP (conta, cartão salvo, etc.)
- * Retorna init_point para redirecionar o usuário.
+ * Checkout sem cadastro (email): grava pending_subscriptions com id da sessão (cs_…);
+ * no webhook o id é trocado pelo da assinatura (sub_…).
  */
-export async function createSubscriptionGuestWithWallet(
-  params: Omit<CreateSubscriptionGuestParams, "cardTokenId">
+export async function createSubscriptionGuest(
+  params: CreateSubscriptionGuestParams
 ): Promise<CreateSubscriptionResult> {
-  if (!mpAccessToken) {
-    throw new Error("MP_ACCESS_TOKEN não configurado");
-  }
-
-  const totalAmount = params.channels * CHANNEL_PRICE + params.leadsPerMonth * LEAD_PRICE;
-  if (totalAmount < 1) {
-    throw new Error("Valor mínimo de assinatura é R$1");
-  }
-
-  const client = new MercadoPagoConfig({ accessToken: mpAccessToken });
-  const preApproval = new PreApproval(client);
-
-  const now = new Date();
-  const endDate = new Date(now.getFullYear() + 2, now.getMonth(), now.getDate()).toISOString();
-  const startDate = now.toISOString();
-  const externalRef = `pending|${params.email}|${params.channels}|${params.leadsPerMonth}`;
-
-  const body = {
-    reason: `Coach Pro - ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
-    external_reference: externalRef,
-    payer_email: params.email,
-    auto_recurring: {
-      frequency: 1,
-      frequency_type: "months",
-      start_date: startDate,
-      end_date: endDate,
-      transaction_amount: totalAmount,
-      currency_id: "BRL",
-    },
-    back_url: `${baseUrl}/?subscription=success`,
-    status: "pending",
-  };
-
-  const subscription = await preApproval.create({ body });
-  if (!subscription.id) {
-    throw new Error("Falha ao criar assinatura no Mercado Pago");
-  }
-
-  if (!subscription.init_point) {
-    throw new Error("Mercado Pago não retornou link de pagamento");
-  }
+  const email = params.email.toLowerCase().trim();
+  const externalRef = `pending|${email}|${params.channels}|${params.leadsPerMonth}`;
+  const { url, sessionId } = await createStripeSubscriptionSession({
+    externalRef,
+    customerEmail: email,
+    channels: params.channels,
+    leadsPerMonth: params.leadsPerMonth,
+  });
 
   if (supabaseAdmin) {
     await (supabaseAdmin.from("pending_subscriptions") as any).insert({
-      preapproval_id: subscription.id,
-      email: params.email.toLowerCase().trim(),
+      preapproval_id: sessionId,
+      email,
       channels_limit: params.channels,
       leads_per_month: params.leadsPerMonth,
       status: "pending",
@@ -154,97 +151,31 @@ export async function createSubscriptionGuestWithWallet(
   }
 
   return {
-    initPoint: subscription.init_point,
-    preapprovalId: subscription.id,
+    initPoint: url,
+    preapprovalId: sessionId,
     planId: "",
-    status: subscription.status,
+    status: "open",
   };
 }
 
-/**
- * Cria assinatura no MP sem usuário (pagamento antes do cadastro)
- * external_reference: pending|email|channels|leads
- * back_url leva para /?subscription=success no app (domínio app.*)
- */
-export async function createSubscriptionGuest(
-  params: CreateSubscriptionGuestParams
+/** Mesmo fluxo que guest com email (Checkout hospedado pela Stripe). */
+export async function createSubscriptionGuestWithWallet(
+  params: Omit<CreateSubscriptionGuestParams, "cardTokenId">
 ): Promise<CreateSubscriptionResult> {
-  if (!mpAccessToken) {
-    throw new Error("MP_ACCESS_TOKEN não configurado");
-  }
-
-  const totalAmount = params.channels * CHANNEL_PRICE + params.leadsPerMonth * LEAD_PRICE;
-  if (totalAmount < 1) {
-    throw new Error("Valor mínimo de assinatura é R$1");
-  }
-
-  const client = new MercadoPagoConfig({ accessToken: mpAccessToken });
-  const preApprovalPlan = new PreApprovalPlan(client);
-  const preApproval = new PreApproval(client);
-
-  const now = new Date();
-  const startDate = now.toISOString();
-  const endDate = new Date(now.getFullYear() + 2, now.getMonth(), now.getDate()).toISOString();
-  const externalRef = `pending|${params.email}|${params.channels}|${params.leadsPerMonth}`;
-
-  const planBody = {
-    reason: `Coach Pro - ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
-    auto_recurring: {
-      frequency: 1,
-      frequency_type: "months" as const,
-      transaction_amount: totalAmount,
-      currency_id: "BRL",
-      start_date: startDate,
-      end_date: endDate,
-    },
-    back_url: `${baseUrl}/?subscription=success`,
-  };
-
-  const plan = await preApprovalPlan.create({ body: planBody });
-  if (!plan.id) {
-    throw new Error("Falha ao criar plano no Mercado Pago");
-  }
-
-  const subscriptionBody = {
-    preapproval_plan_id: plan.id,
-    reason: planBody.reason,
-    external_reference: externalRef,
-    payer_email: params.email,
-    back_url: planBody.back_url,
-    card_token_id: params.cardTokenId,
-    status: "authorized",
-  };
-
-  const subscription = await preApproval.create({ body: subscriptionBody });
-  if (!subscription.id) {
-    throw new Error("Falha ao criar assinatura no Mercado Pago");
-  }
-
-  // Com cartão a assinatura já é autorizada; init_point pode não vir
-  if (supabaseAdmin) {
-    await (supabaseAdmin.from("pending_subscriptions") as any).insert({
-      preapproval_id: subscription.id,
-      email: params.email.toLowerCase().trim(),
-      channels_limit: params.channels,
-      leads_per_month: params.leadsPerMonth,
-      status: "authorized",
-    });
-  }
-
-  return {
-    initPoint: subscription.init_point || null,
-    preapprovalId: subscription.id,
-    planId: plan.id,
-    status: subscription.status,
-  };
+  return createSubscriptionGuest({
+    email: params.email,
+    channels: params.channels,
+    leadsPerMonth: params.leadsPerMonth,
+  });
 }
 
 /**
- * Cria/atualiza user_plan no Supabase quando assinatura é autorizada
+ * Cria/atualiza user_plan quando a assinatura Stripe está ativa.
  */
 export async function upsertUserPlanFromSubscription(
   userId: string,
-  preapprovalId: string,
+  stripeSubscriptionId: string,
+  stripeCustomerId: string | null,
   channelsLimit: number,
   leadsPerMonth: number
 ): Promise<void> {
@@ -262,8 +193,8 @@ export async function upsertUserPlanFromSubscription(
       period_start: periodStart.toISOString().split("T")[0],
       period_end: periodEnd.toISOString().split("T")[0],
       status: "active",
-      mp_preapproval_id: preapprovalId,
-      mp_preference_id: null,
+      stripe_subscription_id: stripeSubscriptionId,
+      stripe_customer_id: stripeCustomerId,
       updated_at: new Date().toISOString(),
     },
     { onConflict: "user_id" }
@@ -271,16 +202,20 @@ export async function upsertUserPlanFromSubscription(
 }
 
 /**
- * Atualiza status de pending_subscription para authorized (webhook)
+ * Troca id da sessão Checkout pelo id da assinatura e marca authorized.
  */
-export async function authorizePendingSubscription(
-  preapprovalId: string
+export async function finalizePendingSubscriptionFromStripeSession(
+  checkoutSessionId: string,
+  stripeSubscriptionId: string
 ): Promise<void> {
   if (!supabaseAdmin) return;
 
   await (supabaseAdmin.from("pending_subscriptions") as any)
-    .update({ status: "authorized" })
-    .eq("preapproval_id", preapprovalId);
+    .update({
+      preapproval_id: stripeSubscriptionId,
+      status: "authorized",
+    })
+    .eq("preapproval_id", checkoutSessionId);
 }
 
 /**
@@ -345,20 +280,28 @@ export async function extendUserPlanPeriod(userId: string): Promise<void> {
 }
 
 /**
- * Obtém userId pelo preapproval_id (para webhook)
+ * Obtém userId pelo id da assinatura (Stripe sub_…) ou legado MP (preapproval).
  */
 export async function getUserIdByPreapprovalId(
-  preapprovalId: string
+  subscriptionOrPreapprovalId: string
 ): Promise<string | null> {
   if (!supabaseAdmin) return null;
 
-  const { data } = await (supabaseAdmin
+  const { data: stripeRow } = await (supabaseAdmin
     .from("user_plans") as any)
     .select("user_id")
-    .eq("mp_preapproval_id", preapprovalId)
+    .eq("stripe_subscription_id", subscriptionOrPreapprovalId)
     .maybeSingle();
 
-  return data?.user_id ?? null;
+  if (stripeRow?.user_id) return stripeRow.user_id;
+
+  const { data: mpRow } = await (supabaseAdmin
+    .from("user_plans") as any)
+    .select("user_id")
+    .eq("mp_preapproval_id", subscriptionOrPreapprovalId)
+    .maybeSingle();
+
+  return mpRow?.user_id ?? null;
 }
 
 /**
@@ -386,4 +329,24 @@ export function parseExternalRef(externalRef: string):
   const leads = parseInt(stored[2], 10);
   if (!userId || isNaN(channels) || isNaN(leads)) return null;
   return { userId, channels, leadsPerMonth: leads, isPending: false };
+}
+
+/** Recupera customer Stripe da assinatura (ex.: fluxo claim-pending). */
+export async function getStripeCustomerIdForSubscription(
+  stripeSubscriptionId: string
+): Promise<string | null> {
+  if (!stripeSecretKey) return null;
+  try {
+    const stripe = getStripe();
+    const sub = await stripe.subscriptions.retrieve(stripeSubscriptionId);
+    const c = sub.customer;
+    if (typeof c === "string") return c;
+    return c?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function isStripeConfigured(): boolean {
+  return Boolean(stripeSecretKey);
 }

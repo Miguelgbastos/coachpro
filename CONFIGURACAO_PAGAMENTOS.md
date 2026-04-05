@@ -1,4 +1,4 @@
-# Configuração do Sistema de Pagamentos - Coach Pro
+# Configuração do Sistema de Pagamentos - Coach Pro (Stripe)
 
 ## 1. Variáveis de ambiente do servidor
 
@@ -11,44 +11,51 @@ PORT=3001
 SUPABASE_URL=https://uatdvshccdkmyohbfqwe.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=sua-service-role-key-aqui
 
-# Mercado Pago
-MP_ACCESS_TOKEN=APP_USR-seu-access-token-aqui
+# Stripe (assinaturas via Checkout)
+STRIPE_SECRET_KEY=sk_live_...ou_sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
 
-# URL base do site
-BASE_URL=https://coachpro.ia.br
+# URL pública do app React (success/cancel do Checkout; ex.: app.*)
+BASE_URL=https://app.coachpro.ia.br
 ```
 
 ### Onde obter as chaves
 
 - **SUPABASE_SERVICE_ROLE_KEY**: Supabase Dashboard → Project Settings → API → `service_role` (secret)
-- **MP_ACCESS_TOKEN**: [Mercado Pago Developers](https://www.mercadopago.com.br/developers) → Sua aplicação → Credenciais de produção
+- **STRIPE_SECRET_KEY**: [Stripe Dashboard](https://dashboard.stripe.com/apikeys) → Chaves secretas
+- **STRIPE_WEBHOOK_SECRET**: Stripe Dashboard → Developers → Webhooks → endpoint → **Signing secret**
 
 ---
 
-## 2. Migração SQL no Supabase
+## 2. Migração SQL no Supabase (colunas Stripe)
 
-Execute o arquivo **`supabase-migration-subscription.sql`** no Supabase SQL Editor:
+Se o projeto já tem `user_plans` e `payments`, aplique **`scripts/add-stripe-columns.sql`** (ou a migração `add_stripe_columns` já aplicada via CLI/MCP):
 
-```sql
-ALTER TABLE user_plans 
-ADD COLUMN IF NOT EXISTS mp_preapproval_id TEXT;
+- `user_plans`: `stripe_customer_id`, `stripe_subscription_id` + índice único
+- `payments`: `stripe_subscription_id`, `stripe_invoice_id`
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_user_plans_mp_preapproval 
-ON user_plans(mp_preapproval_id) 
-WHERE mp_preapproval_id IS NOT NULL;
-```
+Para novos ambientes completos, use também **`scripts/supabase-sync-all-tables.sql`** conforme a documentação interna do repositório.
 
 ---
 
-## 3. Webhook do Mercado Pago
+## 3. Webhook do Stripe
 
-1. Acesse [Mercado Pago Developers](https://www.mercadopago.com.br/developers/panel/app)
-2. Selecione sua aplicação
-3. Vá em **Webhooks** (ou Notificações)
-4. Adicione a URL de produção: `https://coachpro.ia.br/api/webhooks/mercadopago`
-5. Marque os eventos:
-   - **Planos e Assinaturas** → `subscription_preapproval`
-   - **Planos e Assinaturas** → `subscription_authorized_payment`
+1. Acesse [Stripe Dashboard → Webhooks](https://dashboard.stripe.com/webhooks)
+2. **Add endpoint**
+3. **URL** (substitua pelo host real da **API** Node, não o front Vite):
+
+   `https://<seu-backend>/api/webhooks/stripe`
+
+   Exemplo: se a API e o front estiverem no mesmo host em produção, use a URL pública que chega ao Express na porta configurada (ex. proxy reverso em `coachpro.ia.br` apontando para o servidor).
+
+4. Eventos a subscrever (mínimo):
+
+   - `checkout.session.completed`
+   - `invoice.paid`
+
+5. Copie o **Signing secret** (`whsec_...`) para `STRIPE_WEBHOOK_SECRET` no `server/.env`.
+
+> O servidor usa `express.raw()` só nesta rota para validar a assinatura do corpo — não altere isso sem atualizar o handler.
 
 ---
 
@@ -57,9 +64,9 @@ WHERE mp_preapproval_id IS NOT NULL;
 Após configurar as variáveis de ambiente:
 
 ```bash
-cd /var/www/coach-pro-ai/server
+cd server
 npm run build
-# Se usar PM2 ou systemd, reinicie o serviço
+# PM2/systemd: reinicie o processo do backend
 ```
 
 ---
@@ -67,7 +74,13 @@ npm run build
 ## Fluxo resumido
 
 1. **Landing (outro domínio)** → redireciona para o app em `https://app.coachpro.ia.br/?checkout=1&channels=X&leads=Y`
-2. **App** → Se não logado, mostra login. Após login, chama API de checkout e redireciona para Mercado Pago
-3. **Mercado Pago** → Usuário paga e autoriza recorrência mensal
-4. **Webhook** → MP notifica → backend cria/atualiza `user_plans` e `payments`
-5. **Renovação** → Todo mês o MP cobra automaticamente → webhook `subscription_authorized_payment` → backend estende o período do plano
+2. **App** → Se não logado, mostra login. Após login, chama `POST /api/checkout/create` e redireciona para a **URL do Stripe Checkout**
+3. **Stripe Checkout** → Utilizador paga; assinatura mensal (BRL) com valor dinâmico (canais × R$99 + leads × R$1)
+4. **Webhook** → `checkout.session.completed` → backend cria/atualiza `user_plans` e regista `payments` (plano inicial); fluxo **guest** atualiza `pending_subscriptions` até o utilizador fazer claim em `POST /api/me/claim-pending`
+5. **Renovação** → `invoice.paid` com `billing_reason` de ciclo → backend estende `period_end` em `user_plans` e regista renovação em `payments`
+
+---
+
+## Legado Mercado Pago
+
+Integração antiga (`MP_ACCESS_TOKEN`, `/api/webhooks/mercadopago`) foi removida do código. Linhas `mp_preapproval_id` / `mp_payment_id` podem permanecer no histórico; novas assinaturas usam colunas `stripe_*`.

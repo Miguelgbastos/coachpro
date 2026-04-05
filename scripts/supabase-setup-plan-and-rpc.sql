@@ -22,10 +22,16 @@ CREATE TABLE IF NOT EXISTS public.user_plans (
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS mp_preapproval_id TEXT;
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS mp_preference_id TEXT;
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS leads_audited_this_month INT NOT NULL DEFAULT 0;
+ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
+ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_plans_mp_preapproval
   ON public.user_plans(mp_preapproval_id)
   WHERE mp_preapproval_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_plans_stripe_subscription
+  ON public.user_plans(stripe_subscription_id)
+  WHERE stripe_subscription_id IS NOT NULL;
 
 -- 2) RPC que a API GET /api/me/plan chama
 CREATE OR REPLACE FUNCTION public.get_user_plan_and_usage(p_user_id UUID)

@@ -363,7 +363,7 @@ const App: React.FC = () => {
     run();
   }, [user?.email]);
 
-  // Checkout Mercado Pago: params na URL (ex.: vindo da landing coachpro.ia.br)
+  // Checkout Stripe: params na URL (ex.: vindo da landing coachpro.ia.br)
   useEffect(() => {
     if (!user || loadingConnections) return;
     const params = new URLSearchParams(window.location.search);

@@ -5,12 +5,10 @@ import {
   createSubscriptionGuest,
   createSubscriptionGuestWithWallet,
   upsertUserPlanFromSubscription,
-  extendUserPlanPeriod,
-  getUserIdByPreapprovalId,
   getAuthorizedPendingByEmail,
   completePendingSubscription,
-  authorizePendingSubscription,
-  parseExternalRef,
+  getStripeCustomerIdForSubscription,
+  isStripeConfigured,
 } from "./subscription-service.js";
 import { createClient } from "@supabase/supabase-js";
 
@@ -27,7 +25,6 @@ type UserPlanRow = {
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const mpAccessToken = process.env.MP_ACCESS_TOKEN;
 
 let supabaseAdmin: ReturnType<typeof createClient> | null = null;
 if (supabaseUrl && supabaseServiceKey) {
@@ -36,7 +33,7 @@ if (supabaseUrl && supabaseServiceKey) {
 
 /**
  * POST /api/checkout/create
- * Cria assinatura recorrente no Mercado Pago
+ * Cria assinatura recorrente no Stripe Checkout
  * Body: { channels, leadsPerMonth }
  */
 router.post(
@@ -63,7 +60,7 @@ router.post(
         });
       }
 
-      if (!mpAccessToken) {
+      if (!isStripeConfigured()) {
         return res.status(503).json({
           error: "Pagamentos não configurados. Contate o suporte.",
         });
@@ -98,7 +95,7 @@ router.post(
  */
 router.post("/checkout/create-guest", async (req: Request, res: Response) => {
   try {
-    const { email, channels, leadsPerMonth, card_token_id } = req.body;
+    const { email, channels, leadsPerMonth } = req.body;
     const emailStr = typeof email === "string" ? email.trim() : "";
     if (!emailStr || !emailStr.includes("@")) {
       return res.status(400).json({ error: "Email válido é obrigatório" });
@@ -115,12 +112,8 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
         error: "Canais (1-10) e leadsPerMonth (50-1000) são obrigatórios",
       });
     }
-    const cardTokenId = typeof card_token_id === "string" ? card_token_id.trim() : "";
-    if (!cardTokenId) {
-      return res.status(400).json({ error: "Dados do cartão são obrigatórios" });
-    }
 
-    if (!mpAccessToken) {
+    if (!isStripeConfigured()) {
       return res.status(503).json({
         error: "Pagamentos não configurados. Contate o suporte.",
       });
@@ -130,13 +123,12 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
       email: emailStr,
       channels,
       leadsPerMonth,
-      cardTokenId,
     });
 
-    if (result.initPoint) {
-      return res.json({ initPoint: result.initPoint });
+    if (!result.initPoint) {
+      return res.status(500).json({ error: "Link de pagamento não disponível" });
     }
-    res.json({ success: true, preapprovalId: result.preapprovalId });
+    return res.json({ initPoint: result.initPoint });
   } catch (err: any) {
     console.error("Erro ao criar checkout guest:", err);
     res.status(500).json({
@@ -147,7 +139,7 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
 
 /**
  * POST /api/checkout/create-guest-wallet
- * Cria checkout para pagar com conta Mercado Pago (redirect para MP)
+ * Cria checkout Stripe (redirect para página de pagamento)
  * Body: { email, channels, leadsPerMonth }
  */
 router.post("/checkout/create-guest-wallet", async (req: Request, res: Response) => {
@@ -173,7 +165,7 @@ router.post("/checkout/create-guest-wallet", async (req: Request, res: Response)
       });
     }
 
-    if (!mpAccessToken) {
+    if (!isStripeConfigured()) {
       return res.status(503).json({
         error: "Pagamentos não configurados. Contate o suporte.",
       });
@@ -192,16 +184,10 @@ router.post("/checkout/create-guest-wallet", async (req: Request, res: Response)
   } catch (err: any) {
     console.error("Erro ao criar checkout wallet:", err);
 
-    const mpMessage =
-      err?.cause?.[0]?.description ??
-      err?.cause?.[0]?.message ??
-      err?.message;
-    const safeMessage =
-      typeof mpMessage === "string" && mpMessage.length > 0
-        ? mpMessage
-        : "Erro ao gerar link de pagamento";
-
-    res.status(500).json({ error: safeMessage });
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({
+      error: msg || "Erro ao gerar link de pagamento",
+    });
   }
 });
 
@@ -225,9 +211,11 @@ router.post(
         return res.json({ claimed: false });
       }
 
+      const customerId = await getStripeCustomerIdForSubscription(pending.preapprovalId);
       await upsertUserPlanFromSubscription(
         userId,
         pending.preapprovalId,
+        customerId,
         pending.channelsLimit,
         pending.leadsPerMonth
       );
@@ -236,7 +224,7 @@ router.post(
       if (supabaseAdmin) {
         await (supabaseAdmin.from("payments") as any).insert({
           user_id: userId,
-          mp_preapproval_id: pending.preapprovalId,
+          stripe_subscription_id: pending.preapprovalId,
           amount_cents: 0,
           type: "initial_plan",
           channels_added: pending.channelsLimit,
@@ -371,117 +359,5 @@ router.post(
     }
   }
 );
-
-/**
- * POST /api/webhooks/mercadopago
- * Webhook do Mercado Pago - assinaturas
- * Não exige autenticação (MP chama diretamente)
- */
-router.post("/webhooks/mercadopago", async (req: Request, res: Response) => {
-  res.status(200).send("OK");
-
-  try {
-    const { type, data } = req.body || {};
-    if (!type || !data?.id) {
-      console.warn("Webhook MP sem type ou data.id");
-      return;
-    }
-
-    if (type === "subscription_preapproval") {
-      const preapprovalId = data.id;
-      const { MercadoPagoConfig, PreApproval } = await import("mercadopago");
-      const client = new MercadoPagoConfig({
-        accessToken: mpAccessToken || "",
-      });
-      const preApprovalClient = new PreApproval(client);
-      const subscription = await preApprovalClient.get({
-        id: preapprovalId,
-      });
-
-      if (subscription.status !== "authorized") {
-        console.log(`Assinatura ${preapprovalId} status: ${subscription.status}`);
-        return;
-      }
-
-      const parsed = parseExternalRef(subscription.external_reference || "");
-      if (!parsed) {
-        console.error("external_reference inválido:", subscription.external_reference);
-        return;
-      }
-
-      if (parsed.isPending) {
-        await authorizePendingSubscription(preapprovalId);
-        console.log(`Assinatura pendente ${preapprovalId} autorizada - aguardando cadastro`);
-        return;
-      }
-
-      await upsertUserPlanFromSubscription(
-        parsed.userId,
-        preapprovalId,
-        parsed.channels,
-        parsed.leadsPerMonth
-      );
-
-      if (supabaseAdmin) {
-        await (supabaseAdmin.from("payments") as any).insert({
-          user_id: parsed.userId,
-          mp_preapproval_id: preapprovalId,
-          amount_cents: 0,
-          type: "initial_plan",
-          channels_added: parsed.channels,
-          leads_added: parsed.leadsPerMonth,
-          status: "approved",
-          metadata: { webhook: "subscription_preapproval" },
-        });
-      }
-
-      console.log(`Plano criado para usuário ${parsed.userId}`);
-    } else if (type === "subscription_authorized_payment") {
-      const paymentId = data.id;
-      const mpToken = mpAccessToken;
-      if (!mpToken) return;
-
-      const paymentRes = await fetch(
-        `https://api.mercadopago.com/authorized_payments/${paymentId}`,
-        {
-          headers: { Authorization: `Bearer ${mpToken}` },
-        }
-      );
-      const paymentData = (await paymentRes.json()) as Record<string, unknown>;
-      const preapprovalId = (paymentData.preapproval_id || paymentData.subscription_id) as string;
-      if (!preapprovalId) {
-        console.warn("Pagamento autorizado sem preapproval_id:", paymentData);
-        return;
-      }
-
-      const userId = await getUserIdByPreapprovalId(preapprovalId);
-      if (!userId) {
-        console.warn("Usuário não encontrado para preapproval:", preapprovalId);
-        return;
-      }
-
-      await extendUserPlanPeriod(userId);
-
-      if (supabaseAdmin) {
-        const amountCents = Math.round(
-          ((paymentData.transaction_amount as number) || 0) * 100
-        );
-        await (supabaseAdmin.from("payments") as any).insert({
-          user_id: userId,
-          mp_payment_id: paymentId,
-          mp_preapproval_id: preapprovalId,
-          amount_cents: amountCents,
-          type: "renewal",
-          status: "approved",
-          metadata: { webhook: "subscription_authorized_payment" },
-        });
-      }
-
-      console.log(`Renovação processada para usuário ${userId}`);
-    }
-  } catch (err) {
-    console.error("Erro no webhook Mercado Pago:", err);
-  }
-});
 
 export default router;

@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { existsSync, mkdirSync } from "fs";
 import subscriptionRoutes from "./subscription-routes.js";
+import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
 
@@ -54,6 +55,15 @@ const io = new Server(httpServer, {
 });
 
 app.use(cors());
+
+app.post(
+  "/api/webhooks/stripe",
+  express.raw({ type: "application/json" }),
+  (req, res) => {
+    void handleStripeWebhook(req, res);
+  },
+);
+
 app.use(express.json());
 
 app.use("/api", subscriptionRoutes);
