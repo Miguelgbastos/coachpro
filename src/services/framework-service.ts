@@ -48,6 +48,32 @@ export const getQuestionsForFrameworkMode = (
   return mergeBaseAndExclusive(row.perguntas_base_completo, row.perguntas_exclusivas_completo);
 };
 
+/**
+ * Une perguntas de vários frameworks (base costuma repetir entre linhas do catálogo — dedupe por `id`).
+ */
+export const mergeQuestionsFromFrameworks = (
+  frameworks: FrameworkRow[],
+  mode: "quick" | "full",
+): QuestionDefinition[] => {
+  const seen = new Set<string>();
+  const out: QuestionDefinition[] = [];
+  for (const fw of frameworks) {
+    for (const q of getQuestionsForFrameworkMode(fw, mode)) {
+      if (seen.has(q.id)) continue;
+      seen.add(q.id);
+      out.push(q);
+    }
+  }
+  return out;
+};
+
+export const fetchFrameworksByIds = async (ids: string[]): Promise<FrameworkRow[]> => {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (unique.length === 0 || !supabase) return [];
+  const rows = await Promise.all(unique.map((id) => fetchFrameworkById(id)));
+  return rows.filter((r): r is FrameworkRow => r != null);
+};
+
 const mapRow = (r: Record<string, unknown>): FrameworkRow => ({
   id: String(r.id),
   code: String(r.code ?? ""),

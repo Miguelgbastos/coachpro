@@ -27,7 +27,7 @@ import { CriteriaFrameworkPicker } from "./components/criteria-onboarding/Criter
 import { CriteriaOnboardingWizard } from "./components/criteria-onboarding/CriteriaOnboardingWizard";
 import type { OnboardingMode, CriteriaOnboardingAnswers } from "./components/criteria-onboarding/types";
 import type { FrameworkRow } from "./src/services/framework-service";
-import { getQuestionsForFrameworkMode } from "./src/services/framework-service";
+import { mergeQuestionsFromFrameworks } from "./src/services/framework-service";
 import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
 import { CreditsPage } from "./pages/credits/CreditsPage";
@@ -300,8 +300,8 @@ const App: React.FC = () => {
   // Fluxo onboarding: escolha de framework → Rápido/Completo → wizard (sem edição em texto livre neste fluxo)
   const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
   const [onboardingMode, setOnboardingMode] = useState<OnboardingMode>("full");
-  /** Framework escolhido no passo anterior a Rápido/Completo (perguntas vêm do Supabase). */
-  const [onboardingFramework, setOnboardingFramework] = useState<FrameworkRow | null>(null);
+  /** Frameworks escolhidos (multi-seleção) antes de Rápido/Completo; perguntas unidas do Supabase. */
+  const [onboardingFrameworks, setOnboardingFrameworks] = useState<FrameworkRow[] | null>(null);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
 
@@ -1265,14 +1265,14 @@ const App: React.FC = () => {
     }
     setShowCriteriaSetup(false);
     setShowOnboardingWizard(false);
-    setOnboardingFramework(null);
+    setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
   };
 
   const handleSkipCriteriaOnboarding = () => {
     setShowCriteriaSetup(false);
     setShowOnboardingWizard(false);
-    setOnboardingFramework(null);
+    setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
     setCurrentView("dashboard");
   };
@@ -1661,21 +1661,23 @@ const App: React.FC = () => {
       rapport: "",
     };
 
-    if (showOnboardingWizard && onboardingFramework) {
-      const wizardQuestions = getQuestionsForFrameworkMode(onboardingFramework, onboardingMode);
+    if (showOnboardingWizard && onboardingFrameworks && onboardingFrameworks.length > 0) {
+      const wizardQuestions = mergeQuestionsFromFrameworks(onboardingFrameworks, onboardingMode);
+      const frameworkLabel = onboardingFrameworks.map((f) => f.name).join(", ");
       return (
         <CriteriaOnboardingWizard
           mode={onboardingMode}
           questions={wizardQuestions}
-          frameworkName={onboardingFramework.name}
+          frameworkName={frameworkLabel}
           onComplete={async (answers: CriteriaOnboardingAnswers) => {
             if (user) {
+              const ids = onboardingFrameworks.map((f) => f.id);
               await supabasePersistence.saveCriteriaAnswers(
                 user.id,
                 newConnectedInstanceId ?? null,
-                answers,
+                { ...answers, selectedFrameworkIds: ids },
                 onboardingMode,
-                onboardingFramework.id,
+                ids[0] ?? null,
               );
             }
             handleInitialCriteriaSave(defaultCriteria);
@@ -1687,7 +1689,7 @@ const App: React.FC = () => {
       );
     }
 
-    if (onboardingFramework) {
+    if (onboardingFrameworks && onboardingFrameworks.length > 0) {
       return (
         <CriteriaOnboardingChoice
           onChoose={(mode) => {
@@ -1696,7 +1698,7 @@ const App: React.FC = () => {
           }}
           onPular={handleSkipCriteriaOnboarding}
           onCancel={() => {
-            setOnboardingFramework(null);
+            setOnboardingFrameworks(null);
           }}
         />
       );
@@ -1704,7 +1706,7 @@ const App: React.FC = () => {
 
     return (
       <CriteriaFrameworkPicker
-        onConfirm={(fw) => setOnboardingFramework(fw)}
+        onConfirm={(fws) => setOnboardingFrameworks(fws)}
         onCancel={() => {
           setShowCriteriaSetup(false);
           setIsConnected(true);

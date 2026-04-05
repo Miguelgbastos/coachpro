@@ -5,7 +5,7 @@ import {
 } from "@/src/services/framework-service";
 
 interface CriteriaFrameworkPickerProps {
-  onConfirm: (framework: FrameworkRow) => void;
+  onConfirm: (frameworks: FrameworkRow[]) => void;
   onCancel: () => void;
   /** Opcional: pular o onboarding e ir à dashboard sem escolher framework (só App.tsx / onboarding). */
   onPular?: () => void;
@@ -19,7 +19,7 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
   const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -45,14 +45,25 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
     };
   }, []);
 
-  const handleSelect = useCallback((id: string) => {
-    setSelectedId(id);
+  const handleToggle = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   }, []);
 
   const handleConfirm = useCallback(() => {
-    const fw = frameworks.find((f) => f.id === selectedId);
-    if (fw) onConfirm(fw);
-  }, [frameworks, selectedId, onConfirm]);
+    const chosen = frameworks.filter((f) => selectedIds.has(f.id));
+    if (chosen.length === 0) return;
+    onConfirm(chosen);
+  }, [frameworks, selectedIds, onConfirm]);
+
+  const canConfirm = selectedIds.size > 0;
 
   return (
     <div
@@ -77,7 +88,8 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
             Configurar metodologia de vendas
           </h1>
           <p id="criteria-framework-desc" className="text-slate-500 text-base md:text-lg leading-relaxed">
-            Selecione o framework base para a IA. Os critérios de avaliação serão ajustados a essa metodologia.
+            Selecione <strong className="text-slate-700 font-bold">um ou mais</strong> frameworks para a IA.
+            O questionário incluirá a base compartilhada e as perguntas exclusivas de cada metodologia escolhida.
           </p>
         </div>
 
@@ -99,21 +111,26 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
 
         {!loading && frameworks.length > 0 && (
           <>
+            <p className="text-xs text-slate-400 mb-4" aria-live="polite">
+              {selectedIds.size === 0
+                ? "Selecione pelo menos um framework."
+                : `${selectedIds.size} selecionado(s). Toque novamente para remover.`}
+            </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10">
               {frameworks.map((fw) => {
-                const isSelected = selectedId === fw.id;
+                const isSelected = selectedIds.has(fw.id);
                 return (
                   <button
                     key={fw.id}
                     type="button"
-                    onClick={() => handleSelect(fw.id)}
+                    onClick={() => handleToggle(fw.id)}
                     className={`rounded-2xl p-6 text-left border-2 transition-all focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2 ${
                       isSelected
                         ? "border-emerald-500 bg-emerald-50 shadow-[0_0_0_1px_rgb(16,185,129)]"
                         : "border-slate-200 hover:border-emerald-400 hover:-translate-y-0.5"
                     }`}
                     aria-pressed={isSelected}
-                    aria-label={`${fw.name}. ${fw.description ?? ""}`}
+                    aria-label={`${fw.name}. ${fw.description ?? ""}. ${isSelected ? "Selecionado." : "Não selecionado."}`}
                   >
                     <div className="flex justify-between items-start gap-2">
                       <h3 className="text-xl font-bold text-slate-800">{fw.name}</h3>
@@ -143,7 +160,7 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
                 <button
                   type="button"
                   onClick={handleConfirm}
-                  disabled={!selectedId}
+                  disabled={!canConfirm}
                   className="w-full bg-emerald-600 text-white px-6 py-3 rounded-full font-bold text-sm sm:text-base hover:bg-emerald-700 transition-all disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
                 >
                   Confirmar seleção
