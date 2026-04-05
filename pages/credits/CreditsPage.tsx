@@ -198,7 +198,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
               {loading ? (
                 <IconLoader />
               ) : (
-                "Assinar com Mercado Pago"
+                "Assinar com cartão (Stripe)"
               )}
             </button>
           </div>

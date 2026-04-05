@@ -126,8 +126,12 @@ CREATE TABLE IF NOT EXISTS public.user_plans (
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS leads_audited_this_month INT NOT NULL DEFAULT 0;
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS mp_preapproval_id TEXT;
 ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS mp_preference_id TEXT;
+ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
+ALTER TABLE public.user_plans ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_plans_mp_preapproval
   ON public.user_plans(mp_preapproval_id) WHERE mp_preapproval_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_plans_stripe_subscription
+  ON public.user_plans(stripe_subscription_id) WHERE stripe_subscription_id IS NOT NULL;
 
 -- ========== 6. PENDING_SUBSCRIPTIONS ==========
 CREATE TABLE IF NOT EXISTS public.pending_subscriptions (
@@ -143,12 +147,14 @@ CREATE TABLE IF NOT EXISTS public.pending_subscriptions (
 CREATE INDEX IF NOT EXISTS idx_pending_subscriptions_email ON public.pending_subscriptions(email) WHERE status = 'authorized';
 CREATE INDEX IF NOT EXISTS idx_pending_subscriptions_preapproval ON public.pending_subscriptions(preapproval_id);
 
--- ========== 7. PAYMENTS (webhook Mercado Pago) ==========
+-- ========== 7. PAYMENTS (webhooks de pagamento) ==========
 CREATE TABLE IF NOT EXISTS public.payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   mp_preapproval_id TEXT,
   mp_payment_id TEXT,
+  stripe_subscription_id TEXT,
+  stripe_invoice_id TEXT,
   amount_cents INT,
   type TEXT,
   channels_added INT,
@@ -157,6 +163,8 @@ CREATE TABLE IF NOT EXISTS public.payments (
   metadata JSONB,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS stripe_invoice_id TEXT;
 
 -- ========== 8. TRIGGERS updated_at ==========
 CREATE OR REPLACE FUNCTION public.update_updated_at_column()
