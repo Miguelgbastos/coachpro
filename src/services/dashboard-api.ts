@@ -42,7 +42,7 @@ export async function fetchDashboardInsights(
  */
 export async function generateDashboardEmbedLink(): Promise<{ embed_token: string; id: string }> {
   const token = await getAuthToken();
-  const res = await fetch(`${API_BASE_URL}/api/dashboard/generate-embed-link`, {
+  const res = await fetch(`${API_BASE_URL}/api/generate-embed-link`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -61,7 +61,7 @@ export async function generateDashboardEmbedLink(): Promise<{ embed_token: strin
  */
 export async function getDashboardEmbedLink(): Promise<{ embed_token: string; id: string } | null> {
   const token = await getAuthToken();
-  const res = await fetch(`${API_BASE_URL}/api/dashboard/embed-link`, {
+  const res = await fetch(`${API_BASE_URL}/api/embed-link`, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",
@@ -82,7 +82,7 @@ export async function getDashboardEmbedLink(): Promise<{ embed_token: string; id
  */
 export async function revokeDashboardEmbedLink(): Promise<void> {
   const token = await getAuthToken();
-  const res = await fetch(`${API_BASE_URL}/api/dashboard/embed-link`, {
+  const res = await fetch(`${API_BASE_URL}/api/embed-link`, {
     method: "DELETE",
     headers: {
       "Content-Type": "application/json",

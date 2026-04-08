@@ -10,7 +10,7 @@ import {
 const router = Router();
 
 /**
- * POST /api/dashboard/generate-embed-link
+ * POST /api/generate-embed-link
  * Generates a new embed link for the dashboard
  */
 router.post(
@@ -40,7 +40,7 @@ router.post(
 );
 
 /**
- * GET /api/dashboard/embed-link
+ * GET /api/embed-link
  * Get current embed link for authenticated user
  */
 router.get(
@@ -63,7 +63,7 @@ router.get(
 );
 
 /**
- * DELETE /api/dashboard/embed-link
+ * DELETE /api/embed-link
  * Revoke the current embed link
  */
 router.delete(
