@@ -30,6 +30,8 @@ import {
 } from "./stage-transition-policy-service.js";
 
 const router = Router();
+const pickParam = (value: string | string[] | undefined): string =>
+  Array.isArray(value) ? value[0] : (value ?? "");
 
 // ────────────────────── Pipeline & Stages ──────────────────────
 
@@ -110,7 +112,7 @@ router.get(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const lead = await getLeadById(req.params.id);
+      const lead = await getLeadById(pickParam(req.params.id));
       if (!lead || lead.user_id !== req.userId) {
         return res.status(404).json({ error: "Lead não encontrado" });
       }
@@ -163,7 +165,7 @@ router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const userId = req.userId!;
-      const lead = await getLeadById(req.params.id);
+      const lead = await getLeadById(pickParam(req.params.id));
       if (!lead || lead.user_id !== userId) {
         return res.status(404).json({ error: "Lead não encontrado" });
       }
@@ -194,7 +196,7 @@ router.get(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const lead = await getLeadById(req.params.id);
+      const lead = await getLeadById(pickParam(req.params.id));
       if (!lead || lead.user_id !== req.userId) {
         return res.status(404).json({ error: "Lead não encontrado" });
       }
@@ -272,7 +274,7 @@ router.get(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const lead = await getLeadById(req.params.leadId);
+      const lead = await getLeadById(pickParam(req.params.leadId));
       if (!lead || lead.user_id !== req.userId) {
         return res.status(404).json({ error: "Lead não encontrado" });
       }
@@ -291,7 +293,7 @@ router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const result = await approveSuggestion({
-        suggestionId: req.params.id,
+        suggestionId: pickParam(req.params.id),
         userId: req.userId!,
         note: req.body.note,
       });
@@ -313,7 +315,7 @@ router.post(
         return res.status(400).json({ error: "reason é obrigatório" });
       }
       const result = await rejectSuggestion({
-        suggestionId: req.params.id,
+        suggestionId: pickParam(req.params.id),
         userId: req.userId!,
         reason,
       });
@@ -335,7 +337,7 @@ router.post(
         return res.status(400).json({ error: "finalStageId e reason são obrigatórios" });
       }
       const result = await correctSuggestion({
-        suggestionId: req.params.id,
+        suggestionId: pickParam(req.params.id),
         userId: req.userId!,
         finalStageId,
         reason,

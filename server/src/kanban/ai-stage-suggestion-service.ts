@@ -8,7 +8,7 @@ const GEMINI_MODELS = [
   "gemini-2.0-flash-exp",
 ];
 
-const db = () => {
+const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
   return supabaseAdmin;
 };
@@ -47,7 +47,7 @@ const callGemini = async (
         if (res.status === 404) continue;
         throw new Error(`Gemini ${model}: ${res.status} ${body}`);
       }
-      const json = await res.json();
+      const json: any = await res.json();
       const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (!text) throw new Error("Resposta vazia do Gemini");
       return text;

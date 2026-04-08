@@ -7,7 +7,7 @@ import type {
 } from "./types.js";
 import { getStageById } from "./kanban-stage-service.js";
 
-const db = () => {
+const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
   return supabaseAdmin;
 };

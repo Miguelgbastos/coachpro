@@ -7,7 +7,7 @@ import {
 import { moveLeadToStage, getLeadById } from "./kanban-stage-service.js";
 import { incrementMetric, evaluateEligibility } from "./transition-metrics-service.js";
 
-const db = () => {
+const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
   return supabaseAdmin;
 };

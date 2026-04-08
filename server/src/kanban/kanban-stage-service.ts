@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "../supabase-admin.js";
 import type { Lead, PipelineStage, KanbanStageChangeLog, ChangeSource } from "./types.js";
 
-const db = () => {
+const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
   return supabaseAdmin;
 };

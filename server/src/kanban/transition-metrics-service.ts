@@ -2,7 +2,7 @@ import { supabaseAdmin } from "../supabase-admin.js";
 import type { AITransitionMetrics, AutomationPolicy } from "./types.js";
 import { getPolicy } from "./stage-transition-policy-service.js";
 
-const db = () => {
+const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
   return supabaseAdmin;
 };
