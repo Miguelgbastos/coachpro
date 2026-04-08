@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { generateIdealScriptFromClosedSales } from "@/geminiService";
 import { SalesScriptModal } from "../sales-script/SalesScriptModal";
+import { EmbedLinkModal } from "./EmbedLinkModal";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { formatDisplayName } from "@/src/utils/name-format";
 
@@ -57,6 +58,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [loadingIdealScript, setLoadingIdealScript] = useState(false);
   const [generatingIdealScript, setGeneratingIdealScript] = useState(false);
   const [showIdealScriptModal, setShowIdealScriptModal] = useState(false);
+  const [showEmbedModal, setShowEmbedModal] = useState(false);
   const [editingNameSourceId, setEditingNameSourceId] = useState<string | null>(
     null,
   );
@@ -448,11 +450,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
     <div className="min-h-screen w-full overflow-y-auto bg-slate-50 p-6">
       <div className="max-w-7xl mx-auto space-y-6">
         {/* Header */}
-        <div className="mb-8">
-          <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Visão consolidada de performance por fonte
-          </p>
+        <div className="mb-8 flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
+            <p className="text-sm text-slate-500 mt-1">
+              Visão consolidada de performance por fonte
+            </p>
+          </div>
+          <button
+            onClick={() => setShowEmbedModal(true)}
+            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+            title="Gerar link para compartilhar ou incorporar seu dashboard"
+          >
+            Compartilhar Dashboard
+          </button>
         </div>
 
         {/* Top KPIs - cards com barra lateral e ícone */}
@@ -1130,6 +1141,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
           onClose={() => setShowIdealScriptModal(false)}
         />
       )}
+
+      <EmbedLinkModal
+        isOpen={showEmbedModal}
+        onClose={() => setShowEmbedModal(false)}
+        userName={userName}
+      />
     </div>
   );
 };

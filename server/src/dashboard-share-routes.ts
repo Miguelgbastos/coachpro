@@ -1,0 +1,115 @@
+import { Router, Request, Response } from "express";
+import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
+import {
+  generateEmbedLink,
+  getEmbedLink,
+  revokeEmbedLink,
+  validateEmbedToken,
+} from "./dashboard-share-service.js";
+
+const router = Router();
+
+/**
+ * POST /api/dashboard/generate-embed-link
+ * Generates a new embed link for the dashboard
+ */
+router.post(
+  "/generate-embed-link",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado" });
+      }
+
+      // Check if user already has an active embed link
+      const existingLink = await getEmbedLink(userId);
+      if (existingLink) {
+        return res.status(200).json(existingLink);
+      }
+
+      // Generate new embed link
+      const link = await generateEmbedLink(userId);
+      res.status(201).json(link);
+    } catch (err: any) {
+      console.error("[dashboard-routes] Erro ao gerar embed link:", err);
+      res.status(500).json({ error: "Erro ao gerar link de incorporação" });
+    }
+  }
+);
+
+/**
+ * GET /api/dashboard/embed-link
+ * Get current embed link for authenticated user
+ */
+router.get(
+  "/embed-link",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado" });
+      }
+
+      const link = await getEmbedLink(userId);
+      res.status(200).json(link || {});
+    } catch (err: any) {
+      console.error("[dashboard-routes] Erro ao buscar embed link:", err);
+      res.status(500).json({ error: "Erro ao buscar link de incorporação" });
+    }
+  }
+);
+
+/**
+ * DELETE /api/dashboard/embed-link
+ * Revoke the current embed link
+ */
+router.delete(
+  "/embed-link",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado" });
+      }
+
+      await revokeEmbedLink(userId);
+      res.status(200).json({ message: "Link de incorporação revogado" });
+    } catch (err: any) {
+      console.error("[dashboard-routes] Erro ao revogar embed link:", err);
+      res.status(500).json({ error: "Erro ao revogar link de incorporação" });
+    }
+  }
+);
+
+/**
+ * GET /api/embed/dashboard/:token
+ * Public endpoint to validate embed token
+ */
+router.get(
+  "/embed/dashboard/:token",
+  async (req: Request, res: Response) => {
+    try {
+      const { token } = req.params;
+      
+      if (!token || typeof token !== "string") {
+        return res.status(400).json({ error: "Token inválido" });
+      }
+
+      const userId = await validateEmbedToken(token);
+      if (!userId) {
+        return res.status(404).json({ error: "Link expirado ou inválido" });
+      }
+
+      res.status(200).json({ userId, valid: true });
+    } catch (err: any) {
+      console.error("[dashboard-routes] Erro ao validar token:", err);
+      res.status(500).json({ error: "Erro ao validar token" });
+    }
+  }
+);
+
+export default router;
