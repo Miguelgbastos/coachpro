@@ -1,5 +1,5 @@
 import type { DashboardDataForInsights, DashboardInsightsResult } from "@/types";
-import { supabase } from "@/lib/supabase";
+import { supabase } from "@/src/lib/supabase";
 
 function getApiBaseUrl(): string {
   if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
@@ -13,6 +13,7 @@ const API_BASE_URL = getApiBaseUrl();
  * Get auth token from Supabase session
  */
 async function getAuthToken(): Promise<string> {
+  if (!supabase) throw new Error("Supabase não configurado");
   const { data } = await supabase.auth.getSession();
   if (!data.session?.access_token) throw new Error("Não autenticado");
   return data.session.access_token;
