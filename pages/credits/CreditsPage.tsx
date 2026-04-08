@@ -68,14 +68,17 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
   const handleBuyMore = async () => {
     setLoading(true);
     try {
+      console.log("[v0] Iniciando checkout com:", { channels, leadsPerMonth });
       const result = await createCheckout(
         clampChannels(channels),
         clampLeadsForCheckout(leadsPerMonth),
       );
+      console.log("[v0] Resultado checkout:", result);
       if (result?.initPoint) {
         window.location.href = result.initPoint;
       }
     } catch (err: any) {
+      console.log("[v0] Erro ao criar checkout:", err);
       alert(err.message || "Erro ao criar checkout");
     } finally {
       setLoading(false);
