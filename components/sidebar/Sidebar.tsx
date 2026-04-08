@@ -197,6 +197,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             DASHBOARD
           </button>
           <button
+            onClick={() => onViewChange("kanban")}
+            className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "kanban" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+          >
+            <svg
+              className="w-4 h-4 flex-shrink-0"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2"
+              />
+            </svg>
+            KANBAN
+          </button>
+          <button
             onClick={() => onViewChange("settings")}
             className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "settings" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
           >
@@ -224,7 +243,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto bg-slate-50/50">
-          {view === "chats" || view === "dashboard" || view === "settings" ? (
+          {view === "chats" || view === "dashboard" || view === "settings" || view === "kanban" ? (
             <div className="divide-y divide-slate-100">
               {view === "settings" && settingsSubView === "credits" && (
                 <div className="p-4 border-b border-slate-100">

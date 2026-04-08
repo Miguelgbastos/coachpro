@@ -17,6 +17,8 @@ import {
 } from "@/src/services/framework-service";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import type { UserPlan } from "@/src/services/plan-api";
+import { AutomationPanel } from "../kanban/AutomationPanel";
+import { AutomationSettings } from "../kanban/AutomationSettings";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -471,6 +473,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </p>
               </div>
             )}
+          </div>
+        </div>
+
+        {/* Automação por IA — Kanban */}
+        <div className="space-y-3">
+          <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
+            Automação por IA — Kanban
+          </h5>
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+            <AutomationPanel />
+          </div>
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4">
+            <AutomationSettings />
           </div>
         </div>
 
