@@ -10,7 +10,7 @@
     "build:all": "npm run build && npm run build:server",
     "lint": "eslint . --ext .js,.mjs,.cjs,.ts,.tsx",
     "lint:fix": "eslint . --ext .js,.mjs,.cjs,.ts,.tsx --fix",
-    "deploy": "npm run build:all && rsync -av --delete dist/ /var/www/html/app/ && pm2 restart coach-backend",
+    "deploy": "bash ./scripts/deploy-main.sh",
     "deploy:main": "bash ./scripts/deploy-main.sh",
     "preview": "vite preview"
   },
