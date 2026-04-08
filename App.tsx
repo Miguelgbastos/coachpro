@@ -33,6 +33,7 @@ import { promptService } from "./src/services/prompt-service";
 import { CreditsPage } from "./pages/credits/CreditsPage";
 import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
+import { KanbanBoard } from "./components/kanban/KanbanBoard";
 import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
 
 type AuthPage = "login" | "register" | "reset";
@@ -278,7 +279,7 @@ const App: React.FC = () => {
   const [isConnected, setIsConnected] = useState(false);
   const [connections, setConnections] = useState<ConnectionInstance[]>([]);
   const [currentView, setCurrentView] = useState<
-    "chats" | "dashboard" | "settings"
+    "chats" | "dashboard" | "settings" | "kanban"
   >("chats");
   const [settingsSubView, setSettingsSubView] = useState<"main" | "credits">("main");
   const [instanceCriteria, setInstanceCriteria] = useState<
@@ -1769,7 +1770,9 @@ const App: React.FC = () => {
       onProfilePictureError={handleProfilePictureError}
       historyLoading={isHistoryLoading}
     >
-      {currentView === "dashboard" ? (
+      {currentView === "kanban" ? (
+        <KanbanBoard userId={user?.id ?? ""} />
+      ) : currentView === "dashboard" ? (
         <Dashboard
           userId={user?.id}
           userName={user?.name}

@@ -10,6 +10,7 @@ import { dirname, join } from "path";
 import { existsSync, mkdirSync } from "fs";
 import subscriptionRoutes from "./subscription-routes.js";
 import dashboardShareRoutes from "./dashboard-share-routes.js";
+import kanbanRoutes from "./kanban/kanban-routes.js";
 import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
@@ -69,6 +70,7 @@ app.use(express.json());
 
 app.use("/api", subscriptionRoutes);
 app.use("/api", dashboardShareRoutes);
+app.use("/api/kanban", kanbanRoutes);
 
 const whatsappManager = new WhatsAppManager(authDir);
 
