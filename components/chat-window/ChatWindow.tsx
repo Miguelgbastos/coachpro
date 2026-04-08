@@ -9,6 +9,7 @@ import { ChatWindowProps } from "./types";
 import {
   analyzeConversation,
   analyzeConversationWithHeatmap,
+  coachChatAboutConversation,
   extractObjectionsFromConversation,
   generateSalesScript,
 } from "@/geminiService";
@@ -66,6 +67,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [currentSalesScript, setCurrentSalesScript] =
     useState<SalesScript | null>(null);
 
+  /** Painel "Chat" com o Coach (perguntas sobre follow-up / abordagem). */
+  const [showCoachChatDrawer, setShowCoachChatDrawer] = useState(false);
+  const [coachChatInput, setCoachChatInput] = useState("");
+  const [coachChatMessages, setCoachChatMessages] = useState<
+    { id: string; role: "user" | "assistant"; text: string }[]
+  >([]);
+  const [isCoachChatSending, setIsCoachChatSending] = useState(false);
+  const coachChatEndRef = useRef<HTMLDivElement>(null);
+
   /** Quantas mensagens exibir a partir das mais recentes (500 iniciais; expande ao "Ver mais"). */
   const [showFromTop, setShowFromTop] = useState(MESSAGES_PAGE_SIZE);
   const prevMessagesLengthRef = useRef(0);
@@ -77,6 +87,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const initial = n <= MESSAGES_PAGE_SIZE ? n : MESSAGES_PAGE_SIZE;
     setShowFromTop(initial);
     prevMessagesLengthRef.current = n;
+  }, [session?.id]);
+
+  useEffect(() => {
+    setShowCoachChatDrawer(false);
+    setCoachChatInput("");
+    setCoachChatMessages([]);
   }, [session?.id]);
 
   // Ao carregar mais mensagens (length aumentou), expandir a janela para exibir as novas
@@ -271,6 +287,56 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setIsAnalyzingHeatmap(false);
     }
   };
+
+  const handleCoachChatSend = async () => {
+    if (!session) return;
+    const q = coachChatInput.trim();
+    if (!q) return;
+    if (session.messages.length === 0) {
+      alert("Não há mensagens nesta conversa para a IA analisar.");
+      return;
+    }
+    setCoachChatInput("");
+    const priorThread = coachChatMessages.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+    const userMsg = {
+      id: `u-${Date.now()}`,
+      role: "user" as const,
+      text: q,
+    };
+    setCoachChatMessages((prev) => [...prev, userMsg]);
+    setIsCoachChatSending(true);
+    try {
+      const instanceId = session.id.substring(0, session.id.lastIndexOf("-"));
+      const saved = userId
+        ? await supabasePersistence.getCriteriaAnswers(userId, instanceId)
+        : null;
+      const criteriaTextOverride = saved
+        ? buildCriteriaFromAnswers(saved.answers)
+        : null;
+      const reply = await coachChatAboutConversation(session.messages, q, {
+        criteriaContext:
+          criteriaTextOverride && criteriaTextOverride.trim()
+            ? criteriaTextOverride
+            : null,
+        coachThread: priorThread.length > 0 ? priorThread : undefined,
+      });
+      setCoachChatMessages((prev) => [
+        ...prev,
+        { id: `a-${Date.now()}`, role: "assistant", text: reply },
+      ]);
+    } catch (error) {
+      showErrorToUser(error, "Erro no Chat com o Coach");
+    } finally {
+      setIsCoachChatSending(false);
+    }
+  };
+
+  useEffect(() => {
+    coachChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [coachChatMessages, showCoachChatDrawer]);
 
   const handleSaveCriteria = (
     criteria: CriteriaConfig,
@@ -808,7 +874,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         </div>
       </div>
 
-      <div className="w-full lg:w-96 flex-shrink-0 border-t lg:border-t-0 lg:border-l bg-white flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
+      <div className="relative w-full lg:w-96 flex-shrink-0 border-t lg:border-t-0 lg:border-l bg-white flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
         {rightPanel ? (
           <div className="flex-1 overflow-y-auto min-h-0 min-w-0">
             {rightPanel}
@@ -933,8 +999,120 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 </svg>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setShowCoachChatDrawer(true)}
+              className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white transition-all shrink-0"
+              title="Perguntar ao Coach sobre follow-up e abordagem usando esta conversa"
+              aria-label="Abrir Chat com o Coach"
+            >
+              Chat
+            </button>
           </div>
         </div>
+
+        {showCoachChatDrawer && (
+          <div
+            className="absolute inset-0 z-[100] flex flex-col bg-white min-h-0 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="coach-chat-title"
+          >
+            <div className="flex items-center justify-between p-3 border-b bg-slate-900 text-white shrink-0 gap-2">
+              <h2
+                id="coach-chat-title"
+                className="text-sm font-bold flex items-center gap-2 min-w-0"
+              >
+                <svg
+                  className="w-5 h-5 text-emerald-400 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                  aria-hidden
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 21l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
+                  />
+                </svg>
+                <span className="truncate">Chat com o Coach</span>
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowCoachChatDrawer(false)}
+                className="p-2 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white shrink-0"
+                aria-label="Fechar chat com o Coach"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+              {coachChatMessages.length === 0 && (
+                <p className="text-sm text-slate-500 leading-relaxed">
+                  Faça uma pergunta sobre esta conversa — por exemplo:{" "}
+                  <span className="text-slate-700 font-medium">
+                    como devo abordar um follow-up com esse cliente?
+                  </span>{" "}
+                  A IA usa o histórico do chat e, se existir, os critérios que você configurou em Ajustes.
+                </p>
+              )}
+              {coachChatMessages.map((m) => (
+                <div
+                  key={m.id}
+                  className={`rounded-xl px-3 py-2 text-sm ${
+                    m.role === "user"
+                      ? "bg-emerald-50 text-slate-900 ml-2 border border-emerald-100"
+                      : "bg-slate-100 text-slate-900 mr-2 border border-slate-200"
+                  }`}
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">
+                    {m.role === "user" ? "Você" : "Coach"}
+                  </p>
+                  <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                </div>
+              ))}
+              {isCoachChatSending && (
+                <p className="text-xs text-slate-400 flex items-center gap-2">
+                  <span className="inline-block w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                  Pensando…
+                </p>
+              )}
+              <div ref={coachChatEndRef} />
+            </div>
+            <div className="p-3 border-t border-slate-200 bg-slate-50 shrink-0 flex flex-col gap-2">
+              <label htmlFor="coach-chat-input" className="sr-only">
+                Sua pergunta ao Coach
+              </label>
+              <textarea
+                id="coach-chat-input"
+                value={coachChatInput}
+                onChange={(e) => setCoachChatInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleCoachChatSend();
+                  }
+                }}
+                placeholder='Ex.: "Como devo abordar um follow-up com esse cliente?"'
+                rows={3}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 resize-none focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50"
+                disabled={isCoachChatSending}
+              />
+              <button
+                type="button"
+                onClick={() => void handleCoachChatSend()}
+                disabled={isCoachChatSending || !coachChatInput.trim()}
+                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                Enviar
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-4 min-h-0 min-w-0">
           {/* Exibir Heatmap se disponível e modo selecionado */}

@@ -770,3 +770,74 @@ Responda **apenas** com um objeto JSON estruturado para integração no sistema.
   const result = JSON.parse(response.text);
   return result;
 };
+
+/**
+ * Chat assistido: responde uma pergunta sobre a conversa (ex.: follow-up, abordagem).
+ * Texto livre em português; opcionalmente usa critérios salvos como contexto extra.
+ */
+export const coachChatAboutConversation = async (
+  messages: Message[],
+  userQuestion: string,
+  options?: {
+    criteriaContext?: string | null;
+    /** Mensagens anteriores neste painel (usuário + coach) para follow-ups */
+    coachThread?: { role: "user" | "assistant"; text: string }[];
+  },
+): Promise<string> => {
+  const apiKey =
+    import.meta.env.VITE_GEMINI_API_KEY || import.meta.env.GEMINI_API_KEY || "";
+  if (!apiKey) {
+    throw new Error(
+      "Chave da API Gemini não configurada. Adicione VITE_GEMINI_API_KEY no arquivo .env",
+    );
+  }
+  if (!userQuestion.trim()) {
+    throw new Error("Digite uma pergunta.");
+  }
+  const ai = new GoogleGenAI({ apiKey });
+
+  const conversationContext = messages
+    .map((m) => `${m.sender === "agent" ? "Vendedor" : "Cliente"}: ${m.text}`)
+    .join("\n");
+
+  const criteriaBlock =
+    options?.criteriaContext && options.criteriaContext.trim()
+      ? `\n### Critérios / contexto do negócio (use para alinhar o conselho):\n${options.criteriaContext.trim()}\n`
+      : "";
+
+  const threadBlock =
+    options?.coachThread && options.coachThread.length > 0
+      ? `\n### Perguntas e respostas anteriores neste painel (continue o raciocínio se fizer sentido):\n${options.coachThread
+          .map(
+            (t) =>
+              `${t.role === "user" ? "Usuário" : "Coach"}: ${t.text}`,
+          )
+          .join("\n")}\n`
+      : "";
+
+  const contents = `Você é um coach de vendas e atendimento no WhatsApp. O usuário está analisando uma conversa real entre vendedor e cliente/lead.
+
+Sua tarefa: responder à pergunta do usuário de forma **prática, direta e acionável** em português do Brasil. Se fizer sentido, sugira mensagens de exemplo para follow-up ou próximo passo. Não invente fatos que não apareçam na conversa; quando faltar informação, diga o que o vendedor poderia perguntar para destravar.
+
+${criteriaBlock}
+### Transcrição da conversa (WhatsApp):
+${conversationContext}
+${threadBlock}
+### Nova pergunta do usuário:
+${userQuestion.trim()}
+
+### Resposta (texto corrido; pode usar markdown leve: ## títulos, listas, negrito):`;
+
+  const response = await generateContentWithFallback(ai, {
+    contents,
+    config: {
+      responseMimeType: "text/plain",
+    },
+  });
+
+  const text = response.text?.trim();
+  if (!text) {
+    throw new Error("Resposta vazia do modelo. Tente novamente.");
+  }
+  return text;
+};
