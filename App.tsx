@@ -31,6 +31,7 @@ import { mergeQuestionsFromFrameworks } from "./src/services/framework-service";
 import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
 import { CreditsPage } from "./pages/credits/CreditsPage";
+import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
 
@@ -1544,6 +1545,12 @@ const App: React.FC = () => {
   // Tela de carregamento inicial
   if (authLoading && !user && !isRecoveryMode) {
     return <LoadingScreen />;
+  }
+
+  // Verificar se é rota de embed do dashboard (pública, sem autenticação)
+  const embedMatch = window.location.pathname.match(/\/embed\/dashboard\/([a-f0-9]{32})/);
+  if (embedMatch && embedMatch[1]) {
+    return <EmbedDashboardPage token={embedMatch[1]} />;
   }
 
   // Tela de nova senha (após clicar no link do email)

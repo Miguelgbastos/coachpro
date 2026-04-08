@@ -9,6 +9,7 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { existsSync, mkdirSync } from "fs";
 import subscriptionRoutes from "./subscription-routes.js";
+import dashboardShareRoutes from "./dashboard-share-routes.js";
 import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
@@ -67,6 +68,7 @@ app.post(
 app.use(express.json());
 
 app.use("/api", subscriptionRoutes);
+app.use("/api", dashboardShareRoutes);
 
 const whatsappManager = new WhatsAppManager(authDir);
 

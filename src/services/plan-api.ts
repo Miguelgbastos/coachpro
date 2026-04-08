@@ -79,18 +79,23 @@ export async function createCheckout(
 ): Promise<{ initPoint: string } | null> {
   try {
     const headers = await getAuthHeaders();
+    console.log("[v0] Enviando checkout request:", { API_BASE, channels, leadsPerMonth });
     const res = await fetch(`${API_BASE}/api/checkout/create`, {
       method: "POST",
       headers,
       body: JSON.stringify({ channels, leadsPerMonth }),
     });
+    console.log("[v0] Resposta do servidor:", { status: res.status, statusText: res.statusText });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
+      console.log("[v0] Erro response:", err);
       throw new Error(err.error || "Erro ao criar checkout");
     }
     const data = await res.json();
+    console.log("[v0] Checkout data:", data);
     return data.initPoint ? { initPoint: data.initPoint } : null;
   } catch (err: any) {
+    console.log("[v0] Catch error:", err.message);
     throw err;
   }
 }
