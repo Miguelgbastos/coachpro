@@ -1,12 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { CriteriaFrameworkPicker } from "@/components/criteria-onboarding/CriteriaFrameworkPicker";
-import { CriteriaOnboardingChoice } from "@/components/criteria-onboarding/CriteriaOnboardingChoice";
 import { CriteriaOnboardingWizard } from "@/components/criteria-onboarding/CriteriaOnboardingWizard";
 import { getFlatQuestionsForLegacyWizard } from "@/components/criteria-onboarding/constants";
-import type {
-  CriteriaOnboardingAnswers,
-  OnboardingMode,
-} from "@/components/criteria-onboarding/types";
+import type { CriteriaOnboardingAnswers } from "@/components/criteria-onboarding/types";
 import {
   fetchFrameworksByIds,
   mergeQuestionsFromFrameworks,
@@ -42,8 +38,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   const [showFrameworkPicker, setShowFrameworkPicker] = useState(false);
   const [frameworks, setFrameworks] = useState<FrameworkRow[] | null>(null);
   const [legacyMode, setLegacyMode] = useState(false);
-  const [onboardingMode, setOnboardingMode] =
-    useState<OnboardingMode>("full");
   const [initialAnswers, setInitialAnswers] = useState<
     CriteriaOnboardingAnswers | undefined
   >(undefined);
@@ -56,7 +50,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     setLegacyMode(false);
     setInitialAnswers(undefined);
     setShowWizard(false);
-    setOnboardingMode("full");
   }, []);
 
   useEffect(() => {
@@ -105,7 +98,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
           if (fws.length > 0) {
             setFrameworks(fws);
             setInitialAnswers(saved.answers);
-            setOnboardingMode(saved.onboarding_mode);
             setShowWizard(true);
             return;
           }
@@ -113,7 +105,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         if (hasContent) {
           setLegacyMode(true);
           setInitialAnswers(saved.answers);
-          setOnboardingMode(saved.onboarding_mode);
           setShowWizard(true);
           return;
         }
@@ -134,7 +125,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       userId,
       instanceId,
       legacyMode ? answers : { ...answers, selectedFrameworkIds: ids },
-      onboardingMode,
+      "quick",
       legacyMode ? null : ids[0] ?? null,
     );
     onSaved?.();
@@ -174,7 +165,9 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         <CriteriaFrameworkPicker
           onConfirm={(fws) => {
             setFrameworks(fws);
+            setInitialAnswers(undefined);
             setShowFrameworkPicker(false);
+            setShowWizard(true);
           }}
           onCancel={() => {
             reset();
@@ -183,32 +176,15 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         />
       )}
 
-      {!showWizard &&
-        !showFrameworkPicker &&
-        frameworks &&
-        frameworks.length > 0 && (
-          <CriteriaOnboardingChoice
-            onChoose={(mode) => {
-              setOnboardingMode(mode);
-              setInitialAnswers(undefined);
-              setShowWizard(true);
-            }}
-            onCancel={() => {
-              reset();
-              onClose();
-            }}
-          />
-        )}
-
       {showWizard && (
         <CriteriaOnboardingWizard
-          key={`${instanceId}-${legacyMode ? "legacy" : frameworks?.map((f) => f.id).join("-")}-${onboardingMode}-${initialAnswers ? "edit" : "new"}`}
-          mode={onboardingMode}
+          key={`${instanceId}-${legacyMode ? "legacy" : frameworks?.map((f) => f.id).join("-")}-${initialAnswers ? "edit" : "new"}`}
+          mode="quick"
           questions={
             legacyMode
-              ? getFlatQuestionsForLegacyWizard(onboardingMode)
+              ? getFlatQuestionsForLegacyWizard("quick")
               : frameworks && frameworks.length > 0
-                ? mergeQuestionsFromFrameworks(frameworks, onboardingMode)
+                ? mergeQuestionsFromFrameworks(frameworks, "quick")
                 : []
           }
           frameworkName={
@@ -221,7 +197,9 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
             if (legacyMode) {
               reset();
               onClose();
+              return;
             }
+            setShowFrameworkPicker(true);
           }}
         />
       )}

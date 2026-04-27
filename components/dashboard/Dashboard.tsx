@@ -94,12 +94,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   userName,
   sessions,
   connections,
+  hasKommoWebhook,
   onRenameConnection,
   onDisconnectInstance,
   onReconnect,
   onCriteriaAnswersSaved,
   onLogout,
-  onKommoWebhookRemoved,
 }) => {
   const [aiInsights, setAiInsights] = useState<DashboardInsightsResult | null>(
     null,
@@ -124,9 +124,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
   } | null>(null);
   const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
   const [removeSubmitting, setRemoveSubmitting] = useState(false);
-  const [kommoWebhookUrl, setKommoWebhookUrl] = useState<string | null>(null);
-  const [kommoWebhookCopied, setKommoWebhookCopied] = useState(false);
-  const [removingKommoWebhook, setRemovingKommoWebhook] = useState(false);
   const [frameworksByInstanceId, setFrameworksByInstanceId] = useState<
     Record<string, FrameworkRow[]>
   >({});
@@ -181,25 +178,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       .catch(() => setLoadingIdealScript(false));
   }, [userId]);
 
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    setKommoWebhookCopied(false);
-    supabasePersistence
-      .getKommoWebhook(userId)
-      .then((row) => {
-        if (cancelled) return;
-        const url = row?.status === "active" ? row.webhook_url : null;
-        setKommoWebhookUrl(url?.trim() ? url : null);
-      })
-      .catch(() => {
-        if (!cancelled) setKommoWebhookUrl(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-
   const closedSalesSessions = useMemo(
     () => sessions.filter((s) => s.markedAsSale === true),
     [sessions],
@@ -248,6 +226,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
     });
 
+    // Conexão Kommo CRM (quando ativa) também entra como fonte no dashboard.
+    if (hasKommoWebhook && !statsMap.has("kommo")) {
+      statsMap.set("kommo", {
+        sourceId: "kommo",
+        sourceName: "Kommo CRM",
+        totalSessions: 0,
+        totalAnalyses: 0,
+        averageScore: 0,
+        heatmaps: [],
+        averageHeatmap: {
+          estrutura: 0,
+          spiced: 0,
+          solucao: 0,
+          objeções: 0,
+          rapport: 0,
+          nota_final: 0,
+        },
+      });
+    }
+
     sessions.forEach((session) => {
       // Extrair sourceId do sessionId (formato: instanceId-contactJid)
       // O sessionId é criado como `${instanceId}-${clientJid}`, então precisamos pegar tudo antes do último '-'
@@ -265,19 +263,24 @@ export const Dashboard: React.FC<DashboardProps> = ({
         }
       }
 
-      // Se não encontrou, tentar extrair do formato padrão
+      // Se não encontrou por conexão WhatsApp, mapear fontes não-WhatsApp conhecidas.
       if (!sourceId) {
-        // Assumir que instanceId começa com "instance-"
-        const match = session.id.match(/^(instance-[^-]+)/);
-        if (match) {
-          sourceId = match[1];
-          const connection = connections.find((c) => c.id === sourceId);
-          sourceName = connection?.name || `Fonte ${sourceId.slice(-6)}`;
+        if (session.id.startsWith("kommo-")) {
+          sourceId = "kommo";
+          sourceName = "Kommo CRM";
         } else {
-          // Fallback: usar primeira parte antes do primeiro '-'
-          sourceId = session.id.split("-")[0];
-          const connection = connections.find((c) => c.id === sourceId);
-          sourceName = connection?.name || `Fonte ${sourceId.slice(-6)}`;
+        // Assumir que instanceId começa com "instance-"
+          const match = session.id.match(/^(instance-[^-]+)/);
+          if (match) {
+            sourceId = match[1];
+            const connection = connections.find((c) => c.id === sourceId);
+            sourceName = connection?.name || `Fonte ${sourceId.slice(-6)}`;
+          } else {
+            // Fallback: usar primeira parte antes do primeiro '-'
+            sourceId = session.id.split("-")[0];
+            const connection = connections.find((c) => c.id === sourceId);
+            sourceName = connection?.name || `Fonte ${sourceId.slice(-6)}`;
+          }
         }
       }
 
@@ -541,11 +544,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [connections],
   );
 
-  /** Quantas instâncias estão realmente ligadas ao backend WhatsApp agora */
-  const connectedLiveCount = useMemo(
-    () => connections.filter((c) => c.status === "active").length,
-    [connections],
-  );
+  /** Quantas conexões estão realmente ligadas (WhatsApp ativo + Kommo webhook ativo). */
+  const connectedLiveCount = useMemo(() => {
+    const activeWhats = connections.filter((c) => c.status === "active").length;
+    return activeWhats + (hasKommoWebhook ? 1 : 0);
+  }, [connections, hasKommoWebhook]);
+
+  const connectedLiveSubtitle = useMemo(() => {
+    const hasActiveWhats = connections.some((c) => c.status === "active");
+    if (hasActiveWhats && hasKommoWebhook) {
+      return "WhatsApp e Kommo CRM conectados neste momento";
+    }
+    if (hasActiveWhats) {
+      return "WhatsApp conectado ao servidor neste momento";
+    }
+    if (hasKommoWebhook) {
+      return "Kommo CRM conectado via webhook";
+    }
+    return "Sem conexões ativas neste momento";
+  }, [connections, hasKommoWebhook]);
 
   const startEditingName = (sourceId: string) => {
     const currentName = connectionById.get(sourceId)?.name || "";
@@ -756,7 +773,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                  Instâncias ligadas
+                  Conexões ligadas
                 </p>
                 <h2 className="text-4xl font-bold text-slate-900">
                   {connectedLiveCount}
@@ -781,80 +798,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </svg>
               </div>
             </div>
-            <div className="mt-4 text-sm text-slate-500">
-              WhatsApp conectado ao servidor neste momento
-            </div>
+            <div className="mt-4 text-sm text-slate-500">{connectedLiveSubtitle}</div>
           </div>
         </div>
-
-        {/* Integração Kommo CRM (webhook por utilizador) */}
-        {kommoWebhookUrl ? (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 mb-8">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div className="min-w-0">
-                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
-                  Kommo CRM
-                </h3>
-                <p className="text-sm text-slate-500 mt-1">
-                  Webhook ativo para receber payloads do CRM.
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto min-w-0">
-                <input
-                  value={kommoWebhookUrl}
-                  readOnly
-                  className="w-full md:w-[520px] max-w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 text-xs sm:text-sm font-mono"
-                  aria-label="Webhook Kommo CRM"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(kommoWebhookUrl);
-                      setKommoWebhookCopied(true);
-                      window.setTimeout(
-                        () => setKommoWebhookCopied(false),
-                        2000,
-                      );
-                    } catch {
-                      setKommoWebhookCopied(true);
-                      window.setTimeout(
-                        () => setKommoWebhookCopied(false),
-                        2000,
-                      );
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-black hover:bg-blue-700 transition-colors min-w-[140px]"
-                  aria-label="Copiar webhook Kommo"
-                >
-                  {kommoWebhookCopied ? "Copiado" : "Copiar webhook"}
-                </button>
-                <button
-                  type="button"
-                  disabled={removingKommoWebhook}
-                  onClick={async () => {
-                    if (!userId || !kommoWebhookUrl) return;
-                    try {
-                      setRemovingKommoWebhook(true);
-                      await supabasePersistence.removeKommoWebhook(userId);
-                      setKommoWebhookUrl(null);
-                      setKommoWebhookCopied(false);
-                      void onKommoWebhookRemoved?.();
-                    } catch (error) {
-                      showErrorToUser(error, "Erro ao excluir webhook Kommo");
-                    } finally {
-                      setRemovingKommoWebhook(false);
-                    }
-                  }}
-                  className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm font-black hover:bg-red-100 transition-colors disabled:opacity-50 min-w-[140px]"
-                  aria-label="Excluir webhook Kommo"
-                >
-                  {removingKommoWebhook ? "Excluindo..." : "Excluir webhook"}
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : null}
 
         {/* Instâncias Ativas */}
         {sourceStats.length === 0 ? (
@@ -876,7 +822,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Nenhuma instância ativa
             </p>
             <p className="text-xs text-slate-300 mt-1">
-              Conecte o WhatsApp ou use o Kommo CRM (webhook) para ver os indicadores por instância
+              {hasKommoWebhook
+                ? "Aguardando conversas do Kommo CRM para gerar indicadores."
+                : "Conecte o WhatsApp ou configure o Kommo CRM em Ajustes para ver os indicadores por instância"}
             </p>
           </div>
         ) : (
@@ -906,6 +854,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="p-6 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                   {(() => {
                     const conn = connectionById.get(source.sourceId);
+                    const isKommoSource = source.sourceId === "kommo";
                     const phoneLabel = formatPhoneNumber(conn?.phoneNumber);
                     const displayName = resolveDisplayName(
                       source.sourceName,
@@ -914,12 +863,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     const isEditing = editingNameSourceId === source.sourceId;
                     const isSaving = savingNameSourceId === source.sourceId;
                     const status = conn?.status;
-                    const statusLabel = conn
-                      ? getConnectionStatusLabel(status)
-                      : "Sem registo de ligação";
-                    const statusClass = conn
-                      ? getConnectionStatusBadgeClass(status)
-                      : "bg-amber-50 text-amber-900 border border-amber-200";
+                    const statusLabel = isKommoSource
+                      ? hasKommoWebhook
+                        ? "Webhook ativo"
+                        : "Sem webhook"
+                      : conn
+                        ? getConnectionStatusLabel(status)
+                        : "Sem registo de ligação";
+                    const statusClass = isKommoSource
+                      ? hasKommoWebhook
+                        ? "bg-blue-50 text-blue-800 border border-blue-200"
+                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                      : conn
+                        ? getConnectionStatusBadgeClass(status)
+                        : "bg-amber-50 text-amber-900 border border-amber-200";
                     const isRemoving =
                       confirmRemove?.sourceId === source.sourceId &&
                       removeSubmitting;
@@ -928,12 +885,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         <div className="flex items-center gap-3 flex-wrap">
                           {!isEditing ? (
                             <h3 className="text-xl font-bold text-slate-900">
-                              {phoneLabel} - {displayName}
+                              {isKommoSource ? "Kommo CRM" : `${phoneLabel} - ${displayName}`}
                             </h3>
                           ) : (
                             <div className="flex items-center gap-2 flex-wrap">
                               <span className="text-sm font-semibold text-slate-700">
-                                {phoneLabel}
+                                {isKommoSource ? "Kommo CRM" : phoneLabel}
                               </span>
                               <span className="text-slate-300">-</span>
                               <input
@@ -965,14 +922,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           <span
                             className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${statusClass}`}
                             title={
-                              conn
+                              isKommoSource
+                                ? "Estado do webhook Kommo CRM."
+                                : conn
                                 ? `Estado reportado pelo servidor: ${status}`
                                 : "Esta fonte aparece por causa de conversas em cache; pode não haver WhatsApp ligado."
                             }
                           >
                             {statusLabel}
                           </span>
-                          {!isEditing && conn?.status !== "active" && onReconnect && (
+                          {!isKommoSource &&
+                            !isEditing &&
+                            conn?.status !== "active" &&
+                            onReconnect && (
                             <button
                               type="button"
                               onClick={() => onReconnect(source.sourceId)}
@@ -981,7 +943,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               Reconectar
                             </button>
                           )}
-                          {!isEditing && onDisconnectInstance && (
+                          {!isKommoSource && !isEditing && onDisconnectInstance && (
                             <button
                               type="button"
                               disabled={isRemoving}
@@ -991,7 +953,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               {isRemoving ? "A remover…" : "Remover instância"}
                             </button>
                           )}
-                          {!isEditing && (
+                          {!isKommoSource && !isEditing && (
                             <button
                               type="button"
                               onClick={() => startEditingName(source.sourceId)}
@@ -1000,7 +962,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               Editar nome
                             </button>
                           )}
-                          {!isEditing && userId && (
+                          {!isKommoSource && !isEditing && userId && (
                             <button
                               type="button"
                               onClick={() =>

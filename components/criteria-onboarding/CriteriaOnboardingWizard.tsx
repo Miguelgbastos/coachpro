@@ -26,6 +26,7 @@ interface CriteriaOnboardingWizardProps {
   initialAnswers?: CriteriaOnboardingAnswers;
   onComplete: (answers: CriteriaOnboardingAnswers) => void;
   onCancel: () => void;
+  onSkip?: () => void;
 }
 
 export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> = ({
@@ -35,6 +36,7 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
   initialAnswers,
   onComplete,
   onCancel,
+  onSkip,
 }) => {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   const [answers, setAnswers] = useState<CriteriaOnboardingAnswers>(() => initialAnswers ?? {});
@@ -185,6 +187,15 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
             {isFirst ? "Cancelar" : "Voltar"}
           </button>
           <div className="flex-1" />
+          {onSkip && (
+            <button
+              type="button"
+              onClick={onSkip}
+              className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
+            >
+              Pular
+            </button>
+          )}
           <button
             type="button"
             onClick={handleNext}

@@ -240,7 +240,7 @@ Responde APENAS com JSON (camadas 0-100 só se aplicável conforme regras acima)
   const merged: HeatmapAnalysis = {
     ...base,
     ...parsed,
-    analise: {
+          analise: {
       estrutura: parsed.analise.estrutura ?? base.analise.estrutura,
       spiced: parsed.analise.spiced ?? base.analise.spiced,
       solucao: parsed.analise.solucao ?? base.analise.solucao,

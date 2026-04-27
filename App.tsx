@@ -22,10 +22,9 @@ import { WelcomeScreen } from "./pages/welcome";
 import { PaywallScreen } from "./pages/paywall";
 import { useAuth } from "./src/hooks/useAuth";
 import { usePlan } from "./src/hooks/usePlan";
-import { CriteriaOnboardingChoice } from "./components/criteria-onboarding/CriteriaOnboardingChoice";
 import { CriteriaFrameworkPicker } from "./components/criteria-onboarding/CriteriaFrameworkPicker";
 import { CriteriaOnboardingWizard } from "./components/criteria-onboarding/CriteriaOnboardingWizard";
-import type { OnboardingMode, CriteriaOnboardingAnswers } from "./components/criteria-onboarding/types";
+import type { CriteriaOnboardingAnswers } from "./components/criteria-onboarding/types";
 import type { FrameworkRow } from "./src/services/framework-service";
 import { mergeQuestionsFromFrameworks } from "./src/services/framework-service";
 import { supabasePersistence } from "./src/services/supabase-persistence";
@@ -36,6 +35,7 @@ import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { KanbanBoard } from "./components/kanban/KanbanBoard";
 import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
+import { buildKommoSessionsFromEvents } from "./src/utils/kommo-events";
 
 type AuthPage = "login" | "register" | "reset";
 
@@ -307,8 +307,6 @@ const App: React.FC = () => {
   // Controla exibição do modal de critérios após primeira conexão
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
   // Fluxo onboarding: escolha de framework → Rápido/Completo → wizard (sem edição em texto livre neste fluxo)
-  const [showOnboardingWizard, setShowOnboardingWizard] = useState(false);
-  const [onboardingMode, setOnboardingMode] = useState<OnboardingMode>("full");
   /** Frameworks escolhidos (multi-seleção) antes de Rápido/Completo; perguntas unidas do Supabase. */
   const [onboardingFrameworks, setOnboardingFrameworks] = useState<FrameworkRow[] | null>(null);
   // ID da instância que acabou de conectar (para associar critérios)
@@ -461,7 +459,83 @@ const App: React.FC = () => {
     }
   }, [user, hasLoadedFromStorage]);
 
-  // Mensagens vêm apenas do WhatsApp (historyBatch); não carregamos conversas/mensagens do Supabase
+  // Kommo CRM: carregar eventos já recebidos em `webhooks_events` e projetar em sessões no Chat.
+  useEffect(() => {
+    if (!user?.id || !hasKommoWebhook) return;
+    let cancelled = false;
+
+    const mergeKommoSessions = (prev: ChatSession[], incoming: ChatSession[]) => {
+      const byId = new Map<string, ChatSession>(
+        prev.map((s) => [s.id, { ...s, messages: [...s.messages] }]),
+      );
+
+      const keyFor = (m: Message) => `${m.sender}|${m.rawTimestamp || 0}|${m.text}`;
+
+      for (const session of incoming) {
+        const existing = byId.get(session.id);
+        if (!existing) {
+          byId.set(session.id, session);
+          continue;
+        }
+
+        const messageMap = new Map<string, Message>();
+        for (const msg of [...existing.messages, ...session.messages]) {
+          messageMap.set(keyFor(msg), msg);
+        }
+        const mergedMessages = Array.from(messageMap.values()).sort(
+          (a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0),
+        );
+        const last = mergedMessages[mergedMessages.length - 1];
+
+        byId.set(session.id, {
+          ...existing,
+          contactName: session.contactName || existing.contactName,
+          messages: mergedMessages,
+          lastMessage: last?.text ?? existing.lastMessage,
+          timestamp: last
+            ? new Date(last.rawTimestamp || Date.now()).toLocaleTimeString("pt-BR", {
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : existing.timestamp,
+          lastMessageTimestamp: last?.rawTimestamp ?? existing.lastMessageTimestamp,
+        });
+      }
+
+      return Array.from(byId.values()).sort(
+        (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
+      );
+    };
+
+    const loadKommoSessions = async () => {
+      const events = await supabasePersistence.getKommoWebhookEvents(user.id, 200);
+      if (cancelled || events.length === 0) return;
+
+      const kommoSessions = buildKommoSessionsFromEvents(events);
+      if (kommoSessions.length === 0) return;
+
+      setInstanceIdsWithSessions((prev) => {
+        const next = new Set(prev);
+        next.add("kommo");
+        return next;
+      });
+
+      setSessions((prev) => mergeKommoSessions(prev, kommoSessions));
+    };
+
+    void loadKommoSessions();
+    const timer = window.setInterval(() => {
+      void loadKommoSessions();
+    }, 30000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user?.id, hasKommoWebhook]);
+
+  // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket);
+  // para Kommo usamos eventos persistidos em `webhooks_events`.
 
   // Ao abrir Ajustes, recarregar critérios do Supabase para exibir o que está salvo (evita tela vazia após refresh)
   useEffect(() => {
@@ -533,11 +607,26 @@ const App: React.FC = () => {
             setTimeout(retry, 3000);
             console.log("📱 Backend sem instâncias no momento; mantendo chat e reconsultando (troca de aba?)");
           } else {
-            setSessions([]);
-            setInstanceCriteria(new Map());
-            supabasePersistence.deleteAllConversations(user.id).catch(() => {});
-            supabasePersistence.removeAllInstances(user.id).catch(() => {});
-            console.log("🧹 Startup: nenhuma instância no backend, dados limpos");
+            const kommoRow = await supabasePersistence.getKommoWebhook(user.id);
+            const hasActiveKommo = Boolean(
+              kommoRow?.webhook_url?.trim() &&
+                (kommoRow.status || "active").toLowerCase() !== "disabled",
+            );
+            if (hasActiveKommo) {
+              setIsConnected(true);
+              setInstanceIdsWithSessions((prev) => {
+                const next = new Set(prev);
+                next.add("kommo");
+                return next;
+              });
+              console.log("🔗 Startup: sem instância WhatsApp, mantendo app ativo via Kommo CRM");
+            } else {
+              setSessions([]);
+              setInstanceCriteria(new Map());
+              supabasePersistence.deleteAllConversations(user.id).catch(() => {});
+              supabasePersistence.removeAllInstances(user.id).catch(() => {});
+              console.log("🧹 Startup: nenhuma instância no backend, dados limpos");
+            }
           }
         } else {
           // Usuário já tinha WhatsApp conectado (Supabase): ir direto pro chat mesmo se status ainda for "connecting"
@@ -556,7 +645,7 @@ const App: React.FC = () => {
           setSessions((prev) => {
             const cleaned = prev.filter((s) => {
               const instId = s.id.substring(0, s.id.lastIndexOf("-"));
-              return activeIds.has(instId);
+              return instId === "kommo" || activeIds.has(instId);
             });
             if (cleaned.length !== prev.length) {
               console.log(
@@ -940,8 +1029,14 @@ const App: React.FC = () => {
     };
     const handleInstanceDisconnected = () => {
       loadInstances();
-      setSessions([]);
-      setInstanceCriteria(new Map());
+      setSessions((prev) => prev.filter((s) => s.id.startsWith("kommo-")));
+      setInstanceCriteria((prev) => {
+        const next = new Map(prev);
+        for (const key of next.keys()) {
+          if (key !== "kommo") next.delete(key);
+        }
+        return next;
+      });
       if (user) {
         supabasePersistence.deleteAllConversations(user.id).catch(() => {});
         supabasePersistence.removeAllInstances(user.id).catch(() => {});
@@ -1231,7 +1326,7 @@ const App: React.FC = () => {
       setSessions((prev) =>
         prev.filter((s) => {
           const sessInstId = s.id.substring(0, s.id.lastIndexOf("-"));
-          return activeInstanceIds.has(sessInstId);
+          return sessInstId === "kommo" || activeInstanceIds.has(sessInstId);
         }),
       );
 
@@ -1249,20 +1344,11 @@ const App: React.FC = () => {
         setNewConnectedInstanceId(instanceId);
       }
 
-      setTimeout(async () => {
-        const targetId = instanceId || instances[0]?.id;
-        if (targetId && !instanceCriteria.has(targetId)) {
-          const hasSaved = user && (await supabasePersistence.hasSavedCriteria(user.id));
-          if (hasSaved) {
-            const criteriaMap = await supabasePersistence.getCriteria(user!.id);
-            if (criteriaMap.size > 0) {
-              setInstanceCriteria(criteriaMap);
-            }
-          } else {
-            setShowCriteriaSetup(true);
-          }
-        }
-      }, 3000);
+      const targetId = instanceId || instances[0]?.id;
+      if (targetId && !instanceCriteria.has(targetId)) {
+        setNewConnectedInstanceId(targetId);
+        setShowCriteriaSetup(true);
+      }
     } catch (error) {
       console.error("Erro ao conectar:", error);
     }
@@ -1291,15 +1377,22 @@ const App: React.FC = () => {
       updateInstanceCriteria(targetId, criteria);
     }
     setShowCriteriaSetup(false);
-    setShowOnboardingWizard(false);
     setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
     setForceShowWelcome(false);
   };
 
+  const handleSkipCriteriaSetup = () => {
+    setShowCriteriaSetup(false);
+    setOnboardingFrameworks(null);
+    setNewConnectedInstanceId(null);
+    setCurrentView("dashboard");
+    setIsConnected(true);
+    setForceShowWelcome(false);
+  };
+
   const handleBackToConnectionSelection = () => {
     setShowCriteriaSetup(false);
-    setShowOnboardingWizard(false);
     setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
     setCurrentView("chats");
@@ -1339,7 +1432,7 @@ const App: React.FC = () => {
         updatedConnections.length === 0 ||
         !updatedConnections.some((c) => c.status === "active")
       ) {
-        setIsConnected(false);
+        setIsConnected(Boolean(hasKommoWebhook));
       }
     } catch (error) {
       if (import.meta.env.DEV) {
@@ -1712,7 +1805,7 @@ const App: React.FC = () => {
     return <LoadingScreen />;
   }
 
-  // Modal de configuração de critérios (após conexão ou ao pular)
+  // Modal de configuração de critérios após conectar CRM/WhatsApp
   if (showCriteriaSetup) {
     const defaultCriteria: CriteriaConfig = {
       estrutura: "",
@@ -1722,14 +1815,15 @@ const App: React.FC = () => {
       rapport: "",
     };
 
-    if (showOnboardingWizard && onboardingFrameworks && onboardingFrameworks.length > 0) {
-      const wizardQuestions = mergeQuestionsFromFrameworks(onboardingFrameworks, onboardingMode);
+    if (onboardingFrameworks && onboardingFrameworks.length > 0) {
+      const wizardQuestions = mergeQuestionsFromFrameworks(onboardingFrameworks, "quick");
       const frameworkLabel = onboardingFrameworks.map((f) => f.name).join(", ");
       return (
         <CriteriaOnboardingWizard
-          mode={onboardingMode}
+          mode="quick"
           questions={wizardQuestions}
           frameworkName={frameworkLabel}
+          onSkip={handleSkipCriteriaSetup}
           onComplete={async (answers: CriteriaOnboardingAnswers) => {
             if (user) {
               const ids = onboardingFrameworks.map((f) => f.id);
@@ -1737,25 +1831,11 @@ const App: React.FC = () => {
                 user.id,
                 newConnectedInstanceId ?? null,
                 { ...answers, selectedFrameworkIds: ids },
-                onboardingMode,
+                "quick",
                 ids[0] ?? null,
               );
             }
             handleInitialCriteriaSave(defaultCriteria);
-          }}
-          onCancel={() => {
-            setShowOnboardingWizard(false);
-          }}
-        />
-      );
-    }
-
-    if (onboardingFrameworks && onboardingFrameworks.length > 0) {
-      return (
-        <CriteriaOnboardingChoice
-          onChoose={(mode) => {
-            setOnboardingMode(mode);
-            setShowOnboardingWizard(true);
           }}
           onCancel={() => {
             setOnboardingFrameworks(null);
@@ -1766,8 +1846,11 @@ const App: React.FC = () => {
 
     return (
       <CriteriaFrameworkPicker
-        onConfirm={(fws) => setOnboardingFrameworks(fws)}
+        onConfirm={(fws) => {
+          setOnboardingFrameworks(fws);
+        }}
         onCancel={handleBackToConnectionSelection}
+        onPular={handleSkipCriteriaSetup}
       />
     );
   }
@@ -1822,42 +1905,6 @@ const App: React.FC = () => {
           onProceed={async () => {
             setForceShowWelcome(false);
             setKommoConnect({ open: false, webhookUrl: "" });
-            if (!user?.id) {
-              setNewConnectedInstanceId("kommo");
-              setShowCriteriaSetup(true);
-              return;
-            }
-
-            const savedKommo = await supabasePersistence.getCriteriaAnswers(
-              user.id,
-              "kommo",
-            );
-            const answers = savedKommo?.answers;
-            const hasFrameworkSelection = Boolean(
-              (Array.isArray(answers?.selectedFrameworkIds) &&
-                answers?.selectedFrameworkIds.length > 0) ||
-                savedKommo?.framework_id,
-            );
-            const hasAnyBlockAnswer = Boolean(
-              answers &&
-                (
-                  ["contexto", "qualificacao", "diagnostico", "postura", "sucesso"] as const
-                ).some((bloco) => {
-                  const block = answers[bloco];
-                  return (
-                    block &&
-                    typeof block === "object" &&
-                    !Array.isArray(block) &&
-                    Object.keys(block).length > 0
-                  );
-                }),
-            );
-
-            if (hasFrameworkSelection && hasAnyBlockAnswer) {
-              setIsConnected(true);
-              setCurrentView("dashboard");
-              return;
-            }
             setNewConnectedInstanceId("kommo");
             setShowCriteriaSetup(true);
           }}
@@ -1903,6 +1950,7 @@ const App: React.FC = () => {
           userName={user?.name}
           sessions={displayedSessions}
           connections={connections}
+          hasKommoWebhook={hasKommoWebhook}
           onRenameConnection={handleRenameConnection}
           onDisconnectInstance={handleDisconnectInstance}
           onReconnect={async (instanceId) => {
@@ -1915,13 +1963,6 @@ const App: React.FC = () => {
           }}
           onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
           onLogout={handleLogout}
-          onKommoWebhookRemoved={() => {
-            setHasKommoWebhook(false);
-            const hasActiveWhatsapp = connections.some((c) => c.status === "active");
-            if (!hasActiveWhatsapp) {
-              setIsConnected(false);
-            }
-          }}
         />
       ) : currentView === "settings" ? (
         settingsSubView === "credits" ? (
@@ -1955,6 +1996,13 @@ const App: React.FC = () => {
               setSettingsSubView("credits");
             }}
             onLogout={handleLogout}
+            onKommoWebhookRemoved={() => {
+              setHasKommoWebhook(false);
+              const hasActiveWhatsapp = connections.some((c) => c.status === "active");
+              if (!hasActiveWhatsapp) {
+                setIsConnected(false);
+              }
+            }}
           />
         )
       ) : (
@@ -1990,6 +2038,13 @@ const App: React.FC = () => {
                   setSettingsSubView("credits");
                 }}
                 onLogout={handleLogout}
+                onKommoWebhookRemoved={() => {
+                  setHasKommoWebhook(false);
+                  const hasActiveWhatsapp = connections.some((c) => c.status === "active");
+                  if (!hasActiveWhatsapp) {
+                    setIsConnected(false);
+                  }
+                }}
               />
             ) : undefined
           }

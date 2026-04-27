@@ -1,13 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CriteriaConfig } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
 import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
-import { CriteriaOnboardingChoice } from "../criteria-onboarding/CriteriaOnboardingChoice";
 import { CriteriaFrameworkPicker } from "../criteria-onboarding/CriteriaFrameworkPicker";
 import { CriteriaOnboardingWizard } from "../criteria-onboarding/CriteriaOnboardingWizard";
 import { getFlatQuestionsForLegacyWizard } from "../criteria-onboarding/constants";
 import type {
-  OnboardingMode,
   CriteriaOnboardingAnswers,
 } from "../criteria-onboarding/types";
 import {
@@ -15,10 +13,14 @@ import {
   mergeQuestionsFromFrameworks,
   type FrameworkRow,
 } from "@/src/services/framework-service";
-import { supabasePersistence } from "@/src/services/supabase-persistence";
+import {
+  supabasePersistence,
+  type KommoWebhookRow,
+} from "@/src/services/supabase-persistence";
 import type { UserPlan } from "@/src/services/plan-api";
 import { AutomationPanel } from "../kanban/AutomationPanel";
 import { AutomationSettings } from "../kanban/AutomationSettings";
+import { showErrorToUser } from "@/src/utils/error-handler";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -61,6 +63,8 @@ export interface SettingsPanelProps {
   planLoading?: boolean;
   onRefreshPlan?: () => void;
   onLogout: () => void;
+  /** Após excluir webhook Kommo no painel de conexões. */
+  onKommoWebhookRemoved?: () => void | Promise<void>;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -76,6 +80,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   planLoading,
   onRefreshPlan,
   onLogout,
+  onKommoWebhookRemoved,
 }) => {
   const [editingCriteriaInstanceId, setEditingCriteriaInstanceId] = useState<
     string | null
@@ -84,8 +89,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     string | null
   >(null);
   const [refinarLoadingAnswers, setRefinarLoadingAnswers] = useState(false);
-  const [refinarOnboardingMode, setRefinarOnboardingMode] =
-    useState<OnboardingMode>("full");
   const [showRefinarWizard, setShowRefinarWizard] = useState(false);
   const [refinarInitialAnswers, setRefinarInitialAnswers] = useState<
     CriteriaOnboardingAnswers | undefined
@@ -96,6 +99,31 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     null,
   );
   const [refinarLegacyMode, setRefinarLegacyMode] = useState(false);
+
+  const [kommoRow, setKommoRow] = useState<KommoWebhookRow | null>(null);
+  const [kommoFetchError, setKommoFetchError] = useState<string | null>(null);
+  const [kommoWebhookCopied, setKommoWebhookCopied] = useState(false);
+  const [removingKommoWebhook, setRemovingKommoWebhook] = useState(false);
+
+  const kommoDisplayUrl = React.useMemo(() => {
+    if (!kommoRow?.webhook_url?.trim()) return null;
+    const st = (kommoRow.status || "active").toLowerCase();
+    if (st === "disabled") return null;
+    return kommoRow.webhook_url.trim();
+  }, [kommoRow]);
+
+  const refreshKommoWebhook = React.useCallback(() => {
+    if (!userId) return;
+    setKommoWebhookCopied(false);
+    void supabasePersistence.getKommoWebhookResult(userId).then(({ row, errorMessage }) => {
+      setKommoRow(row);
+      setKommoFetchError(errorMessage);
+    });
+  }, [userId]);
+
+  useEffect(() => {
+    refreshKommoWebhook();
+  }, [refreshKommoWebhook]);
 
   const resetRefinarFlow = () => {
     setRefinarCriteriaInstanceId(null);
@@ -151,7 +179,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           if (fws.length > 0) {
             setRefinarFrameworks(fws);
             setRefinarInitialAnswers(saved.answers);
-            setRefinarOnboardingMode(saved.onboarding_mode);
             setShowRefinarWizard(true);
             return;
           }
@@ -159,7 +186,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         if (hasContent) {
           setRefinarLegacyMode(true);
           setRefinarInitialAnswers(saved.answers);
-          setRefinarOnboardingMode(saved.onboarding_mode);
           setShowRefinarWizard(true);
           return;
         }
@@ -280,9 +306,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         <div className="space-y-3">
           <div className="flex justify-between items-center px-1">
-            <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Conexões WhatsApp
-            </h5>
+            <div>
+              <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                Conexões
+              </h5>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                WhatsApp e Kommo CRM
+              </p>
+            </div>
             <button
               onClick={onAddConnection}
               className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 underline flex items-center gap-1"
@@ -378,7 +409,116 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
             ))}
 
-            {connections.length === 0 && (
+            {/* Kommo CRM — mesma lista visual que uma instância */}
+            <div className="p-3 bg-white border border-blue-200 rounded-xl shadow-sm">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold text-slate-700">
+                      Kommo CRM
+                    </span>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Webhook para payloads do CRM (uma URL por conta)
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
+                    kommoDisplayUrl
+                      ? "bg-blue-50 text-blue-700"
+                      : kommoRow && !kommoDisplayUrl
+                        ? "bg-amber-50 text-amber-700"
+                        : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  {kommoDisplayUrl
+                    ? "Webhook ativo"
+                    : kommoRow && !kommoDisplayUrl
+                      ? "Inativo"
+                      : "Não configurado"}
+                </span>
+              </div>
+              {kommoFetchError ? (
+                <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                  <p className="font-bold">Não foi possível carregar o webhook</p>
+                  <p className="mt-1 opacity-90">
+                    Em geral falta política RLS de leitura na tabela{" "}
+                    <code className="text-[10px]">webhooks_kommo</code> no Supabase.
+                    Execute o script{" "}
+                    <code className="text-[10px]">scripts/supabase-webhooks-kommo-rls.sql</code>{" "}
+                    no SQL Editor do projeto.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={refreshKommoWebhook}
+                    className="mt-2 text-[11px] font-bold text-amber-800 underline"
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              ) : kommoDisplayUrl ? (
+                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    value={kommoDisplayUrl}
+                    readOnly
+                    className="w-full flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-[11px] font-mono break-all"
+                    aria-label="URL do webhook Kommo"
+                  />
+                  <div className="flex gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(kommoDisplayUrl);
+                          setKommoWebhookCopied(true);
+                          window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                        } catch {
+                          setKommoWebhookCopied(true);
+                          window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                        }
+                      }}
+                      className="px-3 py-2 rounded-lg bg-blue-600 text-white text-[11px] font-black hover:bg-blue-700 min-w-[120px]"
+                    >
+                      {kommoWebhookCopied ? "Copiado" : "Copiar"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={removingKommoWebhook}
+                      onClick={async () => {
+                        if (!userId) return;
+                        try {
+                          setRemovingKommoWebhook(true);
+                          await supabasePersistence.removeKommoWebhook(userId);
+                          setKommoRow(null);
+                          setKommoWebhookCopied(false);
+                          void onKommoWebhookRemoved?.();
+                          refreshKommoWebhook();
+                        } catch (error) {
+                          showErrorToUser(error, "Erro ao excluir webhook Kommo");
+                        } finally {
+                          setRemovingKommoWebhook(false);
+                        }
+                      }}
+                      className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-[11px] font-black hover:bg-red-100 disabled:opacity-50 min-w-[120px]"
+                    >
+                      {removingKommoWebhook ? "…" : "Excluir"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-3 text-[11px] text-slate-500">
+                  Gere o webhook na tela inicial com &quot;Conectar Kommo CRM&quot;. Se o registo já
+                  existe na tabela <code className="text-[10px]">webhooks_kommo</code> mas esta linha
+                  continua em &quot;Não configurado&quot;, falta política RLS de SELECT para o cliente
+                  autenticado — execute{" "}
+                  <code className="text-[10px]">scripts/supabase-webhooks-kommo-rls.sql</code> no
+                  Supabase.
+                </p>
+              )}
+            </div>
+
+            {connections.length === 0 && !kommoDisplayUrl && (
               <div className="p-6 text-center bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
                 <svg
                   className="w-8 h-8 mx-auto text-slate-300 mb-2"
@@ -393,7 +533,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
                   />
                 </svg>
-                <p className="text-xs text-slate-400">Nenhuma conexão ativa</p>
+                <p className="text-xs text-slate-400">Nenhuma conexão WhatsApp ativa</p>
                 <button
                   onClick={onAddConnection}
                   className="mt-2 text-xs font-bold text-emerald-600 hover:text-emerald-700"
@@ -544,7 +684,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <CriteriaFrameworkPicker
             onConfirm={(fws) => {
               setRefinarFrameworks(fws);
+              setRefinarInitialAnswers(undefined);
               setRefinarShowFrameworkPicker(false);
+              setShowRefinarWizard(true);
             }}
             onCancel={resetRefinarFlow}
           />
@@ -571,33 +713,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {refinarCriteriaInstanceId &&
-        !refinarLoadingAnswers &&
-        !showRefinarWizard &&
-        !refinarShowFrameworkPicker &&
-        refinarFrameworks &&
-        refinarFrameworks.length > 0 && (
-          <CriteriaOnboardingChoice
-            onChoose={(mode) => {
-              setRefinarOnboardingMode(mode);
-              setRefinarInitialAnswers(undefined);
-              setShowRefinarWizard(true);
-            }}
-            onCancel={resetRefinarFlow}
-          />
-        )}
-
       {refinarCriteriaInstanceId && showRefinarWizard && (
         <CriteriaOnboardingWizard
-          key={`${refinarCriteriaInstanceId}-${refinarLegacyMode ? "legacy" : refinarFrameworks?.map((f) => f.id).join("-")}-${refinarOnboardingMode}-${refinarInitialAnswers ? "edit" : "new"}`}
-          mode={refinarOnboardingMode}
+          key={`${refinarCriteriaInstanceId}-${refinarLegacyMode ? "legacy" : refinarFrameworks?.map((f) => f.id).join("-")}-${refinarInitialAnswers ? "edit" : "new"}`}
+          mode="quick"
           questions={
             refinarLegacyMode
-              ? getFlatQuestionsForLegacyWizard(refinarOnboardingMode)
+              ? getFlatQuestionsForLegacyWizard("quick")
               : refinarFrameworks && refinarFrameworks.length > 0
                 ? mergeQuestionsFromFrameworks(
                     refinarFrameworks,
-                    refinarOnboardingMode,
+                    "quick",
                   )
                 : []
           }
@@ -616,7 +742,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 refinarLegacyMode
                   ? answers
                   : { ...answers, selectedFrameworkIds: ids },
-                refinarOnboardingMode,
+                "quick",
                 refinarLegacyMode ? null : ids[0] ?? null,
               );
             }
@@ -635,7 +761,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           }}
           onCancel={() => {
             setShowRefinarWizard(false);
-            if (refinarLegacyMode) resetRefinarFlow();
+            if (refinarLegacyMode) {
+              resetRefinarFlow();
+              return;
+            }
+            setRefinarShowFrameworkPicker(true);
           }}
         />
       )}

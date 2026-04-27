@@ -6,6 +6,7 @@ export interface DashboardProps {
   userName?: string;
   sessions: ChatSession[];
   connections: ConnectionInstance[];
+  hasKommoWebhook?: boolean;
   onRenameConnection?: (instanceId: string, name: string) => Promise<void> | void;
   /** Remover instância (backend + Supabase + cache), como em Ajustes. Em embed pode omitir. */
   onDisconnectInstance?: (instanceId: string) => void | Promise<void>;
@@ -15,8 +16,6 @@ export interface DashboardProps {
   onCriteriaAnswersSaved?: () => void | Promise<void>;
   /** Sair da conta (volta ao login). */
   onLogout?: () => void | Promise<void>;
-  /** Chamado após excluir webhook Kommo no dashboard. */
-  onKommoWebhookRemoved?: () => void | Promise<void>;
 }
   
   export interface SourceStats {

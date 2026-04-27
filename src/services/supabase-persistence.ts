@@ -135,34 +135,54 @@ export type AnalysisEntryPayload = {
   result: { score: number; strengths: string[]; improvements: string[]; coachingTips: string };
 };
 
+export type KommoWebhookRow = {
+  id: string;
+  user_id: string;
+  webhook_url: string;
+  secret: string;
+  status: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
+export type KommoWebhookEventRow = {
+  id: string;
+  user_id: string;
+  provider: string;
+  received_at: string;
+  body: unknown;
+  status?: string | null;
+  created_at?: string;
+};
+
 export const supabasePersistence = {
   // ==================== KOMMO WEBHOOKS ====================
 
-  async getKommoWebhook(userId: string): Promise<{
-    id: string;
-    user_id: string;
-    webhook_url: string;
-    secret: string;
-    status: string;
-    created_at?: string;
-    updated_at?: string;
-  } | null> {
-    if (!supabase) return null;
+  /**
+   * Lê o registo Kommo com detalhe de erro (ex.: RLS a bloquear SELECT — webhook existe na BD mas não aparece na UI).
+   */
+  async getKommoWebhookResult(
+    userId: string,
+  ): Promise<{ row: KommoWebhookRow | null; errorMessage: string | null }> {
+    if (!supabase) return { row: null, errorMessage: null };
     const { data, error } = await supabase
       .from('webhooks_kommo')
       .select('*')
       .eq('user_id', userId)
       .maybeSingle();
-    if (error || !data) return null;
-    return data as unknown as {
-      id: string;
-      user_id: string;
-      webhook_url: string;
-      secret: string;
-      status: string;
-      created_at?: string;
-      updated_at?: string;
-    };
+    if (error) {
+      if (import.meta.env.DEV) {
+        console.warn('[supabasePersistence] webhooks_kommo:', error.message);
+      }
+      return { row: null, errorMessage: error.message };
+    }
+    if (!data) return { row: null, errorMessage: null };
+    return { row: data as unknown as KommoWebhookRow, errorMessage: null };
+  },
+
+  async getKommoWebhook(userId: string): Promise<KommoWebhookRow | null> {
+    const { row } = await supabasePersistence.getKommoWebhookResult(userId);
+    return row;
   },
 
   async upsertKommoWebhook(
@@ -185,6 +205,28 @@ export const supabasePersistence = {
   async removeKommoWebhook(userId: string): Promise<void> {
     if (!supabase) return;
     await supabase.from('webhooks_kommo').delete().eq('user_id', userId);
+  },
+
+  async getKommoWebhookEvents(
+    userId: string,
+    limit = 200,
+  ): Promise<KommoWebhookEventRow[]> {
+    if (!supabase) return [];
+    const safeLimit = Math.max(1, Math.min(limit, 500));
+    const { data, error } = await supabase
+      .from('webhooks_events')
+      .select('id, user_id, provider, received_at, body, status, created_at')
+      .eq('user_id', userId)
+      .eq('provider', 'kommo')
+      .order('received_at', { ascending: false })
+      .limit(safeLimit);
+    if (error || !data) {
+      if (import.meta.env.DEV && error) {
+        console.warn('[supabasePersistence] getKommoWebhookEvents:', error.message);
+      }
+      return [];
+    }
+    return data as unknown as KommoWebhookEventRow[];
   },
 
   async logWebhookEvent(
