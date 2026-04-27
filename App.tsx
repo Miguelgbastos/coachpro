@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { QRCodeScanner } from "./components/qr-code-scanner/QRCodeScanner";
 import {
   ChatSession,
@@ -1281,12 +1281,6 @@ const App: React.FC = () => {
 
   const handleDisconnectInstance = async (id: string) => {
     try {
-      setSessions((prev) => prev.filter((s) => !s.id.startsWith(id + "-")));
-      setConnections((prev) => prev.filter((c) => c.id !== id));
-      if (activeSessionId?.startsWith(id + "-")) {
-        setActiveSessionId(null);
-      }
-
       try {
         await whatsappAPI.deleteInstance(id);
       } catch (apiError) {
@@ -1297,9 +1291,15 @@ const App: React.FC = () => {
       }
 
       if (user) {
-        await supabasePersistence.deleteConversationsByInstance(user.id, id);
-        await supabasePersistence.removeInstance(user.id, id);
+        await supabasePersistence.purgeWorkspaceInstanceData(user.id, id);
       }
+
+      setSessions((prev) => prev.filter((s) => !s.id.startsWith(id + "-")));
+      setConnections((prev) => prev.filter((c) => c.id !== id));
+      if (activeSessionId?.startsWith(id + "-")) {
+        setActiveSessionId(null);
+      }
+
       setInstanceCriteria((prev) => {
         const next = new Map(prev);
         next.delete(id);
@@ -1318,7 +1318,11 @@ const App: React.FC = () => {
         console.error("Erro ao remover instância:", error);
       }
       await loadInstances();
-      alert("Erro ao remover conexão. Tente novamente.");
+      const msg =
+        error instanceof Error
+          ? error.message
+          : "Erro ao remover conexão. Tente novamente.";
+      throw new Error(msg);
     }
   };
 
@@ -1373,6 +1377,27 @@ const App: React.FC = () => {
       }),
     );
   };
+
+  const refreshCriteriaFromSupabase = useCallback(async () => {
+    if (!user?.id) return;
+    const map = await supabasePersistence.getCriteria(user.id);
+    setInstanceCriteria(map);
+    const cfgByInstance = Array.from(map.entries());
+    setSessions((prev) =>
+      prev.map((s) => {
+        const dash = s.id.indexOf("-");
+        if (dash <= 0) return s;
+        const instId = s.id.slice(0, dash);
+        const row = cfgByInstance.find(([id]) => id === instId);
+        if (!row) return s;
+        const [, criteria] = row;
+        return {
+          ...s,
+          criteriaConfig: criteria,
+        };
+      }),
+    );
+  }, [user?.id]);
 
   const handleSaveHeatmapAnalysis = (
     sessionId: string,
@@ -1779,6 +1804,16 @@ const App: React.FC = () => {
           sessions={displayedSessions}
           connections={connections}
           onRenameConnection={handleRenameConnection}
+          onDisconnectInstance={handleDisconnectInstance}
+          onReconnect={async (instanceId) => {
+            try {
+              await whatsappAPI.restoreSession(instanceId);
+              await loadInstances();
+            } catch (e) {
+              if (import.meta.env.DEV) console.error("Erro ao reconectar:", e);
+            }
+          }}
+          onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
         />
       ) : currentView === "settings" ? (
         settingsSubView === "credits" ? (

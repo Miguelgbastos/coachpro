@@ -97,19 +97,20 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
   if (steps.length === 0) {
     return (
       <div
-        className="fixed inset-0 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 flex items-center justify-center z-[100] p-4"
+        className="fixed inset-0 z-[100] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
         style={{ pointerEvents: "auto" }}
         onClick={onCancel}
       >
+        <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-8 pb-12 sm:items-center sm:py-10">
         <div
-          className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-8"
+          className="my-auto w-full max-w-[min(28rem,calc(100vw-2rem))] min-w-0 shrink rounded-3xl bg-white p-6 shadow-2xl sm:p-8"
           onClick={(e) => e.stopPropagation()}
           role="alert"
         >
           <p className="text-slate-800 font-bold mb-2">Nenhuma pergunta disponível</p>
           <p className="text-sm text-slate-500 mb-6">
             Este framework não tem perguntas configuradas para o modo {mode === "quick" ? "rápido" : "completo"}.
-            Verifique `perguntas_base_*` e `perguntas_exclusivas_*` no Supabase.
+            Verifique `question_groups` e `configuration_questions` no Supabase.
           </p>
           <button
             type="button"
@@ -119,26 +120,28 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
             Fechar
           </button>
         </div>
+        </div>
       </div>
     );
   }
 
   return (
     <div
-      className="fixed inset-0 bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 flex items-center justify-center z-[100] p-4"
+      className="fixed inset-0 z-[100] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
       style={{ pointerEvents: "auto" }}
       onClick={onCancel}
     >
+      <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-6 pb-12 sm:items-center sm:py-10">
       <div
-        className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-hidden flex flex-col"
+        className="my-auto flex h-[min(90dvh,calc(100dvh-3rem))] w-full max-w-[min(42rem,calc(100vw-2rem))] min-h-0 min-w-0 shrink flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="p-6 border-b border-slate-200">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-black text-slate-800">Critérios de Avaliação</h2>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-lg font-black text-slate-800 sm:text-xl">Critérios de Avaliação</h2>
               {frameworkName && (
-                <p className="text-xs font-bold text-emerald-600 mt-0.5 uppercase tracking-wide">
+                <p className="mt-0.5 break-words text-xs font-bold uppercase tracking-wide text-emerald-600">
                   {frameworkName}
                 </p>
               )}
@@ -190,6 +193,7 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
             {isLast ? "Concluir" : "Próximo"}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

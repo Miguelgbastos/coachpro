@@ -46,7 +46,10 @@ const getStatusColor = (status: string): string => {
   }
 };
 
-export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
+export const HeatmapScore: React.FC<HeatmapScoreProps> = ({
+  analysis,
+  analysisScope: scope,
+}) => {
   const {
     analise: analiseRaw,
     nota_final,
@@ -59,11 +62,40 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
 
   const analise = normalizeAnalise(analiseRaw);
 
+  const subs = {
+    diagn: scope?.adherence.find((a) => a.metric === "diagnostico")?.subtitle ?? "SPICED",
+    qual: scope?.adherence.find((a) => a.metric === "qualificacao")?.subtitle ?? "MEDDIC",
+    auth: scope?.adherence.find((a) => a.metric === "autoridade")?.subtitle ?? "Challenger",
+  };
+
+  const showLayer = (
+    key: "diagnostico" | "qualificacao" | "autoridade" | "probabilidade_fechamento",
+  ): boolean => {
+    if (key === "diagnostico") {
+      if (scope?.filterActive && !scope.includeLayerMetrics.diagnostico) return false;
+      return typeof nota_diagnostico === "number";
+    }
+    if (key === "qualificacao") {
+      if (scope?.filterActive && !scope.includeLayerMetrics.qualificacao) return false;
+      return typeof nota_qualificacao === "number";
+    }
+    if (key === "autoridade") {
+      if (scope?.filterActive && !scope.includeLayerMetrics.autoridade) return false;
+      return typeof nota_autoridade === "number";
+    }
+    if (scope?.filterActive && !scope.includeLayerMetrics.probabilidade_fechamento) return false;
+    return typeof probabilidade_fechamento === "number";
+  };
+
+  const pillarsForUi = scope?.filterActive
+    ? PILARES.filter((p) => scope.pillarKeys.includes(p.key))
+    : [...PILARES];
+
   const hasCamadas =
-    typeof nota_diagnostico === 'number' ||
-    typeof nota_qualificacao === 'number' ||
-    typeof nota_autoridade === 'number' ||
-    typeof probabilidade_fechamento === 'number';
+    showLayer("diagnostico") ||
+    showLayer("qualificacao") ||
+    showLayer("autoridade") ||
+    showLayer("probabilidade_fechamento");
 
   return (
     <div className="space-y-6 min-w-0">
@@ -72,7 +104,11 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
         <div className="bg-gradient-to-br from-slate-50 to-slate-100 rounded-2xl p-4 sm:p-6 border border-slate-200 min-w-0">
           <div className="text-xs font-black text-slate-500 uppercase tracking-wider mb-2">Nota Final</div>
           <div className="text-3xl sm:text-4xl font-black text-slate-800">{nota_final.toFixed(1)}</div>
-          <div className="text-xs text-slate-500 mt-1">Média dos 5 pilares</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {scope?.filterActive
+              ? `Média: ${scope.pillarKeys.length} pilar(es) ativo(s)`
+              : "Média dos 5 pilares"}
+          </div>
         </div>
         <div className={`rounded-2xl p-4 sm:p-6 border-2 min-w-0 ${getStatusColor(performance_status)}`}>
           <div className="text-xs font-black uppercase tracking-wider mb-2">Status</div>
@@ -85,11 +121,11 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
         <>
           <h4 className="text-sm font-black text-slate-700 uppercase tracking-wider">Outros apontamentos</h4>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 min-w-0">
-            {typeof nota_diagnostico === 'number' && (
+            {showLayer("diagnostico") && (
               <div className="bg-white rounded-xl border-2 border-slate-200 p-4 sm:p-5 min-w-0">
                 <div className="flex flex-col gap-2">
                   <span className="font-bold text-slate-800 text-sm leading-tight break-words">
-                    Diagnóstico <span className="text-slate-500 font-normal">(SPICED)</span>
+                    Diagnóstico <span className="text-slate-500 font-normal">({subs.diagn})</span>
                   </span>
                   <span className={`px-2.5 py-1 rounded-lg self-start ${getScoreColor100(nota_diagnostico)} text-white font-black text-sm`}>
                     {nota_diagnostico}%
@@ -97,11 +133,11 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
                 </div>
               </div>
             )}
-            {typeof nota_qualificacao === 'number' && (
+            {showLayer("qualificacao") && (
               <div className="bg-white rounded-xl border-2 border-slate-200 p-4 sm:p-5 min-w-0">
                 <div className="flex flex-col gap-2">
                   <span className="font-bold text-slate-800 text-sm leading-tight break-words">
-                    Qualificação <span className="text-slate-500 font-normal">(MEDDIC)</span>
+                    Qualificação <span className="text-slate-500 font-normal">({subs.qual})</span>
                   </span>
                   <span className={`px-2.5 py-1 rounded-lg self-start ${getScoreColor100(nota_qualificacao)} text-white font-black text-sm`}>
                     {nota_qualificacao}%
@@ -109,11 +145,11 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
                 </div>
               </div>
             )}
-            {typeof nota_autoridade === 'number' && (
+            {showLayer("autoridade") && (
               <div className="bg-white rounded-xl border-2 border-slate-200 p-4 sm:p-5 min-w-0">
                 <div className="flex flex-col gap-2">
                   <span className="font-bold text-slate-800 text-sm leading-tight break-words">
-                    Autoridade <span className="text-slate-500 font-normal">(Challenger)</span>
+                    Autoridade <span className="text-slate-500 font-normal">({subs.auth})</span>
                   </span>
                   <span className={`px-2.5 py-1 rounded-lg self-start ${getScoreColor100(nota_autoridade)} text-white font-black text-sm`}>
                     {nota_autoridade}%
@@ -121,7 +157,7 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
                 </div>
               </div>
             )}
-            {typeof probabilidade_fechamento === 'number' && (
+            {showLayer("probabilidade_fechamento") && (
               <div className="bg-white rounded-xl border-2 border-slate-200 p-4 sm:p-5 min-w-0">
                 <div className="flex flex-col gap-2">
                   <span className="font-bold text-slate-800 text-sm leading-tight break-words">
@@ -138,9 +174,9 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
       )}
 
       {/* Título da seção dos 5 pilares */}
-      <h4 className="text-sm font-black text-slate-700 uppercase tracking-wider">5 Pilares</h4>
+      <h4 className="text-sm font-black text-slate-700 uppercase tracking-wider">Pilares</h4>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 min-w-0">
-        {PILARES.map((pilar) => {
+        {pillarsForUi.map((pilar) => {
           const pilarData = analise?.[pilar.key];
           const nota = pilarData?.nota ?? 0;
 
@@ -164,7 +200,7 @@ export const HeatmapScore: React.FC<HeatmapScoreProps> = ({ analysis }) => {
       <div className="bg-slate-50 rounded-xl p-4 sm:p-6 border border-slate-200 min-w-0 overflow-hidden">
         <h4 className="text-sm font-black text-slate-700 uppercase tracking-wider mb-4">Detalhamento por Pilar</h4>
         <div className="space-y-3">
-          {PILARES.map((pilar) => {
+          {pillarsForUi.map((pilar) => {
             const pilarData = analise?.[pilar.key];
             const nota = pilarData?.nota ?? 0;
             const justificativa = (pilarData?.justificativa ?? '').trim() || null;

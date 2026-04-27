@@ -10,8 +10,20 @@ import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { generateIdealScriptFromClosedSales } from "@/geminiService";
 import { SalesScriptModal } from "../sales-script/SalesScriptModal";
 import { EmbedLinkModal } from "./EmbedLinkModal";
+import { ConfirmRemoveInstanceModal } from "./ConfirmRemoveInstanceModal";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { formatDisplayName } from "@/src/utils/name-format";
+import type { ConnectionInstance } from "../sidebar/types";
+import {
+  fetchFrameworksByIds,
+  type FrameworkRow,
+} from "@/src/services/framework-service";
+import {
+  getDashboardScopeForFrameworks,
+  type AdherenceMetricKey,
+  type PillarKey,
+} from "@/src/utils/framework-dashboard-scope";
+import { DashboardCriteriaEditFlow } from "./DashboardCriteriaEditFlow";
 
 const PILARES = [
   { key: "estrutura", label: "ESTRUTURA", emoji: "📋" },
@@ -35,11 +47,46 @@ const getBarColor = (nota: number, max = 10): string => {
   return "bg-emerald-500";
 };
 
+const getConnectionStatusLabel = (status: ConnectionInstance["status"] | undefined) => {
+  if (status === "active") return "Conectado";
+  if (status === "connecting") return "Reconectando…";
+  if (status === "inactive") return "Desligado";
+  return "Desconhecido";
+};
+
+const getConnectionStatusBadgeClass = (status: ConnectionInstance["status"] | undefined) => {
+  if (status === "active")
+    return "bg-emerald-100 text-emerald-800 border border-emerald-200";
+  if (status === "connecting")
+    return "bg-amber-100 text-amber-800 border border-amber-200";
+  if (status === "inactive")
+    return "bg-slate-100 text-slate-600 border border-slate-200";
+  return "bg-amber-50 text-amber-800 border border-amber-200";
+};
+
 /** Cor para percentual 0-100 (bloco sólido com texto branco) */
 const getScoreColor100 = (value: number): string => {
   if (value >= 70) return "bg-emerald-500";
   if (value >= 40) return "bg-amber-500";
   return "bg-red-500";
+};
+
+const adherenceMetricValue = (
+  source: SourceStats,
+  metric: AdherenceMetricKey,
+): number => {
+  switch (metric) {
+    case "diagnostico":
+      return source.avgDiagnostico ?? 0;
+    case "qualificacao":
+      return source.avgQualificacao ?? 0;
+    case "autoridade":
+      return source.avgAutoridade ?? 0;
+    case "probabilidade_fechamento":
+      return source.avgProbabilidadeFechamento ?? 0;
+    default:
+      return 0;
+  }
 };
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -48,6 +95,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   sessions,
   connections,
   onRenameConnection,
+  onDisconnectInstance,
+  onReconnect,
+  onCriteriaAnswersSaved,
 }) => {
   const [aiInsights, setAiInsights] = useState<DashboardInsightsResult | null>(
     null,
@@ -66,6 +116,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [savingNameSourceId, setSavingNameSourceId] = useState<string | null>(
     null,
   );
+  const [confirmRemove, setConfirmRemove] = useState<{
+    sourceId: string;
+    label: string;
+  } | null>(null);
+  const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
+  const [removeSubmitting, setRemoveSubmitting] = useState(false);
+  const [frameworksByInstanceId, setFrameworksByInstanceId] = useState<
+    Record<string, FrameworkRow[]>
+  >({});
+  const [frameworksMapVersion, setFrameworksMapVersion] = useState(0);
+  const [criteriaEditInstanceId, setCriteriaEditInstanceId] = useState<
+    string | null
+  >(null);
 
   const formatPhoneNumber = (raw?: string): string => {
     if (!raw) return "Sem telefone";
@@ -214,7 +277,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       let totalScore = 0;
       let scoreCount = 0;
       sessions
-        .filter((s) => s.id.startsWith(sourceId))
+        .filter((s) => s.id.startsWith(`${sourceId}-`))
         .forEach((session) => {
           session.analysisHistory.forEach((analysis) => {
             totalScore += analysis.result.score;
@@ -296,6 +359,44 @@ export const Dashboard: React.FC<DashboardProps> = ({
       (a, b) => b.averageHeatmap.nota_final - a.averageHeatmap.nota_final,
     );
   }, [sessions, connections]);
+
+  const instanceIdsForFrameworks = useMemo(() => {
+    const ids = new Set<string>();
+    connections.forEach((c) => ids.add(c.id));
+    sourceStats.forEach((s) => ids.add(s.sourceId));
+    return [...ids];
+  }, [connections, sourceStats]);
+
+  useEffect(() => {
+    if (!userId || instanceIdsForFrameworks.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, FrameworkRow[]> = {};
+      await Promise.all(
+        instanceIdsForFrameworks.map(async (instanceId) => {
+          const saved = await supabasePersistence.getCriteriaAnswers(
+            userId,
+            instanceId,
+          );
+          const idsFromAnswers = saved?.answers?.selectedFrameworkIds;
+          const fid = saved?.framework_id;
+          const idList =
+            Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
+              ? idsFromAnswers
+              : fid
+                ? [fid]
+                : [];
+          const rows =
+            idList.length > 0 ? await fetchFrameworksByIds(idList) : [];
+          next[instanceId] = rows;
+        }),
+      );
+      if (!cancelled) setFrameworksByInstanceId(next);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, instanceIdsForFrameworks, frameworksMapVersion]);
 
   const overallAverage = useMemo(() => {
     if (sourceStats.length === 0) return null;
@@ -394,6 +495,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
     [connections],
   );
 
+  /** Quantas instâncias estão realmente ligadas ao backend WhatsApp agora */
+  const connectedLiveCount = useMemo(
+    () => connections.filter((c) => c.status === "active").length,
+    [connections],
+  );
+
   const startEditingName = (sourceId: string) => {
     const currentName = connectionById.get(sourceId)?.name || "";
     setEditingNameSourceId(sourceId);
@@ -419,6 +526,43 @@ export const Dashboard: React.FC<DashboardProps> = ({
       showErrorToUser(error, "Erro ao atualizar nome da instância");
     } finally {
       setSavingNameSourceId(null);
+    }
+  };
+
+  const openRemoveInstanceModal = (sourceId: string) => {
+    if (!onDisconnectInstance) return;
+    const conn = connectionById.get(sourceId);
+    const sourceRow = sourceStats.find((s) => s.sourceId === sourceId);
+    const phoneLabel = formatPhoneNumber(conn?.phoneNumber);
+    const displayName = resolveDisplayName(
+      sourceRow?.sourceName ?? "",
+      conn?.name,
+    );
+    setRemoveSubmitError(null);
+    setConfirmRemove({ sourceId, label: `${phoneLabel} - ${displayName}` });
+  };
+
+  const closeRemoveInstanceModal = () => {
+    if (removeSubmitting) return;
+    setConfirmRemove(null);
+    setRemoveSubmitError(null);
+  };
+
+  const handleConfirmRemoveInstance = async () => {
+    if (!confirmRemove || !onDisconnectInstance) return;
+    setRemoveSubmitting(true);
+    setRemoveSubmitError(null);
+    try {
+      await Promise.resolve(onDisconnectInstance(confirmRemove.sourceId));
+      setConfirmRemove(null);
+    } catch (err) {
+      setRemoveSubmitError(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível remover a instância.",
+      );
+    } finally {
+      setRemoveSubmitting(false);
     }
   };
 
@@ -553,10 +697,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex justify-between items-start">
               <div>
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
-                  Fontes Ativas
+                  Instâncias ligadas
                 </p>
                 <h2 className="text-4xl font-bold text-slate-900">
-                  {sourceStats.length}
+                  {connectedLiveCount}
                 </h2>
               </div>
               <div
@@ -579,7 +723,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </div>
             <div className="mt-4 text-sm text-slate-500">
-              Instâncias conectadas e operantes
+              WhatsApp conectado ao servidor neste momento
             </div>
           </div>
         </div>
@@ -610,9 +754,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
         ) : (
           <div className="space-y-6">
             <h2 className="text-lg font-bold text-slate-900">
-              Instâncias Ativas
+              Desempenho por instância
             </h2>
-            {sourceStats.map((source) => (
+            <p className="text-xs text-slate-500 mb-2">
+              Inclui dados em cache mesmo se o WhatsApp estiver desligado; o estado de ligação é o badge ao lado do nome.
+            </p>
+            {sourceStats.map((source) => {
+              const frameworksForSource =
+                frameworksByInstanceId[source.sourceId];
+              const dashboardScope = getDashboardScopeForFrameworks(
+                frameworksForSource === undefined ? undefined : frameworksForSource,
+              );
+              const pillarCards = PILARES.filter((pilar) =>
+                dashboardScope.pillarKeys.includes(pilar.key as PillarKey),
+              );
+
+              return (
               <div
                 key={source.sourceId}
                 className="bg-white rounded-2xl border border-slate-200 shadow-sm"
@@ -628,6 +785,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     );
                     const isEditing = editingNameSourceId === source.sourceId;
                     const isSaving = savingNameSourceId === source.sourceId;
+                    const status = conn?.status;
+                    const statusLabel = conn
+                      ? getConnectionStatusLabel(status)
+                      : "Sem registo de ligação";
+                    const statusClass = conn
+                      ? getConnectionStatusBadgeClass(status)
+                      : "bg-amber-50 text-amber-900 border border-amber-200";
+                    const isRemoving =
+                      confirmRemove?.sourceId === source.sourceId &&
+                      removeSubmitting;
                     return (
                       <div>
                         <div className="flex items-center gap-3 flex-wrap">
@@ -667,9 +834,35 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               </button>
                             </div>
                           )}
-                          <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-medium border border-slate-200">
-                            Ativa
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${statusClass}`}
+                            title={
+                              conn
+                                ? `Estado reportado pelo servidor: ${status}`
+                                : "Esta fonte aparece por causa de conversas em cache; pode não haver WhatsApp ligado."
+                            }
+                          >
+                            {statusLabel}
                           </span>
+                          {!isEditing && conn?.status !== "active" && onReconnect && (
+                            <button
+                              type="button"
+                              onClick={() => onReconnect(source.sourceId)}
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200"
+                            >
+                              Reconectar
+                            </button>
+                          )}
+                          {!isEditing && onDisconnectInstance && (
+                            <button
+                              type="button"
+                              disabled={isRemoving}
+                              onClick={() => openRemoveInstanceModal(source.sourceId)}
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 disabled:opacity-60"
+                            >
+                              {isRemoving ? "A remover…" : "Remover instância"}
+                            </button>
+                          )}
                           {!isEditing && (
                             <button
                               type="button"
@@ -677,6 +870,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                             >
                               Editar nome
+                            </button>
+                          )}
+                          {!isEditing && userId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCriteriaEditInstanceId(source.sourceId)
+                              }
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200"
+                              aria-label="Editar respostas do questionário de onboarding desta instância"
+                              title="Alterar frameworks, modo e respostas guardadas no Supabase"
+                            >
+                              Editar questionário
                             </button>
                           )}
                         </div>
@@ -723,7 +929,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </h4>
                     {/* Heatmap Grid */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-                      {PILARES.map((pilar) => {
+                      {pillarCards.map((pilar) => {
                         const nota = source.averageHeatmap[
                           pilar.key as keyof typeof source.averageHeatmap
                         ] as number;
@@ -771,29 +977,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       />
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                      {[
-                        {
-                          title: "Diagnóstico",
-                          subtitle: "SPICED",
-                          value: source.avgDiagnostico ?? 0,
-                        },
-                        {
-                          title: "Qualificação",
-                          subtitle: "MEDDIC",
-                          value: source.avgQualificacao ?? 0,
-                        },
-                        {
-                          title: "Autoridade",
-                          subtitle: "CHALLENGER",
-                          value: source.avgAutoridade ?? 0,
-                        },
-                        {
-                          title: "Prob. Fechamento",
-                          subtitle: "Geral",
-                          value: source.avgProbabilidadeFechamento ?? 0,
-                        },
-                      ].map((metric, idx) => {
-                        const numValue = Math.round(metric.value);
+                      {dashboardScope.adherence.map((adMetric, idx) => {
+                        const numValue = Math.round(
+                          adherenceMetricValue(source, adMetric.metric),
+                        );
                         const circleColor =
                           numValue === 0
                             ? "border-red-50 text-red-600"
@@ -809,10 +996,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           >
                             <div>
                               <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">
-                                {metric.subtitle}
+                                {adMetric.subtitle}
                               </p>
                               <p className="text-sm font-bold text-slate-800 mt-0.5">
-                                {metric.title}
+                                {adMetric.title}
                               </p>
                             </div>
                             <div
@@ -846,7 +1033,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                 </div>
               </div>
-            ))}
+            );
+            })}
           </div>
         )}
 
@@ -1147,6 +1335,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
         onClose={() => setShowEmbedModal(false)}
         userName={userName}
       />
+
+      <ConfirmRemoveInstanceModal
+        open={confirmRemove != null}
+        instanceLabel={confirmRemove?.label ?? ""}
+        loading={removeSubmitting}
+        errorMessage={removeSubmitError}
+        onCancel={closeRemoveInstanceModal}
+        onConfirm={handleConfirmRemoveInstance}
+      />
+
+      {userId && criteriaEditInstanceId ? (
+        <DashboardCriteriaEditFlow
+          userId={userId}
+          instanceId={criteriaEditInstanceId}
+          open
+          onClose={() => setCriteriaEditInstanceId(null)}
+          onSaved={() => {
+            setFrameworksMapVersion((v) => v + 1);
+            void onCriteriaAnswersSaved?.();
+          }}
+        />
+      ) : null}
     </div>
   );
 };

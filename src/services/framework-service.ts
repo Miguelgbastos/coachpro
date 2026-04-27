@@ -1,5 +1,5 @@
 import { supabase } from "../lib/supabase";
-import type { QuestionDefinition } from "../../components/criteria-onboarding/types";
+import type { BlocoId, QuestionDefinition, QuestionType } from "../../components/criteria-onboarding/types";
 
 export type FrameworkRow = {
   id: string;
@@ -14,6 +14,10 @@ export type FrameworkRow = {
   perguntas_exclusivas_rapido: QuestionDefinition[];
   perguntas_exclusivas_completo: QuestionDefinition[];
 };
+
+const BLOCOS: BlocoId[] = ["contexto", "qualificacao", "diagnostico", "postura", "sucesso"];
+
+const isBloco = (s: string): s is BlocoId => BLOCOS.includes(s as BlocoId);
 
 const isQuestionDefinition = (x: unknown): x is QuestionDefinition => {
   if (!x || typeof x !== "object") return false;
@@ -67,48 +71,208 @@ export const mergeQuestionsFromFrameworks = (
   return out;
 };
 
+type QuestionGroupRow = {
+  id: string;
+  scope: string;
+  mode: string;
+  bloco: string;
+  framework_id: string | null;
+};
+
+type ConfigurationQuestionRow = {
+  id: string;
+  question_group_id: string;
+  framework_id: string | null;
+  scope: string;
+  mode: string;
+  bloco: string;
+  legacy_question_id: string | null;
+  answer_key: string;
+  label: string;
+  type: string;
+  options: unknown;
+  required: boolean | null;
+  placeholder: string | null;
+  help_text: string | null;
+  sort_order: number | null;
+};
+
+type FrameworkMetaRow = {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  display_order: number | null;
+};
+
+const parseOptions = (raw: unknown): QuestionDefinition["options"] => {
+  if (raw == null) return undefined;
+  if (Array.isArray(raw)) {
+    const opts = raw.filter(
+      (x): x is { value: string; label: string } =>
+        !!x &&
+        typeof x === "object" &&
+        typeof (x as { value?: string }).value === "string" &&
+        typeof (x as { label?: string }).label === "string",
+    );
+    return opts.length > 0 ? opts : undefined;
+  }
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return parseOptions(parsed);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+};
+
+const QUESTION_TYPES = new Set<string>(["text", "textLong", "select", "yesNo", "slider", "checklist"]);
+
+const safeQuestionType = (raw: string): QuestionType =>
+  QUESTION_TYPES.has(raw) ? (raw as QuestionType) : "textLong";
+
+const mapConfigurationToQuestionDefinition = (cq: ConfigurationQuestionRow): QuestionDefinition | null => {
+  if (!isBloco(cq.bloco)) return null;
+  const type = safeQuestionType(cq.type);
+  return {
+    id: cq.legacy_question_id?.trim() || cq.id,
+    bloco: cq.bloco,
+    answerKey: cq.answer_key,
+    label: cq.label,
+    type,
+    options: parseOptions(cq.options),
+    quick: cq.mode === "quick",
+    required: cq.required === true,
+    placeholder: cq.placeholder?.trim() || undefined,
+    helpText: cq.help_text?.trim() || undefined,
+  };
+};
+
+const sortBySortOrder = (a: QuestionDefinition, b: QuestionDefinition, rows: ConfigurationQuestionRow[]) => {
+  const order = (id: string) => {
+    const cq = rows.find((r) => (r.legacy_question_id?.trim() || r.id) === id);
+    return cq?.sort_order ?? 0;
+  };
+  return order(a.id) - order(b.id);
+};
+
+const buildBucketsForFramework = (
+  fw: FrameworkMetaRow,
+  cqRows: ConfigurationQuestionRow[],
+  qgById: Map<string, QuestionGroupRow>,
+): FrameworkRow => {
+  const empty: FrameworkRow = {
+    id: fw.id,
+    code: fw.code,
+    name: fw.name,
+    description: fw.description,
+    display_order: fw.display_order ?? 0,
+    perguntas_base_rapida: [],
+    perguntas_base_completo: [],
+    perguntas_exclusivas_rapido: [],
+    perguntas_exclusivas_completo: [],
+  };
+
+  for (const cq of cqRows) {
+    const qg = qgById.get(cq.question_group_id);
+    if (!qg) continue;
+    const q = mapConfigurationToQuestionDefinition(cq);
+    if (!q) continue;
+
+    const isShared = qg.scope === "shared";
+    const isExclusive = qg.scope === "exclusive" && qg.framework_id === fw.id;
+    if (!isShared && !isExclusive) continue;
+
+    if (isShared) {
+      if (qg.mode === "quick") empty.perguntas_base_rapida.push(q);
+      else if (qg.mode === "full") empty.perguntas_base_completo.push(q);
+    } else {
+      if (qg.mode === "quick") empty.perguntas_exclusivas_rapido.push(q);
+      else if (qg.mode === "full") empty.perguntas_exclusivas_completo.push(q);
+    }
+  }
+
+  const sortBucket = (list: QuestionDefinition[]) =>
+    [...list].sort((a, b) => sortBySortOrder(a, b, cqRows));
+
+  empty.perguntas_base_rapida = sortBucket(empty.perguntas_base_rapida);
+  empty.perguntas_base_completo = sortBucket(empty.perguntas_base_completo);
+  empty.perguntas_exclusivas_rapido = sortBucket(empty.perguntas_exclusivas_rapido);
+  empty.perguntas_exclusivas_completo = sortBucket(empty.perguntas_exclusivas_completo);
+
+  return empty;
+};
+
+let catalogCache: {
+  frameworks: FrameworkMetaRow[];
+  cqRows: ConfigurationQuestionRow[];
+  qgById: Map<string, QuestionGroupRow>;
+} | null = null;
+
+const loadCatalog = async (): Promise<{
+  frameworks: FrameworkMetaRow[];
+  cqRows: ConfigurationQuestionRow[];
+  qgById: Map<string, QuestionGroupRow>;
+} | null> => {
+  if (!supabase) return null;
+  const [fwRes, cqRes, qgRes] = await Promise.all([
+    supabase.from("frameworks").select("id, code, name, description, display_order").order("display_order", { ascending: true }),
+    supabase.from("configuration_questions").select("*"),
+    supabase.from("question_groups").select("id, scope, mode, bloco, framework_id"),
+  ]);
+  if (fwRes.error || cqRes.error || qgRes.error) {
+    if (import.meta.env.DEV) {
+      console.error("loadCatalog:", fwRes.error, cqRes.error, qgRes.error);
+    }
+    return null;
+  }
+  const frameworks = (fwRes.data ?? []) as FrameworkMetaRow[];
+  const cqRows = (cqRes.data ?? []) as ConfigurationQuestionRow[];
+  const qgById = new Map((qgRes.data as QuestionGroupRow[]).map((g) => [g.id, g]));
+  return { frameworks, cqRows, qgById };
+};
+
 export const fetchFrameworksByIds = async (ids: string[]): Promise<FrameworkRow[]> => {
   const unique = [...new Set(ids.filter(Boolean))];
   if (unique.length === 0 || !supabase) return [];
-  const rows = await Promise.all(unique.map((id) => fetchFrameworkById(id)));
-  return rows.filter((r): r is FrameworkRow => r != null);
+  let catalog = catalogCache;
+  if (!catalog) {
+    catalog = await loadCatalog();
+    if (catalog) catalogCache = catalog;
+  }
+  if (!catalog) return [];
+  const { frameworks, cqRows, qgById } = catalog;
+  const idSet = new Set(unique);
+  return frameworks
+    .filter((f) => idSet.has(f.id))
+    .map((fw) => buildBucketsForFramework(fw, cqRows, qgById));
 };
-
-const mapRow = (r: Record<string, unknown>): FrameworkRow => ({
-  id: String(r.id),
-  code: String(r.code ?? ""),
-  name: String(r.name ?? ""),
-  description: r.description == null ? null : String(r.description),
-  display_order: typeof r.display_order === "number" ? r.display_order : 0,
-  perguntas_base_rapida: parseQuestionsJson(r.perguntas_base_rapida),
-  perguntas_base_completo: parseQuestionsJson(r.perguntas_base_completo),
-  perguntas_exclusivas_rapido: parseQuestionsJson(r.perguntas_exclusivas_rapido),
-  perguntas_exclusivas_completo: parseQuestionsJson(r.perguntas_exclusivas_completo),
-});
-
-const FRAMEWORK_SELECT =
-  "id, code, name, description, display_order, perguntas_base_rapida, perguntas_base_completo, perguntas_exclusivas_rapido, perguntas_exclusivas_completo";
 
 export const fetchFrameworks = async (): Promise<FrameworkRow[]> => {
   if (!supabase) return [];
-  const { data, error } = await supabase
-    .from("frameworks_questions")
-    .select(FRAMEWORK_SELECT)
-    .order("display_order", { ascending: true });
-  if (error || !data) {
-    if (import.meta.env.DEV) console.error("fetchFrameworks:", error);
-    return [];
-  }
-  return data.map((row) => mapRow(row as Record<string, unknown>));
+  const catalog = await loadCatalog();
+  if (!catalog) return [];
+  catalogCache = catalog;
+  const { frameworks, cqRows, qgById } = catalog;
+  return frameworks.map((fw) => buildBucketsForFramework(fw, cqRows, qgById));
 };
 
 export const fetchFrameworkById = async (id: string): Promise<FrameworkRow | null> => {
   if (!supabase) return null;
-  const { data, error } = await supabase
-    .from("frameworks_questions")
-    .select(FRAMEWORK_SELECT)
-    .eq("id", id)
-    .maybeSingle();
-  if (error || !data) return null;
-  return mapRow(data as Record<string, unknown>);
+  let catalog = catalogCache;
+  if (!catalog) {
+    catalog = await loadCatalog();
+    if (catalog) catalogCache = catalog;
+  }
+  if (!catalog) return null;
+  const fw = catalog.frameworks.find((f) => f.id === id);
+  if (!fw) return null;
+  return buildBucketsForFramework(fw, catalog.cqRows, catalog.qgById);
+};
+
+/** Invalida cache em memória após alterações ao catálogo (uso futuro). */
+export const invalidateFrameworkCatalogCache = (): void => {
+  catalogCache = null;
 };

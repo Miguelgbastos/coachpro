@@ -7,6 +7,12 @@ export interface DashboardProps {
   sessions: ChatSession[];
   connections: ConnectionInstance[];
   onRenameConnection?: (instanceId: string, name: string) => Promise<void> | void;
+  /** Remover instância (backend + Supabase + cache), como em Ajustes. Em embed pode omitir. */
+  onDisconnectInstance?: (instanceId: string) => void | Promise<void>;
+  /** Reconectar instância desligada (opcional, como em Ajustes) */
+  onReconnect?: (instanceId: string) => void | Promise<void>;
+  /** Após gravar respostas do onboarding no dashboard — sincronizar critérios na app (ex. Map em App.tsx). */
+  onCriteriaAnswersSaved?: () => void | Promise<void>;
 }
   
   export interface SourceStats {

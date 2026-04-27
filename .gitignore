@@ -17,6 +17,8 @@ server/auth/
 server/dist/
 server/node_modules/
 backups/
+# Baileys / estado de sessão no root (não versionar)
+auth/
 lp-dist/
 LP/node_modules/
 

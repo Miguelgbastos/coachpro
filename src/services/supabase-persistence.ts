@@ -1,6 +1,132 @@
 import { supabase } from '../lib/supabase';
 import { ChatSession, Message, CriteriaConfig, HeatmapAnalysis, SalesScript } from '../../types';
-import type { CriteriaOnboardingAnswers, OnboardingMode } from '../../components/criteria-onboarding/types';
+import type {
+  BlocoId,
+  CriteriaOnboardingAnswers,
+  OnboardingMode,
+} from '../../components/criteria-onboarding/types';
+
+const PLAYBOOK_GLOBAL_INSTANCE_ID = '';
+
+const normalizeCriteriaInstanceId = (instanceId?: string | null) =>
+  instanceId === null || instanceId === undefined ? '' : instanceId;
+
+type ResolutionRow = {
+  id: string;
+  mode: string;
+  bloco: string;
+  answer_key: string;
+  framework_id: string | null;
+};
+
+const BLOCO_IDS: BlocoId[] = ['contexto', 'qualificacao', 'diagnostico', 'postura', 'sucesso'];
+
+const loadResolutionPool = async (): Promise<ResolutionRow[]> => {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('configuration_questions')
+    .select('id, framework_id, mode, bloco, answer_key');
+  if (error || !data) return [];
+  return (data as Array<Record<string, unknown>>).map((cq) => ({
+    id: String(cq.id),
+    mode: String(cq.mode ?? ''),
+    bloco: String(cq.bloco ?? ''),
+    answer_key: String(cq.answer_key ?? ''),
+    framework_id: cq.framework_id == null || cq.framework_id === '' ? null : String(cq.framework_id),
+  }));
+};
+
+const pickQuestionIdForAnswer = (
+  pool: ResolutionRow[],
+  mode: OnboardingMode,
+  bloco: string,
+  answerKey: string,
+  selectedFw: string[],
+): string | null => {
+  const candidates = pool.filter((r) => r.mode === mode && r.bloco === bloco && r.answer_key === answerKey);
+  if (candidates.length === 0) return null;
+  const shared = candidates.find((r) => !r.framework_id);
+  if (shared) return shared.id;
+  for (const fid of selectedFw) {
+    const hit = candidates.find((r) => r.framework_id === fid);
+    if (hit) return hit.id;
+  }
+  return candidates[0]?.id ?? null;
+};
+
+const serializeAnswerValue = (value: unknown): { answer_text: string; answer_json: unknown } => {
+  if (value === undefined || value === null) return { answer_text: '', answer_json: null };
+  if (typeof value === 'boolean' || typeof value === 'number') {
+    return { answer_text: String(value), answer_json: value };
+  }
+  if (Array.isArray(value)) {
+    return { answer_text: JSON.stringify(value), answer_json: value };
+  }
+  if (typeof value === 'object') {
+    return { answer_text: JSON.stringify(value), answer_json: value };
+  }
+  return { answer_text: String(value), answer_json: value };
+};
+
+const deserializeAnswerValue = (json: unknown, text: string): unknown => {
+  if (json !== undefined && json !== null) return json;
+  const t = text?.trim() ?? '';
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (t.startsWith('[') || t.startsWith('{')) {
+    try {
+      return JSON.parse(t) as unknown;
+    } catch {
+      return text;
+    }
+  }
+  return text;
+};
+
+const mergePlaybookOnboardingMode = async (userId: string, instanceId: string, mode: OnboardingMode) => {
+  if (!supabase) return;
+  const { data: rows } = await supabase
+    .from('analysis_playbooks')
+    .select('id, prompt_context')
+    .eq('workspace_id', userId)
+    .eq('instance_id', instanceId)
+    .eq('is_active', true)
+    .order('updated_at', { ascending: false })
+    .limit(1);
+
+  const row = rows?.[0] as { id: string; prompt_context?: unknown } | undefined;
+  const prevPc =
+    row?.prompt_context && typeof row.prompt_context === 'object' && !Array.isArray(row.prompt_context)
+      ? { ...(row.prompt_context as Record<string, unknown>) }
+      : {};
+
+  prevPc.onboarding_mode = mode;
+
+  if (row?.id) {
+    await supabase
+      .from('analysis_playbooks')
+      .update({
+        prompt_context: prevPc,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', row.id);
+    return;
+  }
+
+  await supabase.from('analysis_playbooks').insert({
+    workspace_id: userId,
+    instance_id: instanceId,
+    title: 'Perfil de onboarding',
+    version: 1,
+    is_active: true,
+    framework_ids: [],
+    compiled_rules: [],
+    compiled_prompt: '',
+    prompt_context: prevPc,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  });
+};
 
 export type AnalysisEntryPayload = {
   id: string;
@@ -29,6 +155,52 @@ export const supabasePersistence = {
     await supabase.from('instances').delete()
       .eq('user_id', userId)
       .eq('instance_id', instanceId);
+  },
+
+  /**
+   * Remove na base todos os dados ligados a uma instância WhatsApp:
+   * onboarding normalizado, playbooks por instância, modelo legado de critérios,
+   * script ideal, conversas (mensagens/heatmaps/análises em CASCADE) e registo em `instances`.
+   * Não remover `instance_id` global (`''`) por engano — `instanceId` deve ser o id real da instância.
+   */
+  async purgeWorkspaceInstanceData(userId: string, instanceId: string): Promise<void> {
+    if (!supabase) return;
+    const trimmed = instanceId?.trim();
+    if (!trimmed) {
+      throw new Error('purgeWorkspaceInstanceData: instanceId é obrigatório');
+    }
+    const instKey = normalizeCriteriaInstanceId(trimmed);
+
+    const fail = (step: string, error: { message?: string } | null) => {
+      if (error?.message) {
+        throw new Error(`${step}: ${error.message}`);
+      }
+    };
+
+    const row = await supabase.from('customer_question_answers').delete().eq('workspace_id', userId).eq('instance_id', instKey);
+    fail('customer_question_answers', row.error);
+
+    const fw = await supabase.from('customer_framework_selections').delete().eq('workspace_id', userId).eq('instance_id', instKey);
+    fail('customer_framework_selections', fw.error);
+
+    const pb = await supabase.from('analysis_playbooks').delete().eq('workspace_id', userId).eq('instance_id', instKey);
+    fail('analysis_playbooks', pb.error);
+
+    const legacy = await supabase
+      .from('criteria_answers')
+      .delete()
+      .eq('user_id', userId)
+      .eq('instance_id', trimmed);
+    fail('criteria_answers', legacy.error);
+
+    const ideal = await supabase.from('ideal_scripts').delete().eq('user_id', userId).eq('instance_id', trimmed);
+    fail('ideal_scripts', ideal.error);
+
+    const convDel = await supabase.from('conversations').delete().eq('user_id', userId).eq('instance_id', trimmed);
+    fail('conversations', convDel.error);
+
+    const instDel = await supabase.from('instances').delete().eq('user_id', userId).eq('instance_id', trimmed);
+    fail('instances', instDel.error);
   },
 
   async removeAllInstances(userId: string) {
@@ -313,8 +485,8 @@ export const supabasePersistence = {
   // ==================== CRITERIA ====================
 
   /**
-   * Salva respostas do onboarding de critérios (24 perguntas em 5 blocos).
-   * instanceId opcional: se null/undefined, salva como critério global do usuário.
+   * Salva respostas do onboarding em `customer_question_answers` + `customer_framework_selections`.
+   * `instanceId` vazio/null = critério global (`instance_id` '' na BD).
    */
   async saveCriteriaAnswers(
     userId: string,
@@ -324,21 +496,63 @@ export const supabasePersistence = {
     frameworkId?: string | null,
   ): Promise<void> {
     if (!supabase) return;
-    const row: Record<string, unknown> = {
-      user_id: userId,
-      instance_id: instanceId ?? null,
-      answers: answers as unknown as Record<string, unknown>,
-      onboarding_mode: mode,
-    };
-    if (frameworkId !== undefined) {
-      row.framework_id = frameworkId;
+    const inst = normalizeCriteriaInstanceId(instanceId);
+    const pool = await loadResolutionPool();
+
+    const selectedFw = [
+      ...(answers.selectedFrameworkIds ?? []),
+      ...(frameworkId ? [frameworkId] : []),
+    ].filter((id, i, a) => typeof id === 'string' && id.length > 0 && a.indexOf(id) === i);
+
+    await supabase.from('customer_question_answers').delete().eq('workspace_id', userId).eq('instance_id', inst);
+    await supabase.from('customer_framework_selections').delete().eq('workspace_id', userId).eq('instance_id', inst);
+
+    const now = new Date().toISOString();
+    const insertRows: Array<Record<string, unknown>> = [];
+
+    for (const bloco of BLOCO_IDS) {
+      const block = answers[bloco] as Record<string, unknown> | undefined;
+      if (!block || typeof block !== 'object') continue;
+      for (const [answerKey, value] of Object.entries(block)) {
+        if (value === undefined) continue;
+        const qid = pickQuestionIdForAnswer(pool, mode, bloco, answerKey, selectedFw);
+        if (!qid) continue;
+        const { answer_text, answer_json } = serializeAnswerValue(value);
+        insertRows.push({
+          workspace_id: userId,
+          instance_id: inst,
+          question_id: qid,
+          bloco,
+          answer_key: answerKey,
+          answer_text,
+          answer_json,
+          answered_at: now,
+          created_at: now,
+          updated_at: now,
+        });
+      }
     }
-    await supabase.from('criteria_answers').upsert(row, { onConflict: 'user_id,instance_id' });
+
+    if (insertRows.length > 0) {
+      await supabase.from('customer_question_answers').insert(insertRows);
+    }
+
+    for (const fid of answers.selectedFrameworkIds ?? []) {
+      if (typeof fid !== 'string' || !fid.trim()) continue;
+      await supabase.from('customer_framework_selections').insert({
+        workspace_id: userId,
+        instance_id: inst,
+        framework_id: fid,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+
+    await mergePlaybookOnboardingMode(userId, inst, mode);
   },
 
   /**
-   * Retorna respostas salvas do onboarding de critérios.
-   * Se instanceId for passado, busca por (userId, instanceId); senão busca por (userId, null).
+   * Reconstrói `CriteriaOnboardingAnswers` a partir de `customer_question_answers` + seleções.
    */
   async getCriteriaAnswers(
     userId: string,
@@ -349,75 +563,118 @@ export const supabasePersistence = {
     framework_id: string | null;
   } | null> {
     if (!supabase) return null;
-    const { data, error } = await supabase
-      .from('criteria_answers')
-      .select('answers, onboarding_mode, framework_id')
-      .eq('user_id', userId)
-      .is('instance_id', instanceId ?? null)
-      .maybeSingle();
+    const inst = normalizeCriteriaInstanceId(instanceId);
 
-    if (error || !data) return null;
-    const fid = (data as { framework_id?: string | null }).framework_id;
+    const { data: ansRows, error: ansErr } = await supabase
+      .from('customer_question_answers')
+      .select('bloco, answer_key, answer_text, answer_json')
+      .eq('workspace_id', userId)
+      .eq('instance_id', inst);
+
+    if (ansErr) return null;
+    if (!ansRows?.length) return null;
+
+    const rawBlocks: Record<string, Record<string, unknown>> = {};
+    for (const row of ansRows as Array<Record<string, unknown>>) {
+      const bloco = row.bloco as BlocoId;
+      if (!BLOCO_IDS.includes(bloco)) continue;
+      const key = String(row.answer_key ?? '');
+      if (!rawBlocks[bloco]) rawBlocks[bloco] = {};
+      const val = deserializeAnswerValue(row.answer_json, String(row.answer_text ?? ''));
+      rawBlocks[bloco][key] = val;
+    }
+
+    const answers = rawBlocks as unknown as CriteriaOnboardingAnswers;
+
+    const { data: selRows } = await supabase
+      .from('customer_framework_selections')
+      .select('framework_id')
+      .eq('workspace_id', userId)
+      .eq('instance_id', inst);
+
+    const ids = (selRows ?? [])
+      .map((r: { framework_id?: string }) => r.framework_id)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0);
+    if (ids.length > 0) {
+      answers.selectedFrameworkIds = ids;
+    }
+
+    let onboarding_mode: OnboardingMode = 'full';
+    const { data: pbRows } = await supabase
+      .from('analysis_playbooks')
+      .select('prompt_context')
+      .eq('workspace_id', userId)
+      .eq('instance_id', inst)
+      .eq('is_active', true)
+      .order('updated_at', { ascending: false })
+      .limit(1);
+
+    const pc = pbRows?.[0]?.prompt_context as Record<string, unknown> | undefined;
+    if (pc?.onboarding_mode === 'quick' || pc?.onboarding_mode === 'full') {
+      onboarding_mode = pc.onboarding_mode as OnboardingMode;
+    }
+
+    const framework_id = ids[0] ?? null;
+
     return {
-      answers: (data.answers as CriteriaOnboardingAnswers) ?? {},
-      onboarding_mode: (data.onboarding_mode as OnboardingMode) ?? 'full',
-      framework_id: typeof fid === 'string' ? fid : null,
+      answers,
+      onboarding_mode,
+      framework_id,
     };
   },
 
   /**
-   * Verifica se o usuário já tem critérios e prompt salvos (tabela prompts) ou respostas do onboarding (criteria_answers).
-   * Se tiver, pode pular a tela "Configurar Critérios de Avaliação".
+   * Utilizador já configurou playbook (`analysis_playbooks`) ou completou onboarding (`customer_question_answers`).
    */
   async hasSavedCriteria(userId: string): Promise<boolean> {
     if (!supabase) return false;
-    const [promptsRes, criteriaRes] = await Promise.all([
-      supabase
-        .from('prompts')
-        .select('estrutura, generated_prompt')
-        .eq('user_id', userId)
-        .order('updated_at', { ascending: false })
-        .limit(1),
-      supabase.from('criteria_answers').select('id').eq('user_id', userId).limit(1),
+    const [pbRes, cqaRes] = await Promise.all([
+      supabase.from('analysis_playbooks').select('compiled_prompt, prompt_context').eq('workspace_id', userId).limit(1),
+      supabase.from('customer_question_answers').select('id').eq('workspace_id', userId).limit(1),
     ]);
-    const promptRow = promptsRes.data?.[0] as { estrutura?: string; generated_prompt?: string } | undefined;
-    const hasPrompt =
-      promptRow &&
-      typeof promptRow.estrutura === 'string' &&
-      promptRow.estrutura.trim().length > 0 &&
-      typeof promptRow.generated_prompt === 'string' &&
-      promptRow.generated_prompt.trim().length > 0;
-    const hasCriteriaAnswers = (criteriaRes.data?.length ?? 0) > 0;
-    return hasPrompt || hasCriteriaAnswers;
+    const pb = pbRes.data?.[0] as { compiled_prompt?: string; prompt_context?: unknown } | undefined;
+    const pc = pb?.prompt_context as Record<string, unknown> | undefined;
+    const hasPlaybook =
+      pb &&
+      ((typeof pb.compiled_prompt === 'string' && pb.compiled_prompt.trim().length > 0) ||
+        (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0));
+    const hasAnswers = (cqaRes.data?.length ?? 0) > 0;
+    return Boolean(hasPlaybook || hasAnswers);
   },
 
   /**
-   * Retorna critérios salvos por usuário (prompts) mapeados por instância.
+   * Critérios por instância (mesmo texto global do playbook activo).
    */
   async getCriteria(userId: string): Promise<Map<string, CriteriaConfig>> {
     if (!supabase) return new Map();
     const { data, error } = await supabase
-      .from('prompts')
+      .from('analysis_playbooks')
       .select('*')
-      .eq('user_id', userId)
+      .eq('workspace_id', userId)
+      .eq('instance_id', PLAYBOOK_GLOBAL_INSTANCE_ID)
+      .eq('is_active', true)
       .order('updated_at', { ascending: false })
       .limit(1);
 
     const row = data?.[0];
     if (error || !row) return new Map();
 
-    const r = row as Record<string, unknown>;
+    const pc =
+      row.prompt_context && typeof row.prompt_context === 'object' && !Array.isArray(row.prompt_context)
+        ? (row.prompt_context as Record<string, unknown>)
+        : {};
+
     const frameworkText =
-      (typeof r.spiced === 'string' && r.spiced) ||
-      (typeof r.prompt_framework === 'string' && r.prompt_framework) ||
+      (typeof pc.prompt_framework === 'string' && pc.prompt_framework) ||
+      (typeof pc.spiced === 'string' && pc.spiced) ||
       '';
 
     const config: CriteriaConfig = {
-      estrutura: typeof row.estrutura === 'string' ? row.estrutura : '',
+      estrutura: typeof pc.estrutura === 'string' ? pc.estrutura : '',
       spiced: frameworkText,
-      solucao: typeof row.solucao === 'string' ? row.solucao : '',
-      objeções: typeof (row as { objecoes?: string }).objecoes === 'string' ? (row as { objecoes: string }).objecoes : '',
-      rapport: typeof row.rapport === 'string' ? row.rapport : '',
+      solucao: typeof pc.solucao === 'string' ? pc.solucao : '',
+      objeções: typeof pc.objecoes === 'string' ? pc.objecoes : '',
+      rapport: typeof pc.rapport === 'string' ? pc.rapport : '',
     };
 
     const instances = await this.getInstances(userId);

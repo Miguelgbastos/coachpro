@@ -15,6 +15,11 @@ import {
 } from "@/geminiService";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { buildCriteriaFromAnswers } from "@/src/services/criteria-builder";
+import { fetchFrameworksByIds } from "@/src/services/framework-service";
+import {
+  getHeatmapAnalysisScope,
+  type HeatmapAnalysisScope,
+} from "@/src/utils/framework-dashboard-scope";
 import { EvolutionHistory } from "@/components/evolution-history/EvolutionHistory";
 import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
 import { HeatmapScore } from "../heatmap/HeatmapScore";
@@ -75,6 +80,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   >([]);
   const [isCoachChatSending, setIsCoachChatSending] = useState(false);
   const coachChatEndRef = useRef<HTMLDivElement>(null);
+  const [heatmapAnalysisScope, setHeatmapAnalysisScope] =
+    useState<HeatmapAnalysisScope | null>(null);
 
   /** Quantas mensagens exibir a partir das mais recentes (500 iniciais; expande ao "Ver mais"). */
   const [showFromTop, setShowFromTop] = useState(MESSAGES_PAGE_SIZE);
@@ -94,6 +101,41 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setCoachChatInput("");
     setCoachChatMessages([]);
   }, [session?.id]);
+
+  useEffect(() => {
+    if (!userId || !session?.id) {
+      setHeatmapAnalysisScope(null);
+      return;
+    }
+    const dash = session.id.lastIndexOf("-");
+    if (dash <= 0) {
+      setHeatmapAnalysisScope(null);
+      return;
+    }
+    const instanceId = session.id.slice(0, dash);
+    let cancelled = false;
+    void (async () => {
+      const saved = await supabasePersistence.getCriteriaAnswers(
+        userId,
+        instanceId,
+      );
+      if (cancelled) return;
+      const idsFromAnswers = saved?.answers?.selectedFrameworkIds;
+      const fid = saved?.framework_id;
+      const idList =
+        Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
+          ? idsFromAnswers
+          : fid
+            ? [fid]
+            : [];
+      const fws = idList.length > 0 ? await fetchFrameworksByIds(idList) : [];
+      if (cancelled) return;
+      setHeatmapAnalysisScope(getHeatmapAnalysisScope(fws));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, session?.id]);
 
   // Ao carregar mais mensagens (length aumentou), expandir a janela para exibir as novas
   useEffect(() => {
@@ -232,6 +274,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         ? buildCriteriaFromAnswers(saved.answers)
         : null;
 
+      const idsFromSaved = saved?.answers?.selectedFrameworkIds;
+      const fwId = saved?.framework_id;
+      const idListForScope =
+        Array.isArray(idsFromSaved) && idsFromSaved.length > 0
+          ? idsFromSaved
+          : fwId
+            ? [fwId]
+            : [];
+      const frameworksForScope =
+        idListForScope.length > 0
+          ? await fetchFrameworksByIds(idListForScope)
+          : [];
+      const analysisScope = getHeatmapAnalysisScope(frameworksForScope);
+      setHeatmapAnalysisScope(analysisScope);
+
       const result = await analyzeConversationWithHeatmap(
         session.messages,
         criteriaToUse ?? {
@@ -242,6 +299,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           rapport: "",
         },
         criteriaTextOverride && criteriaTextOverride.trim() ? criteriaTextOverride : undefined,
+        analysisScope,
       );
 
       // Extrair objeções para o Radar de Objeções (não bloqueia se falhar)
@@ -1118,7 +1176,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           {/* Exibir Heatmap se disponível e modo selecionado */}
           {analysisMode === "heatmap" && activeHeatmap ? (
             <div className="animate-fade-in min-h-[280px]">
-              <HeatmapScore analysis={activeHeatmap} />
+              <HeatmapScore
+                analysis={activeHeatmap}
+                analysisScope={heatmapAnalysisScope}
+              />
             </div>
           ) : analysisMode === "heatmap" &&
             session.heatmapHistory &&
@@ -1143,7 +1204,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               </div>
               {activeHeatmap && (
                 <div className="min-h-[280px]">
-                  <HeatmapScore analysis={activeHeatmap} />
+                  <HeatmapScore
+                analysis={activeHeatmap}
+                analysisScope={heatmapAnalysisScope}
+              />
                 </div>
               )}
             </div>

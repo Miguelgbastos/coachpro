@@ -3,14 +3,16 @@ import { CriteriaConfig } from '../../types';
 
 export interface PromptRecord {
   id?: string;
+  /** Compatível com código legado; corresponde a `workspace_id` na tabela `analysis_playbooks`. */
   user_id: string;
   estrutura: string;
-  /** Texto do framework na UI (CriteriaConfig.spiced). Na BD: coluna `prompt_framework`. */
+  /** Texto do framework na UI (CriteriaConfig.spiced). Guardado em `prompt_context.prompt_framework`. */
   spiced: string;
   solucao: string;
   objecoes: string;
   rapport: string;
   generated_prompt?: string;
+  /** Primeiro elemento de `framework_ids` quando existir. */
   framework_id?: string | null;
   created_at?: string;
   updated_at?: string;
@@ -28,8 +30,9 @@ export interface PromptResponse {
 
 export type SaveCriteriaOptions = {
   /**
-   * UUID do framework (frameworks_questions). null = linha “legada” sem framework.
-   * undefined = não filtrar por framework ao procurar linha existente (usa a mais recente).
+   * UUID do framework (`frameworks.id`). Define `framework_ids` no playbook.
+   * `null` = playbook sem framework específico (array vazio).
+   * `undefined` = não altera lógica de seleção ao procurar linha existente (usa a mais recente).
    */
   frameworkId?: string | null;
 };
@@ -39,40 +42,86 @@ const NOT_CONFIGURED: PromptResponse = {
   error: { message: 'Supabase não configurado' },
 };
 
+type PromptContextPayload = Record<string, unknown>;
+
+const GLOBAL_INSTANCE_ID = '';
+
+const parsePromptContext = (raw: unknown): PromptContextPayload => {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw as PromptContextPayload;
+  return {};
+};
+
 const rowToPromptRecord = (row: Record<string, unknown>): PromptRecord => {
+  const workspaceId = typeof row.workspace_id === 'string' ? row.workspace_id : '';
+  const pc = parsePromptContext(row.prompt_context);
   const fwText =
-    (typeof row.prompt_framework === 'string' && row.prompt_framework) ||
-    (typeof row.spiced === 'string' && row.spiced) ||
+    (typeof pc.prompt_framework === 'string' && pc.prompt_framework) ||
+    (typeof pc.spiced === 'string' && pc.spiced) ||
     '';
-  const fid = row.framework_id;
+  const fwIds = row.framework_ids as string[] | null | undefined;
+  const firstFw = Array.isArray(fwIds) && fwIds.length > 0 ? fwIds[0] : null;
   return {
     ...(row as unknown as PromptRecord),
+    user_id: workspaceId,
     spiced: fwText,
-    framework_id: typeof fid === 'string' ? fid : fid === null ? null : undefined,
+    estrutura: typeof pc.estrutura === 'string' ? pc.estrutura : typeof row.estrutura === 'string' ? row.estrutura : '',
+    solucao: typeof pc.solucao === 'string' ? pc.solucao : typeof row.solucao === 'string' ? row.solucao : '',
+    objecoes:
+      typeof pc.objecoes === 'string'
+        ? pc.objecoes
+        : typeof (row as { objecoes?: string }).objecoes === 'string'
+          ? (row as { objecoes: string }).objecoes
+          : '',
+    rapport: typeof pc.rapport === 'string' ? pc.rapport : typeof row.rapport === 'string' ? row.rapport : '',
+    generated_prompt:
+      typeof row.compiled_prompt === 'string'
+        ? row.compiled_prompt
+        : typeof row.generated_prompt === 'string'
+          ? row.generated_prompt
+          : undefined,
+    framework_id: typeof firstFw === 'string' ? firstFw : firstFw === null ? null : undefined,
   };
+};
+
+const pickPlaybookRow = (
+  rows: Record<string, unknown>[],
+  frameworkId?: string | null,
+): Record<string, unknown> | undefined => {
+  if (!rows.length) return undefined;
+  if (frameworkId === undefined) {
+    return rows[0];
+  }
+  if (frameworkId === null) {
+    const legacy = rows.find((r) => {
+      const ids = r.framework_ids as string[] | undefined | null;
+      return !ids || ids.length === 0;
+    });
+    return legacy ?? rows[0];
+  }
+  const hit = rows.find((r) => {
+    const ids = r.framework_ids as string[] | undefined | null;
+    return Array.isArray(ids) && ids.includes(frameworkId);
+  });
+  return hit ?? rows[0];
 };
 
 class PromptService {
   /**
-   * Busca linha de prompts do usuário.
-   * - `frameworkId` string: linha daquele framework.
-   * - `frameworkId` null: linha legada (framework_id IS NULL).
-   * - `undefined`: linha mais recente (qualquer framework_id).
+   * Busca playbook de análise (`analysis_playbooks`) do utilizador.
+   * - `frameworkId` string: playbook cujo `framework_ids` contém esse id.
+   * - `frameworkId` null: playbook sem frameworks (array vazio).
+   * - `undefined`: playbook mais recente (activo).
    */
   async getCriteria(userId: string, frameworkId?: string | null): Promise<PromptResponse> {
     if (!supabase) return NOT_CONFIGURED;
     try {
-      let q = supabase.from('prompts').select('*').eq('user_id', userId);
-
-      if (frameworkId === undefined) {
-        q = q.order('updated_at', { ascending: false }).limit(1);
-      } else if (frameworkId === null) {
-        q = q.is('framework_id', null).order('updated_at', { ascending: false }).limit(1);
-      } else {
-        q = q.eq('framework_id', frameworkId).limit(1);
-      }
-
-      const { data, error } = await q;
+      const { data, error } = await supabase
+        .from('analysis_playbooks')
+        .select('*')
+        .eq('workspace_id', userId)
+        .eq('instance_id', GLOBAL_INSTANCE_ID)
+        .eq('is_active', true)
+        .order('updated_at', { ascending: false });
 
       if (error) {
         return {
@@ -81,7 +130,8 @@ class PromptService {
         };
       }
 
-      const row = data?.[0] as Record<string, unknown> | undefined;
+      const rows = (data ?? []) as Record<string, unknown>[];
+      const row = pickPlaybookRow(rows, frameworkId);
       if (!row) {
         return { data: null, error: null };
       }
@@ -105,49 +155,70 @@ class PromptService {
     try {
       const frameworkId = options?.frameworkId;
 
-      let existingQuery = supabase.from('prompts').select('id').eq('user_id', userId);
+      const { data: existingList } = await supabase
+        .from('analysis_playbooks')
+        .select('id, framework_ids, updated_at')
+        .eq('workspace_id', userId)
+        .eq('instance_id', GLOBAL_INSTANCE_ID)
+        .eq('is_active', true)
+        .order('updated_at', { ascending: false });
 
+      const existingRows = (existingList ?? []) as Array<{ id: string; framework_ids?: string[] | null }>;
+      let existingId: string | undefined;
       if (frameworkId === undefined) {
-        existingQuery = existingQuery.order('updated_at', { ascending: false }).limit(1);
+        existingId = existingRows[0]?.id;
       } else if (frameworkId === null) {
-        existingQuery = existingQuery.is('framework_id', null).order('updated_at', { ascending: false }).limit(1);
+        existingId = existingRows.find((r) => !r.framework_ids?.length)?.id ?? existingRows[0]?.id;
       } else {
-        existingQuery = existingQuery.eq('framework_id', frameworkId).limit(1);
+        existingId =
+          existingRows.find((r) => Array.isArray(r.framework_ids) && r.framework_ids.includes(frameworkId))?.id ??
+          existingRows[0]?.id;
       }
 
-      const { data: existingRows } = await existingQuery;
-      const existingId = existingRows?.[0]?.id as string | undefined;
-
-      const basePayload: Record<string, unknown> = {
-        user_id: userId,
+      const promptContext: PromptContextPayload = {
         estrutura: criteria.estrutura,
         prompt_framework: criteria.spiced,
         solucao: criteria.solucao,
         objecoes: criteria.objeções,
         rapport: criteria.rapport,
-        generated_prompt: generatedPrompt,
-        updated_at: new Date().toISOString(),
       };
 
-      if (frameworkId !== undefined) {
-        basePayload.framework_id = frameworkId;
-      }
+      const existingTarget = existingRows.find((r) => r.id === existingId);
+      const previousFwIds = Array.isArray(existingTarget?.framework_ids)
+        ? (existingTarget.framework_ids as string[])
+        : [];
+
+      const frameworkIds =
+        frameworkId === undefined ? previousFwIds : frameworkId === null ? [] : [frameworkId];
+
+      const basePayload: Record<string, unknown> = {
+        workspace_id: userId,
+        instance_id: GLOBAL_INSTANCE_ID,
+        compiled_prompt: generatedPrompt ?? '',
+        prompt_context: promptContext,
+        framework_ids: frameworkIds,
+        updated_at: new Date().toISOString(),
+      };
 
       let result;
 
       if (existingId) {
         result = await supabase
-          .from('prompts')
+          .from('analysis_playbooks')
           .update(basePayload)
           .eq('id', existingId)
           .select()
           .single();
       } else {
-        basePayload.created_at = new Date().toISOString();
-        if (frameworkId === undefined) {
-          basePayload.framework_id = null;
-        }
-        result = await supabase.from('prompts').insert(basePayload).select().single();
+        const insertPayload: Record<string, unknown> = {
+          ...basePayload,
+          title: 'Critérios de análise',
+          version: 1,
+          is_active: true,
+          compiled_rules: [],
+          created_at: new Date().toISOString(),
+        };
+        result = await supabase.from('analysis_playbooks').insert(insertPayload).select().single();
       }
 
       if (result.error) {
@@ -174,29 +245,37 @@ class PromptService {
   ): Promise<PromptResponse> {
     if (!supabase) return NOT_CONFIGURED;
     try {
-      let q = supabase.from('prompts').select('id').eq('user_id', userId);
+      const { data: rows } = await supabase
+        .from('analysis_playbooks')
+        .select('id, framework_ids, updated_at')
+        .eq('workspace_id', userId)
+        .eq('instance_id', GLOBAL_INSTANCE_ID)
+        .eq('is_active', true)
+        .order('updated_at', { ascending: false });
 
-      if (options?.frameworkId === undefined) {
-        q = q.order('updated_at', { ascending: false }).limit(1);
-      } else if (options.frameworkId === null) {
-        q = q.is('framework_id', null).order('updated_at', { ascending: false }).limit(1);
+      const list = (rows ?? []) as Array<{ id: string; framework_ids?: string[] | null }>;
+      let playbookId: string | undefined;
+      const fw = options?.frameworkId;
+      if (fw === undefined) {
+        playbookId = list[0]?.id;
+      } else if (fw === null) {
+        playbookId = list.find((r) => !r.framework_ids?.length)?.id ?? list[0]?.id;
       } else {
-        q = q.eq('framework_id', options.frameworkId).limit(1);
+        playbookId =
+          list.find((r) => Array.isArray(r.framework_ids) && r.framework_ids.includes(fw))?.id ?? list[0]?.id;
       }
 
-      const { data: latest } = await q;
-      const promptId = latest?.[0]?.id as string | undefined;
-      if (!promptId) {
-        return { data: null, error: { message: 'Nenhum prompt encontrado para este usuário' } };
+      if (!playbookId) {
+        return { data: null, error: { message: 'Nenhum playbook encontrado para este usuário' } };
       }
 
       const { data, error } = await supabase
-        .from('prompts')
+        .from('analysis_playbooks')
         .update({
-          generated_prompt: generatedPrompt,
+          compiled_prompt: generatedPrompt,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', promptId)
+        .eq('id', playbookId)
         .select()
         .single();
 
