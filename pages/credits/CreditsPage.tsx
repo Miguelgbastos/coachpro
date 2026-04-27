@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { UserPlan } from "../../src/services/plan-api";
 import { createCheckout } from "../../src/services/plan-api";
+import { publishNotice } from "../../src/utils/notice-bus";
 
 const IconMessageSquare = () => (
   <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -79,7 +80,10 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
       }
     } catch (err: any) {
       console.log("[v0] Erro ao criar checkout:", err);
-      alert(err.message || "Erro ao criar checkout");
+      publishNotice({
+        title: "Checkout",
+        message: err?.message || "Erro ao criar checkout",
+      });
     } finally {
       setLoading(false);
     }

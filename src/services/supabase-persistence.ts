@@ -275,6 +275,23 @@ export const supabasePersistence = {
     }, { onConflict: 'user_id,instance_id' });
   },
 
+  async setInstanceStatus(
+    userId: string,
+    instanceId: string,
+    status: 'connected' | 'disconnected',
+  ): Promise<void> {
+    if (!supabase) return;
+    const now = new Date().toISOString();
+    await supabase
+      .from('instances')
+      .update({
+        status,
+        connected_at: status === 'connected' ? now : null,
+      })
+      .eq('user_id', userId)
+      .eq('instance_id', instanceId);
+  },
+
   async removeInstance(userId: string, instanceId: string) {
     if (!supabase) return;
     await supabase.from('instances').delete()
@@ -749,6 +766,23 @@ export const supabasePersistence = {
   },
 
   /**
+   * Frameworks selecionados no workspace (independente da instância).
+   * Útil para reaproveitar configuração ao alternar canal ativo (Kommo/WhatsApp).
+   */
+  async getWorkspaceFrameworkSelections(userId: string): Promise<string[]> {
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('customer_framework_selections')
+      .select('framework_id')
+      .eq('workspace_id', userId);
+    if (error || !data) return [];
+    const ids = (data as Array<{ framework_id?: string }>)
+      .map((r) => r.framework_id)
+      .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+    return [...new Set(ids)];
+  },
+
+  /**
    * Utilizador já configurou playbook (`analysis_playbooks`) ou completou onboarding (`customer_question_answers`).
    */
   async hasSavedCriteria(userId: string): Promise<boolean> {
@@ -807,6 +841,15 @@ export const supabasePersistence = {
     for (const inst of instances) {
       map.set(inst.instance_id, config);
     }
+
+    const kommoRow = await this.getKommoWebhook(userId);
+    const hasKommo =
+      Boolean(kommoRow?.webhook_url?.trim()) &&
+      String(kommoRow?.status || "active").toLowerCase() !== "disabled";
+    if (hasKommo) {
+      map.set("kommo", config);
+    }
+
     return map;
   },
 

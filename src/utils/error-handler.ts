@@ -2,6 +2,8 @@
  * Utilitário para tratamento padronizado de erros
  */
 
+import { publishNotice } from "./notice-bus";
+
 export interface ErrorInfo {
   message: string;
   code?: string;
@@ -50,14 +52,14 @@ export const handleError = (error: unknown, context?: string): ErrorInfo => {
 };
 
 /**
- * Exibe erro ao usuário de forma amigável
+ * Exibe erro ao usuário de forma amigável (modal via NoticeHost).
  */
 export const showErrorToUser = (error: unknown, context?: string): void => {
   const errorInfo = handleError(error, context);
-
-  // Por enquanto usa alert, mas pode ser substituído por um sistema de notificações
-  // Ex: react-toastify, react-hot-toast, etc.
-  alert(`${context ? `${context}: ` : ""}${errorInfo.message}`);
+  publishNotice({
+    title: context?.trim() || "Erro",
+    message: errorInfo.message,
+  });
 };
 
 /**

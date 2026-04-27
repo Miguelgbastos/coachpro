@@ -10,7 +10,6 @@ import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { generateIdealScriptFromClosedSales } from "@/geminiService";
 import { SalesScriptModal } from "../sales-script/SalesScriptModal";
 import { EmbedLinkModal } from "./EmbedLinkModal";
-import { ConfirmRemoveInstanceModal } from "./ConfirmRemoveInstanceModal";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { formatDisplayName } from "@/src/utils/name-format";
 import type { ConnectionInstance } from "../sidebar/types";
@@ -23,7 +22,6 @@ import {
   type AdherenceMetricKey,
   type PillarKey,
 } from "@/src/utils/framework-dashboard-scope";
-import { DashboardCriteriaEditFlow } from "./DashboardCriteriaEditFlow";
 
 const PILARES = [
   { key: "estrutura", label: "ESTRUTURA", emoji: "📋" },
@@ -118,19 +116,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const [savingNameSourceId, setSavingNameSourceId] = useState<string | null>(
     null,
   );
-  const [confirmRemove, setConfirmRemove] = useState<{
-    sourceId: string;
-    label: string;
-  } | null>(null);
-  const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
-  const [removeSubmitting, setRemoveSubmitting] = useState(false);
   const [frameworksByInstanceId, setFrameworksByInstanceId] = useState<
     Record<string, FrameworkRow[]>
   >({});
   const [frameworksMapVersion, setFrameworksMapVersion] = useState(0);
-  const [criteriaEditInstanceId, setCriteriaEditInstanceId] = useState<
-    string | null
-  >(null);
 
   const formatPhoneNumber = (raw?: string): string => {
     if (!raw) return "Sem telefone";
@@ -421,6 +410,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
     let cancelled = false;
     void (async () => {
       const next: Record<string, FrameworkRow[]> = {};
+      const workspaceFrameworkIds =
+        await supabasePersistence.getWorkspaceFrameworkSelections(userId);
       await Promise.all(
         instanceIdsForFrameworks.map(async (instanceId) => {
           const saved = await supabasePersistence.getCriteriaAnswers(
@@ -434,7 +425,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               ? idsFromAnswers
               : fid
                 ? [fid]
-                : [];
+                : workspaceFrameworkIds;
           const rows =
             idList.length > 0 ? await fetchFrameworksByIds(idList) : [];
           next[instanceId] = rows;
@@ -589,43 +580,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       showErrorToUser(error, "Erro ao atualizar nome da instância");
     } finally {
       setSavingNameSourceId(null);
-    }
-  };
-
-  const openRemoveInstanceModal = (sourceId: string) => {
-    if (!onDisconnectInstance) return;
-    const conn = connectionById.get(sourceId);
-    const sourceRow = sourceStats.find((s) => s.sourceId === sourceId);
-    const phoneLabel = formatPhoneNumber(conn?.phoneNumber);
-    const displayName = resolveDisplayName(
-      sourceRow?.sourceName ?? "",
-      conn?.name,
-    );
-    setRemoveSubmitError(null);
-    setConfirmRemove({ sourceId, label: `${phoneLabel} - ${displayName}` });
-  };
-
-  const closeRemoveInstanceModal = () => {
-    if (removeSubmitting) return;
-    setConfirmRemove(null);
-    setRemoveSubmitError(null);
-  };
-
-  const handleConfirmRemoveInstance = async () => {
-    if (!confirmRemove || !onDisconnectInstance) return;
-    setRemoveSubmitting(true);
-    setRemoveSubmitError(null);
-    try {
-      await Promise.resolve(onDisconnectInstance(confirmRemove.sourceId));
-      setConfirmRemove(null);
-    } catch (err) {
-      setRemoveSubmitError(
-        err instanceof Error
-          ? err.message
-          : "Não foi possível remover a instância.",
-      );
-    } finally {
-      setRemoveSubmitting(false);
     }
   };
 
@@ -877,9 +831,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       : conn
                         ? getConnectionStatusBadgeClass(status)
                         : "bg-amber-50 text-amber-900 border border-amber-200";
-                    const isRemoving =
-                      confirmRemove?.sourceId === source.sourceId &&
-                      removeSubmitting;
                     return (
                       <div>
                         <div className="flex items-center gap-3 flex-wrap">
@@ -943,16 +894,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               Reconectar
                             </button>
                           )}
-                          {!isKommoSource && !isEditing && onDisconnectInstance && (
-                            <button
-                              type="button"
-                              disabled={isRemoving}
-                              onClick={() => openRemoveInstanceModal(source.sourceId)}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-50 text-red-700 hover:bg-red-100 border border-red-200 disabled:opacity-60"
-                            >
-                              {isRemoving ? "A remover…" : "Remover instância"}
-                            </button>
-                          )}
                           {!isKommoSource && !isEditing && (
                             <button
                               type="button"
@@ -962,19 +903,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                               Editar nome
                             </button>
                           )}
-                          {!isKommoSource && !isEditing && userId && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCriteriaEditInstanceId(source.sourceId)
-                              }
-                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-800 hover:bg-blue-100 border border-blue-200"
-                              aria-label="Editar respostas do questionário de onboarding desta instância"
-                              title="Alterar frameworks, modo e respostas guardadas no Supabase"
-                            >
-                              Editar questionário
-                            </button>
-                          )}
+                          {/* Configuração de critérios centralizada apenas em Ajustes. */}
                         </div>
                         <div className="flex items-center gap-4 mt-2 text-sm text-slate-500">
                           <span>{source.totalSessions} sessões</span>
@@ -1426,27 +1355,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         userName={userName}
       />
 
-      <ConfirmRemoveInstanceModal
-        open={confirmRemove != null}
-        instanceLabel={confirmRemove?.label ?? ""}
-        loading={removeSubmitting}
-        errorMessage={removeSubmitError}
-        onCancel={closeRemoveInstanceModal}
-        onConfirm={handleConfirmRemoveInstance}
-      />
-
-      {userId && criteriaEditInstanceId ? (
-        <DashboardCriteriaEditFlow
-          userId={userId}
-          instanceId={criteriaEditInstanceId}
-          open
-          onClose={() => setCriteriaEditInstanceId(null)}
-          onSaved={() => {
-            setFrameworksMapVersion((v) => v + 1);
-            void onCriteriaAnswersSaved?.();
-          }}
-        />
-      ) : null}
+      {/* Edição de critérios disponível somente em Ajustes */}
     </div>
   );
 };

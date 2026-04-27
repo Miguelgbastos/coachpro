@@ -25,6 +25,7 @@ import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
 import { HeatmapScore } from "../heatmap/HeatmapScore";
 import { SalesScriptModal } from "../sales-script/SalesScriptModal";
 import { showErrorToUser } from "@/src/utils/error-handler";
+import { publishNotice } from "@/src/utils/notice-bus";
 import { getDisplayContactName } from "@/src/utils/contact-display";
 import { getMediaUrl } from "@/src/services/whatsapp-api";
 import type { Message } from "@/types";
@@ -218,9 +219,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const handleAnalyze = async () => {
     if (!session) return;
     if (!canAnalyze) {
-      alert(
-        "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais."
-      );
+      publishNotice({
+        title: "Limite de análises",
+        message:
+          "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais.",
+      });
       return;
     }
     setIsAnalyzing(true);
@@ -245,9 +248,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const handleAnalyzeHeatmap = async () => {
     if (!session) return;
     if (!canAnalyze) {
-      alert(
-        "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais."
-      );
+      publishNotice({
+        title: "Limite de análises",
+        message:
+          "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais.",
+      });
       return;
     }
 
@@ -262,9 +267,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const hasSavedCriteriaAnswers = Boolean(saved && Object.keys(saved.answers).length > 0);
 
     if (!hasCriteriaForSession && !hasSavedCriteriaAnswers) {
-      alert(
-        "Por favor, configure os critérios de avaliação primeiro na aba AJUSTES > Critérios de Avaliação.",
-      );
+      publishNotice({
+        title: "Critérios de avaliação",
+        message:
+          "Configure os frameworks e perguntas em Ajustes > Critérios de Avaliação (cartão Kommo CRM ou WhatsApp), ou use Refinar critérios.",
+      });
       return;
     }
 
@@ -351,7 +358,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const q = coachChatInput.trim();
     if (!q) return;
     if (session.messages.length === 0) {
-      alert("Não há mensagens nesta conversa para a IA analisar.");
+      publishNotice({
+        title: "Chat com o Coach",
+        message: "Não há mensagens nesta conversa para a IA analisar.",
+      });
       return;
     }
     setCoachChatInput("");

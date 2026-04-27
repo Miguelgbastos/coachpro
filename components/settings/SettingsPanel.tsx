@@ -1,18 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CriteriaConfig } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
-import { CriteriaConfigComponent } from "../criteria-config/CriteriaConfig";
-import { CriteriaFrameworkPicker } from "../criteria-onboarding/CriteriaFrameworkPicker";
-import { CriteriaOnboardingWizard } from "../criteria-onboarding/CriteriaOnboardingWizard";
-import { getFlatQuestionsForLegacyWizard } from "../criteria-onboarding/constants";
-import type {
-  CriteriaOnboardingAnswers,
-} from "../criteria-onboarding/types";
-import {
-  fetchFrameworksByIds,
-  mergeQuestionsFromFrameworks,
-  type FrameworkRow,
-} from "@/src/services/framework-service";
 import {
   supabasePersistence,
   type KommoWebhookRow,
@@ -21,6 +9,10 @@ import type { UserPlan } from "@/src/services/plan-api";
 import { AutomationPanel } from "../kanban/AutomationPanel";
 import { AutomationSettings } from "../kanban/AutomationSettings";
 import { showErrorToUser } from "@/src/utils/error-handler";
+import { publishNotice } from "@/src/utils/notice-bus";
+import { DashboardCriteriaEditFlow } from "../dashboard/DashboardCriteriaEditFlow";
+import { fetchFrameworksByIds } from "@/src/services/framework-service";
+import { ConfirmRemoveInstanceModal } from "../dashboard/ConfirmRemoveInstanceModal";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -47,10 +39,15 @@ const getStatusText = (status: ConnectionInstance["status"]) => {
 export interface SettingsPanelProps {
   userId: string | undefined;
   connections: ConnectionInstance[];
-  onAddConnection: () => void;
-  onDisconnectInstance: (id: string) => void;
+  onAddWhatsAppConnection: () => void;
+  onAddKommoConnection: () => void;
+  onDisconnectInstance: (id: string) => void | Promise<void>;
   /** Chamado para tentar reconectar uma instância salva (ex.: após reinício do servidor) */
-  onReconnect?: (instanceId: string) => void;
+  onReconnect?: (instanceId: string) => void | Promise<void>;
+  /** Desativa uma instância sem excluir dados */
+  onDeactivateInstance?: (instanceId: string) => void | Promise<void>;
+  /** Desativa Kommo sem excluir webhook/dados */
+  onDeactivateKommo?: () => void | Promise<void>;
   instanceCriteria: Map<string, CriteriaConfig>;
   onUpdateInstanceCriteria: (
     instanceId: string,
@@ -70,9 +67,12 @@ export interface SettingsPanelProps {
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   userId,
   connections,
-  onAddConnection,
+  onAddWhatsAppConnection,
+  onAddKommoConnection,
   onDisconnectInstance,
   onReconnect,
+  onDeactivateInstance,
+  onDeactivateKommo,
   instanceCriteria,
   onUpdateInstanceCriteria,
   onOpenCredits,
@@ -82,28 +82,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onLogout,
   onKommoWebhookRemoved,
 }) => {
-  const [editingCriteriaInstanceId, setEditingCriteriaInstanceId] = useState<
+  const [criteriaFlowInstanceId, setCriteriaFlowInstanceId] = useState<
     string | null
   >(null);
-  const [refinarCriteriaInstanceId, setRefinarCriteriaInstanceId] = useState<
-    string | null
-  >(null);
-  const [refinarLoadingAnswers, setRefinarLoadingAnswers] = useState(false);
-  const [showRefinarWizard, setShowRefinarWizard] = useState(false);
-  const [refinarInitialAnswers, setRefinarInitialAnswers] = useState<
-    CriteriaOnboardingAnswers | undefined
-  >(undefined);
-  const [refinarShowFrameworkPicker, setRefinarShowFrameworkPicker] =
-    useState(false);
-  const [refinarFrameworks, setRefinarFrameworks] = useState<FrameworkRow[] | null>(
-    null,
-  );
-  const [refinarLegacyMode, setRefinarLegacyMode] = useState(false);
+  const [criteriaSummaries, setCriteriaSummaries] = useState<
+    Array<{
+      sourceId: string;
+      sourceLabel: string;
+      frameworks: string[];
+      questionnaireDone: boolean;
+      pillarsDone: boolean;
+    }>
+  >([]);
+  const [criteriaSourceSelection, setCriteriaSourceSelection] = useState<string>("");
 
   const [kommoRow, setKommoRow] = useState<KommoWebhookRow | null>(null);
   const [kommoFetchError, setKommoFetchError] = useState<string | null>(null);
   const [kommoWebhookCopied, setKommoWebhookCopied] = useState(false);
   const [removingKommoWebhook, setRemovingKommoWebhook] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState<{
+    id: string;
+    label: string;
+  } | null>(null);
+  const [removeSubmitting, setRemoveSubmitting] = useState(false);
+  const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
+  const [deactivatingInstanceId, setDeactivatingInstanceId] = useState<string | null>(
+    null,
+  );
+  const [deactivatingKommo, setDeactivatingKommo] = useState(false);
 
   const kommoDisplayUrl = React.useMemo(() => {
     if (!kommoRow?.webhook_url?.trim()) return null;
@@ -111,6 +117,40 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     if (st === "disabled") return null;
     return kommoRow.webhook_url.trim();
   }, [kommoRow]);
+
+  const kommoStatus = (kommoRow?.status || "").toLowerCase();
+  const kommoIsConfigured = Boolean(
+    kommoRow?.webhook_url?.trim() && kommoRow?.secret?.trim(),
+  );
+  const kommoIsInactiveConfigured = kommoIsConfigured && kommoStatus === "disabled";
+
+  /** Mostrar cartão de critérios para Kommo quando há integração ativa (URL visível ou webhook guardado). */
+  const showKommoCriteriaRow = React.useMemo(() => {
+    if (kommoDisplayUrl) return true;
+    const st = (kommoRow?.status || "active").toLowerCase();
+    return Boolean(kommoRow?.webhook_url?.trim()) && st !== "disabled";
+  }, [kommoDisplayUrl, kommoRow]);
+
+  const hasCriteriaText = (instanceId: string) =>
+    Boolean(
+      instanceCriteria.get(instanceId) &&
+        Object.values(instanceCriteria.get(instanceId) || {}).some(
+          (v) => typeof v === "string" && v.trim() !== "",
+        ),
+    );
+
+  const handleConfigureCriteriaShortcut = () => {
+    if (criteriaSummaries.length === 0) {
+      publishNotice({
+        title: "Sem conexão",
+        message:
+          "Conecte Kommo CRM ou WhatsApp na secção Conexões antes de configurar critérios.",
+      });
+      return;
+    }
+    const fallbackSourceId = criteriaSummaries[0]?.sourceId ?? null;
+    setCriteriaFlowInstanceId(criteriaSourceSelection || fallbackSourceId);
+  };
 
   const refreshKommoWebhook = React.useCallback(() => {
     if (!userId) return;
@@ -125,79 +165,87 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     refreshKommoWebhook();
   }, [refreshKommoWebhook]);
 
-  const resetRefinarFlow = () => {
-    setRefinarCriteriaInstanceId(null);
-    setRefinarLoadingAnswers(false);
-    setRefinarInitialAnswers(undefined);
-    setShowRefinarWizard(false);
-    setRefinarShowFrameworkPicker(false);
-    setRefinarFrameworks(null);
-    setRefinarLegacyMode(false);
-  };
+  useEffect(() => {
+    if (!userId) {
+      setCriteriaSummaries([]);
+      setCriteriaSourceSelection("");
+      return;
+    }
 
-  // Ao abrir Refinar: carregar respostas; com framework_id abre wizard direto; legado sem framework_id usa perguntas do código; vazio → escolher framework no Supabase
-  React.useEffect(() => {
-    if (!refinarCriteriaInstanceId || !userId) return;
+    const sources: Array<{ sourceId: string; sourceLabel: string }> = [
+      ...connections.map((conn) => ({
+        sourceId: conn.id,
+        sourceLabel: conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name,
+      })),
+      ...(showKommoCriteriaRow
+        ? [{ sourceId: "kommo", sourceLabel: "Kommo CRM" }]
+        : []),
+    ];
+
+    if (sources.length === 0) {
+      setCriteriaSummaries([]);
+      setCriteriaSourceSelection("");
+      return;
+    }
+
     let cancelled = false;
-    setRefinarLoadingAnswers(true);
-    setRefinarInitialAnswers(undefined);
-    setShowRefinarWizard(false);
-    setRefinarShowFrameworkPicker(false);
-    setRefinarFrameworks(null);
-    setRefinarLegacyMode(false);
-
-    const hasAnswerContent = (a: CriteriaOnboardingAnswers | undefined) => {
-      if (!a) return false;
-      const { selectedFrameworkIds: _sf, ...blocos } = a;
-      return Object.values(blocos).some(
-        (bloco) =>
-          bloco &&
-          typeof bloco === "object" &&
-          !Array.isArray(bloco) &&
-          Object.keys(bloco as object).length > 0,
-      );
-    };
-
-    supabasePersistence
-      .getCriteriaAnswers(userId, refinarCriteriaInstanceId)
-      .then(async (saved) => {
-        if (cancelled) return;
-        setRefinarLoadingAnswers(false);
-        if (!saved) {
-          setRefinarShowFrameworkPicker(true);
-          return;
-        }
-        const hasContent = hasAnswerContent(saved.answers);
-        if (hasContent && saved.framework_id) {
-          const idsFromAnswers = saved.answers.selectedFrameworkIds;
-          const idList =
+    void (async () => {
+      const workspaceFrameworkIds =
+        await supabasePersistence.getWorkspaceFrameworkSelections(userId);
+      const loaded = await Promise.all(
+        sources.map(async (source) => {
+          const saved = await supabasePersistence.getCriteriaAnswers(
+            userId,
+            source.sourceId,
+          );
+          const idsFromAnswers = saved?.answers?.selectedFrameworkIds;
+          const frameworkIds =
             Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
               ? idsFromAnswers
-              : [saved.framework_id];
-          const fws = await fetchFrameworksByIds(idList);
-          if (cancelled) return;
-          if (fws.length > 0) {
-            setRefinarFrameworks(fws);
-            setRefinarInitialAnswers(saved.answers);
-            setShowRefinarWizard(true);
-            return;
-          }
-        }
-        if (hasContent) {
-          setRefinarLegacyMode(true);
-          setRefinarInitialAnswers(saved.answers);
-          setShowRefinarWizard(true);
-          return;
-        }
-        setRefinarShowFrameworkPicker(true);
-      })
-      .catch(() => {
-        if (!cancelled) setRefinarLoadingAnswers(false);
+              : saved?.framework_id
+                ? [saved.framework_id]
+                : workspaceFrameworkIds;
+          const frameworkRows =
+            frameworkIds.length > 0 ? await fetchFrameworksByIds(frameworkIds) : [];
+          const frameworks = frameworkRows.map((fw) => fw.name);
+          const hasQuestionnaireAnswers = Boolean(
+            saved &&
+              Object.entries(saved.answers || {}).some(([key, value]) => {
+                if (key === "selectedFrameworkIds") return false;
+                return (
+                  value &&
+                  typeof value === "object" &&
+                  !Array.isArray(value) &&
+                  Object.keys(value as object).length > 0
+                );
+              }),
+          );
+          return {
+            sourceId: source.sourceId,
+            sourceLabel: source.sourceLabel,
+            frameworks,
+            questionnaireDone: hasQuestionnaireAnswers,
+            pillarsDone: hasCriteriaText(source.sourceId),
+          };
+        }),
+      );
+
+      if (cancelled) return;
+      setCriteriaSummaries(loaded);
+      setCriteriaSourceSelection((prev) => {
+        if (prev && loaded.some((item) => item.sourceId === prev)) return prev;
+        return loaded[0]?.sourceId ?? "";
       });
+    })().catch((error) => {
+      if (!cancelled) {
+        showErrorToUser(error, "Erro ao carregar resumo de critérios");
+      }
+    });
+
     return () => {
       cancelled = true;
     };
-  }, [refinarCriteriaInstanceId, userId]);
+  }, [userId, connections, showKommoCriteriaRow, instanceCriteria]);
 
   return (
     <div className="flex flex-col h-full">
@@ -314,25 +362,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 WhatsApp e Kommo CRM
               </p>
             </div>
-            <button
-              onClick={onAddConnection}
-              className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 underline flex items-center gap-1"
-            >
-              <svg
-                className="w-3 h-3"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onAddWhatsAppConnection}
+                className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 underline"
               >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M12 4v16m8-8H4"
-                />
-              </svg>
-              NOVA CONEXÃO
-            </button>
+                + Adicionar WhatsApp
+              </button>
+              <span className="text-slate-300 text-[10px]">|</span>
+              <button
+                type="button"
+                onClick={onAddKommoConnection}
+                className="text-[10px] font-bold text-blue-600 hover:text-blue-700 underline"
+              >
+                + Adicionar Kommo CRM
+              </button>
+            </div>
           </div>
           <div className="space-y-2">
             {connections.map((conn) => (
@@ -368,6 +414,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     >
                       {getStatusText(conn.status)}
                     </span>
+                    {conn.status === "active" && onDeactivateInstance && (
+                      <button
+                        type="button"
+                        disabled={deactivatingInstanceId === conn.id}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          try {
+                            setDeactivatingInstanceId(conn.id);
+                            await onDeactivateInstance(conn.id);
+                          } catch (error) {
+                            showErrorToUser(error, "Não foi possível desativar WhatsApp");
+                          } finally {
+                            setDeactivatingInstanceId(null);
+                          }
+                        }}
+                        className="px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-60"
+                        title="Desativar conexão"
+                        aria-label="Desativar conexão"
+                      >
+                        {deactivatingInstanceId === conn.id ? "..." : "Desativar"}
+                      </button>
+                    )}
                     {conn.status !== "active" && onReconnect && (
                       <button
                         onClick={(e) => {
@@ -378,13 +446,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         title="Tentar reconectar"
                         aria-label="Reconectar"
                       >
-                        Reconectar
+                        {conn.status === "inactive" ? "Ativar" : "Reconectar"}
                       </button>
                     )}
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDisconnectInstance(conn.id);
+                        setRemoveSubmitError(null);
+                        setConfirmRemove({
+                          id: conn.id,
+                          label: conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name,
+                        });
                       }}
                       className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-95"
                       title="Remover conexão"
@@ -423,21 +495,56 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </p>
                   </div>
                 </div>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
-                    kommoDisplayUrl
-                      ? "bg-blue-50 text-blue-700"
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      kommoDisplayUrl
+                        ? "bg-blue-50 text-blue-700"
+                        : kommoRow && !kommoDisplayUrl
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {kommoDisplayUrl
+                      ? "Webhook ativo"
                       : kommoRow && !kommoDisplayUrl
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-slate-100 text-slate-500"
-                  }`}
-                >
-                  {kommoDisplayUrl
-                    ? "Webhook ativo"
-                    : kommoRow && !kommoDisplayUrl
-                      ? "Inativo"
-                      : "Não configurado"}
-                </span>
+                        ? "Inativo"
+                        : "Não configurado"}
+                  </span>
+                  {kommoIsInactiveConfigured && (
+                    <button
+                      type="button"
+                      onClick={onAddKommoConnection}
+                      className="px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-50 rounded-lg transition-all"
+                      title="Ativar Kommo CRM"
+                      aria-label="Ativar Kommo CRM"
+                    >
+                      Ativar
+                    </button>
+                  )}
+                  {kommoDisplayUrl && onDeactivateKommo && (
+                    <button
+                      type="button"
+                      disabled={deactivatingKommo}
+                      onClick={async () => {
+                        try {
+                          setDeactivatingKommo(true);
+                          await onDeactivateKommo();
+                          await refreshKommoWebhook();
+                        } catch (error) {
+                          showErrorToUser(error, "Não foi possível desativar Kommo CRM");
+                        } finally {
+                          setDeactivatingKommo(false);
+                        }
+                      }}
+                      className="px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-60"
+                      title="Desativar Kommo CRM"
+                      aria-label="Desativar Kommo CRM"
+                    >
+                      {deactivatingKommo ? "..." : "Desativar"}
+                    </button>
+                  )}
+                </div>
               </div>
               {kommoFetchError ? (
                 <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
@@ -506,6 +613,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </button>
                   </div>
                 </div>
+              ) : kommoIsInactiveConfigured ? (
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                  <p className="text-[11px] text-amber-800">
+                    Webhook Kommo está inativo. Clique em <strong>Ativar</strong>{" "}
+                    para usar o CRM como canal principal.
+                  </p>
+                </div>
               ) : (
                 <p className="mt-3 text-[11px] text-slate-500">
                   Gere o webhook na tela inicial com &quot;Conectar Kommo CRM&quot;. Se o registo já
@@ -535,7 +649,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </svg>
                 <p className="text-xs text-slate-400">Nenhuma conexão WhatsApp ativa</p>
                 <button
-                  onClick={onAddConnection}
+                  onClick={onAddWhatsAppConnection}
                   className="mt-2 text-xs font-bold text-emerald-600 hover:text-emerald-700"
                 >
                   Conectar WhatsApp
@@ -546,74 +660,92 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         <div className="space-y-3">
-          <div className="flex justify-between items-center px-1">
+          <div className="px-1">
             <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
               Critérios de Avaliação
             </h5>
           </div>
-          <div className="space-y-2">
-            {connections.map((conn) => {
-              const criteria = instanceCriteria.get(conn.id);
-              const hasCriteria =
-                criteria &&
-                Object.values(criteria).some((v) => v.trim() !== "");
-
-              return (
-                <div
-                  key={conn.id}
-                  className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div
-                        className={`w-2 h-2 rounded-full ${getStatusColor(conn.status)}`}
-                      />
-                      <span className="text-xs font-black text-slate-800">
-                        {conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name}
+          <p className="text-[11px] text-slate-500 px-1 leading-relaxed">
+            Configure frameworks, perguntas e critérios finais por fonte.
+          </p>
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 space-y-3">
+            {criteriaSummaries.length > 0 ? (
+              <ul className="space-y-2">
+                {criteriaSummaries.map((item) => (
+                  <li
+                    key={item.sourceId}
+                    className="text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1"
+                  >
+                    <span className="font-black">{item.sourceLabel}</span>
+                    <span className="text-slate-400">-</span>
+                    <span>
+                      Questionário:{" "}
+                      <span
+                        className={
+                          item.questionnaireDone
+                            ? "text-emerald-700 font-bold"
+                            : "text-amber-700 font-bold"
+                        }
+                      >
+                        {item.questionnaireDone ? "preenchido" : "pendente"}
                       </span>
-                    </div>
-                    <button
-                      onClick={() => setEditingCriteriaInstanceId(conn.id)}
-                      className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
-                        hasCriteria
-                          ? "bg-emerald-50 text-emerald-600 hover:bg-emerald-100"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      {hasCriteria ? "✏️ Editar" : "+ Adicionar"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRefinarCriteriaInstanceId(conn.id);
-                      }}
-                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 transition-all"
-                    >
-                      Refinar critérios
-                    </button>
-                  </div>
-                  {hasCriteria && (
-                    <div className="mt-2 pt-2 border-t border-slate-100">
-                      <p className="text-[10px] text-slate-500 line-clamp-2">
-                        <span className="font-bold">
-                          Critérios configurados:
-                        </span>{" "}
-                        Estrutura, SPICED, Solução, Objeções, Rapport
-                      </p>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    </span>
+                    <span className="text-slate-400">-</span>
+                    <span>
+                      Pilares:{" "}
+                      <span
+                        className={
+                          item.pillarsDone
+                            ? "text-emerald-700 font-bold"
+                            : "text-amber-700 font-bold"
+                        }
+                      >
+                        {item.pillarsDone ? "configurados" : "pendentes"}
+                      </span>
+                    </span>
+                    <span className="text-slate-400">-</span>
+                    <span className="text-slate-500">
+                      Frameworks:{" "}
+                      {item.frameworks.length > 0
+                        ? item.frameworks.join(", ")
+                        : "nenhum selecionado"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                Nenhuma fonte disponível para configurar critérios. Conecte Kommo CRM ou WhatsApp acima.
+              </p>
+            )}
 
-            {connections.length === 0 && (
-              <div className="p-4 text-center bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
-                <p className="text-xs text-slate-400">
-                  Nenhuma conexão disponível
-                </p>
+            {criteriaSummaries.length > 1 && (
+              <div className="pt-1">
+                <label className="block text-[10px] uppercase tracking-wide font-black text-slate-400 mb-1">
+                  Fonte para configurar
+                </label>
+                <select
+                  value={criteriaSourceSelection}
+                  onChange={(e) => setCriteriaSourceSelection(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-[12px] text-slate-700 bg-white"
+                >
+                  {criteriaSummaries.map((item) => (
+                    <option key={item.sourceId} value={item.sourceId}>
+                      {item.sourceLabel}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
           </div>
+          <button
+            type="button"
+            onClick={handleConfigureCriteriaShortcut}
+            className="w-full px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-[11px] font-black uppercase tracking-wide hover:bg-emerald-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+            aria-label="Configurar critérios"
+          >
+            Configurar critérios
+          </button>
         </div>
 
         {/* Automação por IA — Kanban */}
@@ -653,122 +785,51 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      {editingCriteriaInstanceId && (
-        <CriteriaConfigComponent
+      {userId && criteriaFlowInstanceId ? (
+        <DashboardCriteriaEditFlow
           userId={userId}
-          instanceId={editingCriteriaInstanceId}
-          criteria={
-            instanceCriteria.get(editingCriteriaInstanceId) || {
-              estrutura: "",
-              spiced: "",
-              solucao: "",
-              objeções: "",
-              rapport: "",
-            }
-          }
-          onSave={(criteria, generatedPrompt) => {
+          instanceId={criteriaFlowInstanceId}
+          open
+          onClose={() => setCriteriaFlowInstanceId(null)}
+          onSaved={({ criteria, generatedPrompt }) => {
             onUpdateInstanceCriteria(
-              editingCriteriaInstanceId,
+              criteriaFlowInstanceId,
               criteria,
               generatedPrompt,
             );
-            setEditingCriteriaInstanceId(null);
+            setCriteriaFlowInstanceId(null);
           }}
-          onCancel={() => setEditingCriteriaInstanceId(null)}
         />
-      )}
+      ) : null}
 
-      {refinarCriteriaInstanceId &&
-        refinarShowFrameworkPicker &&
-        !refinarLoadingAnswers && (
-          <CriteriaFrameworkPicker
-            onConfirm={(fws) => {
-              setRefinarFrameworks(fws);
-              setRefinarInitialAnswers(undefined);
-              setRefinarShowFrameworkPicker(false);
-              setShowRefinarWizard(true);
-            }}
-            onCancel={resetRefinarFlow}
-          />
-        )}
-
-      {refinarCriteriaInstanceId && refinarLoadingAnswers && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-100 p-4"
-          style={{ pointerEvents: "auto" }}
-          onClick={resetRefinarFlow}
-        >
-          <div
-            className="bg-white rounded-2xl shadow-xl px-8 py-6 flex flex-col items-center gap-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              className="w-10 h-10 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"
-              aria-hidden
-            />
-            <p className="text-sm font-medium text-slate-700">
-              Carregando suas respostas...
-            </p>
-          </div>
-        </div>
-      )}
-
-      {refinarCriteriaInstanceId && showRefinarWizard && (
-        <CriteriaOnboardingWizard
-          key={`${refinarCriteriaInstanceId}-${refinarLegacyMode ? "legacy" : refinarFrameworks?.map((f) => f.id).join("-")}-${refinarInitialAnswers ? "edit" : "new"}`}
-          mode="quick"
-          questions={
-            refinarLegacyMode
-              ? getFlatQuestionsForLegacyWizard("quick")
-              : refinarFrameworks && refinarFrameworks.length > 0
-                ? mergeQuestionsFromFrameworks(
-                    refinarFrameworks,
-                    "quick",
-                  )
-                : []
-          }
-          frameworkName={
-            refinarLegacyMode
-              ? undefined
-              : refinarFrameworks?.map((f) => f.name).join(", ")
-          }
-          initialAnswers={refinarInitialAnswers}
-          onComplete={async (answers: CriteriaOnboardingAnswers) => {
-            if (userId) {
-              const ids = refinarFrameworks?.map((f) => f.id) ?? [];
-              await supabasePersistence.saveCriteriaAnswers(
-                userId,
-                refinarCriteriaInstanceId,
-                refinarLegacyMode
-                  ? answers
-                  : { ...answers, selectedFrameworkIds: ids },
-                "quick",
-                refinarLegacyMode ? null : ids[0] ?? null,
-              );
-            }
-            const defaultCriteria: CriteriaConfig = {
-              estrutura: "",
-              spiced: "",
-              solucao: "",
-              objeções: "",
-              rapport: "",
-            };
-            onUpdateInstanceCriteria(
-              refinarCriteriaInstanceId,
-              defaultCriteria,
+      <ConfirmRemoveInstanceModal
+        open={confirmRemove != null}
+        instanceLabel={confirmRemove?.label ?? ""}
+        loading={removeSubmitting}
+        errorMessage={removeSubmitError}
+        onCancel={() => {
+          if (removeSubmitting) return;
+          setConfirmRemove(null);
+          setRemoveSubmitError(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmRemove) return;
+          try {
+            setRemoveSubmitting(true);
+            setRemoveSubmitError(null);
+            await onDisconnectInstance(confirmRemove.id);
+            setConfirmRemove(null);
+          } catch (error) {
+            setRemoveSubmitError(
+              error instanceof Error
+                ? error.message
+                : "Não foi possível remover a conexão.",
             );
-            resetRefinarFlow();
-          }}
-          onCancel={() => {
-            setShowRefinarWizard(false);
-            if (refinarLegacyMode) {
-              resetRefinarFlow();
-              return;
-            }
-            setRefinarShowFrameworkPicker(true);
-          }}
-        />
-      )}
+          } finally {
+            setRemoveSubmitting(false);
+          }
+        }}
+      />
     </div>
   );
 };
