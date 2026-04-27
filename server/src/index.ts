@@ -35,6 +35,8 @@ const allowedOriginsList = process.env.ALLOWED_ORIGINS
       "http://localhost:5173",
       "http://127.0.0.1:3000",
       "http://127.0.0.1:5173",
+      "https://app.coachpro.ia.br",
+      "http://app.coachpro.ia.br",
       "https://coachpro.ia.br",
       "http://coachpro.ia.br",
     ];

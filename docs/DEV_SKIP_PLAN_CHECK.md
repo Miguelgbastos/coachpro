@@ -44,7 +44,7 @@ Foi implementado um bypass **apenas em modo desenvolvimento** para pular a tela 
 ### Comportamento
 
 - **Desenvolvimento (localhost)**  
-  Com `VITE_DEV_SKIP_PLAN_CHECK=true` no `.env` (ou `.env.local`), o app em `npm run dev` pula o paywall e você entra direto no app, consumindo a API de produção (`VITE_API_URL=https://coachpro.ia.br`) normalmente.
+  Com `VITE_DEV_SKIP_PLAN_CHECK=true` no `.env` (ou `.env.local`), o app em `npm run dev` pula o paywall e você entra direto no app, consumindo a API de produção (`VITE_API_URL=https://app.coachpro.ia.br`) normalmente.
 
 - **Produção (build)**  
   No build de produção (`npm run build`), `import.meta.env.DEV` é `false`, então o bypass **nunca** é ativado, mesmo que a variável exista no ambiente de build. Ou seja, em produção o paywall continua funcionando como antes.
@@ -59,7 +59,7 @@ Foi implementado um bypass **apenas em modo desenvolvimento** para pular a tela 
    ```
 2. Mantenha a API apontando para produção (para testar com dados reais):
    ```env
-   VITE_API_URL=https://coachpro.ia.br
+   VITE_API_URL=https://app.coachpro.ia.br
    ```
 3. Rode o frontend em dev:
    ```bash
