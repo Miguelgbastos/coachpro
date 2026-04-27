@@ -13,6 +13,10 @@ export interface DashboardProps {
   onReconnect?: (instanceId: string) => void | Promise<void>;
   /** Após gravar respostas do onboarding no dashboard — sincronizar critérios na app (ex. Map em App.tsx). */
   onCriteriaAnswersSaved?: () => void | Promise<void>;
+  /** Sair da conta (volta ao login). */
+  onLogout?: () => void | Promise<void>;
+  /** Chamado após excluir webhook Kommo no dashboard. */
+  onKommoWebhookRemoved?: () => void | Promise<void>;
 }
   
   export interface SourceStats {

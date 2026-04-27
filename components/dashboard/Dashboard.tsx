@@ -98,6 +98,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onDisconnectInstance,
   onReconnect,
   onCriteriaAnswersSaved,
+  onLogout,
+  onKommoWebhookRemoved,
 }) => {
   const [aiInsights, setAiInsights] = useState<DashboardInsightsResult | null>(
     null,
@@ -122,6 +124,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   } | null>(null);
   const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
   const [removeSubmitting, setRemoveSubmitting] = useState(false);
+  const [kommoWebhookUrl, setKommoWebhookUrl] = useState<string | null>(null);
+  const [kommoWebhookCopied, setKommoWebhookCopied] = useState(false);
+  const [removingKommoWebhook, setRemovingKommoWebhook] = useState(false);
   const [frameworksByInstanceId, setFrameworksByInstanceId] = useState<
     Record<string, FrameworkRow[]>
   >({});
@@ -176,6 +181,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
       .catch(() => setLoadingIdealScript(false));
   }, [userId]);
 
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    setKommoWebhookCopied(false);
+    supabasePersistence
+      .getKommoWebhook(userId)
+      .then((row) => {
+        if (cancelled) return;
+        const url = row?.status === "active" ? row.webhook_url : null;
+        setKommoWebhookUrl(url?.trim() ? url : null);
+      })
+      .catch(() => {
+        if (!cancelled) setKommoWebhookUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   const closedSalesSessions = useMemo(
     () => sessions.filter((s) => s.markedAsSale === true),
     [sessions],
@@ -201,6 +225,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
   // Agrupar sessões por fonte (instância)
   const sourceStats = useMemo(() => {
     const statsMap = new Map<string, SourceStats>();
+
+    // Garantir cartão da instância mesmo sem sessões ainda
+    connections.forEach((conn) => {
+      if (!statsMap.has(conn.id)) {
+        statsMap.set(conn.id, {
+          sourceId: conn.id,
+          sourceName: conn.name || `Fonte ${conn.id.slice(-6)}`,
+          totalSessions: 0,
+          totalAnalyses: 0,
+          averageScore: 0,
+          heatmaps: [],
+          averageHeatmap: {
+            estrutura: 0,
+            spiced: 0,
+            solucao: 0,
+            objeções: 0,
+            rapport: 0,
+            nota_final: 0,
+          },
+        });
+      }
+    });
 
     sessions.forEach((session) => {
       // Extrair sourceId do sessionId (formato: instanceId-contactJid)
@@ -601,13 +647,26 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Visão consolidada de performance por fonte
             </p>
           </div>
-          <button
-            onClick={() => setShowEmbedModal(true)}
-            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
-            title="Gerar link para compartilhar ou incorporar seu dashboard"
-          >
-            Compartilhar Dashboard
-          </button>
+          <div className="flex items-center gap-3">
+            {onLogout && (
+              <button
+                type="button"
+                onClick={() => void onLogout()}
+                className="px-4 py-2 rounded-lg bg-white text-slate-700 text-sm font-bold border border-slate-200 hover:bg-slate-50 transition-colors"
+                aria-label="Sair da conta"
+                title="Sair"
+              >
+                Sair
+              </button>
+            )}
+            <button
+              onClick={() => setShowEmbedModal(true)}
+              className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+              title="Gerar link para compartilhar ou incorporar seu dashboard"
+            >
+              Compartilhar Dashboard
+            </button>
+          </div>
         </div>
 
         {/* Top KPIs - cards com barra lateral e ícone */}
@@ -728,6 +787,75 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
+        {/* Integração Kommo CRM (webhook por utilizador) */}
+        {kommoWebhookUrl ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 mb-8">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+                  Kommo CRM
+                </h3>
+                <p className="text-sm text-slate-500 mt-1">
+                  Webhook ativo para receber payloads do CRM.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto min-w-0">
+                <input
+                  value={kommoWebhookUrl}
+                  readOnly
+                  className="w-full md:w-[520px] max-w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 text-xs sm:text-sm font-mono"
+                  aria-label="Webhook Kommo CRM"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(kommoWebhookUrl);
+                      setKommoWebhookCopied(true);
+                      window.setTimeout(
+                        () => setKommoWebhookCopied(false),
+                        2000,
+                      );
+                    } catch {
+                      setKommoWebhookCopied(true);
+                      window.setTimeout(
+                        () => setKommoWebhookCopied(false),
+                        2000,
+                      );
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-black hover:bg-blue-700 transition-colors min-w-[140px]"
+                  aria-label="Copiar webhook Kommo"
+                >
+                  {kommoWebhookCopied ? "Copiado" : "Copiar webhook"}
+                </button>
+                <button
+                  type="button"
+                  disabled={removingKommoWebhook}
+                  onClick={async () => {
+                    if (!userId || !kommoWebhookUrl) return;
+                    try {
+                      setRemovingKommoWebhook(true);
+                      await supabasePersistence.removeKommoWebhook(userId);
+                      setKommoWebhookUrl(null);
+                      setKommoWebhookCopied(false);
+                      void onKommoWebhookRemoved?.();
+                    } catch (error) {
+                      showErrorToUser(error, "Erro ao excluir webhook Kommo");
+                    } finally {
+                      setRemovingKommoWebhook(false);
+                    }
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 text-sm font-black hover:bg-red-100 transition-colors disabled:opacity-50 min-w-[140px]"
+                  aria-label="Excluir webhook Kommo"
+                >
+                  {removingKommoWebhook ? "Excluindo..." : "Excluir webhook"}
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {/* Instâncias Ativas */}
         {sourceStats.length === 0 ? (
           <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
@@ -748,7 +876,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Nenhuma instância ativa
             </p>
             <p className="text-xs text-slate-300 mt-1">
-              Conecte o WhatsApp para ver os indicadores por instância
+              Conecte o WhatsApp ou use o Kommo CRM (webhook) para ver os indicadores por instância
             </p>
           </div>
         ) : (

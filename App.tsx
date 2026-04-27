@@ -35,6 +35,7 @@ import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { KanbanBoard } from "./components/kanban/KanbanBoard";
 import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
+import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 
 type AuthPage = "login" | "register" | "reset";
 
@@ -277,6 +278,12 @@ const App: React.FC = () => {
   /** Limite de canais atingido a partir da Welcome: mostra Créditos (MainLayout não está montado). */
   const [showCreditsFromWelcome, setShowCreditsFromWelcome] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
+  const [hasKommoWebhook, setHasKommoWebhook] = useState(false);
+  const [forceShowWelcome, setForceShowWelcome] = useState(false);
+  const [kommoConnect, setKommoConnect] = useState<{
+    open: boolean;
+    webhookUrl: string;
+  }>({ open: false, webhookUrl: "" });
   const [connections, setConnections] = useState<ConnectionInstance[]>([]);
   const [currentView, setCurrentView] = useState<
     "chats" | "dashboard" | "settings" | "kanban"
@@ -364,6 +371,24 @@ const App: React.FC = () => {
     };
     run();
   }, [user?.email]);
+
+  // Integração Kommo: detectar se já existe webhook ativo para o usuário
+  useEffect(() => {
+    if (!user?.id) {
+      setHasKommoWebhook(false);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const row = await supabasePersistence.getKommoWebhook(user.id);
+      if (!cancelled) {
+        setHasKommoWebhook(Boolean(row && row.status === 'active'));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
 
   // Checkout Stripe: params na URL (ex.: vindo da landing coachpro.ia.br)
   useEffect(() => {
@@ -1269,14 +1294,17 @@ const App: React.FC = () => {
     setShowOnboardingWizard(false);
     setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
+    setForceShowWelcome(false);
   };
 
-  const handleSkipCriteriaOnboarding = () => {
+  const handleBackToConnectionSelection = () => {
     setShowCriteriaSetup(false);
     setShowOnboardingWizard(false);
     setOnboardingFrameworks(null);
     setNewConnectedInstanceId(null);
-    setCurrentView("dashboard");
+    setCurrentView("chats");
+    setIsConnected(false);
+    setForceShowWelcome(true);
   };
 
   const handleDisconnectInstance = async (id: string) => {
@@ -1729,7 +1757,6 @@ const App: React.FC = () => {
             setOnboardingMode(mode);
             setShowOnboardingWizard(true);
           }}
-          onPular={handleSkipCriteriaOnboarding}
           onCancel={() => {
             setOnboardingFrameworks(null);
           }}
@@ -1740,29 +1767,102 @@ const App: React.FC = () => {
     return (
       <CriteriaFrameworkPicker
         onConfirm={(fws) => setOnboardingFrameworks(fws)}
-        onCancel={() => {
-          setShowCriteriaSetup(false);
-          setIsConnected(true);
-        }}
-        onPular={handleSkipCriteriaOnboarding}
+        onCancel={handleBackToConnectionSelection}
       />
     );
   }
 
   // Tela de boas-vindas (sem conexão)
-  if (!isConnected) {
+  if (!isConnected && (forceShowWelcome || !hasKommoWebhook || kommoConnect.open)) {
     return (
-      <WelcomeScreen
-        userName={user.name}
-        onLogout={handleLogout}
-        onConnect={handleAddConnection}
-        onConnectAPI={() => {
-          alert("Conexão via WhatsApp API será implementada em breve.");
-        }}
-        onSkip={async () => {
-          setShowCriteriaSetup(true);
-        }}
-      />
+      <>
+        <WelcomeScreen
+          userName={user.name}
+          onLogout={handleLogout}
+          onConnect={handleAddConnection}
+          onConnectKommo={async () => {
+            if (!user?.id) return;
+            setForceShowWelcome(false);
+            const token =
+              typeof crypto !== "undefined" && "randomUUID" in crypto
+                ? crypto.randomUUID()
+                : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+
+            const base =
+              (
+                import.meta.env.VITE_PUBLIC_WEBHOOK_BASE_URL as
+                  | string
+                  | undefined
+              )?.trim() ||
+              (typeof window !== "undefined" ? window.location.origin : "");
+
+            const webhookUrl = `${base}/api/webhooks/kommo/${token}`;
+            await supabasePersistence.upsertKommoWebhook(user.id, {
+              webhook_url: webhookUrl,
+              secret: token,
+              status: "active",
+            });
+
+            setHasKommoWebhook(true);
+            setKommoConnect({ open: true, webhookUrl });
+          }}
+          onConnectAPI={() => {
+            alert("Conexão via WhatsApp API será implementada em breve.");
+          }}
+          onSkip={async () => {
+            setForceShowWelcome(false);
+            setShowCriteriaSetup(true);
+          }}
+        />
+
+        <KommoWebhookModal
+          open={kommoConnect.open}
+          webhookUrl={kommoConnect.webhookUrl}
+          onClose={() => setKommoConnect({ open: false, webhookUrl: "" })}
+          onProceed={async () => {
+            setForceShowWelcome(false);
+            setKommoConnect({ open: false, webhookUrl: "" });
+            if (!user?.id) {
+              setNewConnectedInstanceId("kommo");
+              setShowCriteriaSetup(true);
+              return;
+            }
+
+            const savedKommo = await supabasePersistence.getCriteriaAnswers(
+              user.id,
+              "kommo",
+            );
+            const answers = savedKommo?.answers;
+            const hasFrameworkSelection = Boolean(
+              (Array.isArray(answers?.selectedFrameworkIds) &&
+                answers?.selectedFrameworkIds.length > 0) ||
+                savedKommo?.framework_id,
+            );
+            const hasAnyBlockAnswer = Boolean(
+              answers &&
+                (
+                  ["contexto", "qualificacao", "diagnostico", "postura", "sucesso"] as const
+                ).some((bloco) => {
+                  const block = answers[bloco];
+                  return (
+                    block &&
+                    typeof block === "object" &&
+                    !Array.isArray(block) &&
+                    Object.keys(block).length > 0
+                  );
+                }),
+            );
+
+            if (hasFrameworkSelection && hasAnyBlockAnswer) {
+              setIsConnected(true);
+              setCurrentView("dashboard");
+              return;
+            }
+            setNewConnectedInstanceId("kommo");
+            setShowCriteriaSetup(true);
+          }}
+        />
+      </>
     );
   }
 
@@ -1814,6 +1914,14 @@ const App: React.FC = () => {
             }
           }}
           onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
+          onLogout={handleLogout}
+          onKommoWebhookRemoved={() => {
+            setHasKommoWebhook(false);
+            const hasActiveWhatsapp = connections.some((c) => c.status === "active");
+            if (!hasActiveWhatsapp) {
+              setIsConnected(false);
+            }
+          }}
         />
       ) : currentView === "settings" ? (
         settingsSubView === "credits" ? (

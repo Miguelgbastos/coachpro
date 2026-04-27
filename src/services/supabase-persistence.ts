@@ -136,6 +136,89 @@ export type AnalysisEntryPayload = {
 };
 
 export const supabasePersistence = {
+  // ==================== KOMMO WEBHOOKS ====================
+
+  async getKommoWebhook(userId: string): Promise<{
+    id: string;
+    user_id: string;
+    webhook_url: string;
+    secret: string;
+    status: string;
+    created_at?: string;
+    updated_at?: string;
+  } | null> {
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from('webhooks_kommo')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (error || !data) return null;
+    return data as unknown as {
+      id: string;
+      user_id: string;
+      webhook_url: string;
+      secret: string;
+      status: string;
+      created_at?: string;
+      updated_at?: string;
+    };
+  },
+
+  async upsertKommoWebhook(
+    userId: string,
+    payload: { webhook_url: string; secret: string; status?: 'active' | 'disabled' | 'rotated' },
+  ): Promise<void> {
+    if (!supabase) return;
+    await supabase.from('webhooks_kommo').upsert(
+      {
+        user_id: userId,
+        webhook_url: payload.webhook_url,
+        secret: payload.secret,
+        status: payload.status ?? 'active',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' },
+    );
+  },
+
+  async removeKommoWebhook(userId: string): Promise<void> {
+    if (!supabase) return;
+    await supabase.from('webhooks_kommo').delete().eq('user_id', userId);
+  },
+
+  async logWebhookEvent(
+    userId: string,
+    payload: {
+      provider?: 'kommo';
+      headers?: Record<string, unknown>;
+      params?: Record<string, unknown>;
+      query?: Record<string, unknown>;
+      body?: unknown;
+      source_ip?: string | null;
+      user_agent?: string | null;
+      status?: 'received' | 'processed' | 'failed' | 'ignored';
+      error?: string | null;
+    },
+  ): Promise<void> {
+    if (!supabase) return;
+    await supabase.from('webhooks_events').insert({
+      user_id: userId,
+      provider: payload.provider ?? 'kommo',
+      received_at: new Date().toISOString(),
+      headers: (payload.headers ?? {}) as unknown as Record<string, unknown>,
+      params: (payload.params ?? {}) as unknown as Record<string, unknown>,
+      query: (payload.query ?? {}) as unknown as Record<string, unknown>,
+      body: (payload.body ?? {}) as unknown as Record<string, unknown>,
+      source_ip: payload.source_ip ?? null,
+      user_agent: payload.user_agent ?? null,
+      status: payload.status ?? 'received',
+      error: payload.error ?? null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+  },
+
   // ==================== INSTANCES ====================
 
   async saveInstance(userId: string, instanceId: string, name: string, phoneNumber?: string) {

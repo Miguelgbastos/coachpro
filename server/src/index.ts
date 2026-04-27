@@ -14,6 +14,7 @@ import kanbanRoutes from "./kanban/kanban-routes.js";
 import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
+import { supabaseAdmin } from "./supabase-admin.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -56,6 +57,9 @@ const io = new Server(httpServer, {
   },
 });
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
 app.use(cors());
 
 app.post(
@@ -67,6 +71,95 @@ app.post(
 );
 
 app.use(express.json());
+
+/**
+ * Webhook Kommo/CRM (sem auth JWT).
+ * Valida `:secret` na tabela `webhooks_kommo` e registra evento bruto em `webhooks_events`.
+ */
+app.post("/api/webhooks/kommo/:secret", async (req, res) => {
+  try {
+    if (!supabaseAdmin) {
+      return res.status(503).json({
+        error:
+          "Supabase admin não configurado. Defina SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.",
+      });
+    }
+
+    const secret = String(req.params.secret || "").trim();
+    if (!secret) {
+      return res.status(400).json({ error: "Secret ausente na URL." });
+    }
+
+    // Supabase Admin sem tipagem das tabelas custom: usar cast explícito para evitar `never`.
+    const db = supabaseAdmin as any;
+
+    const { data: hookRow, error: hookErr } = await db
+      .from("webhooks_kommo")
+      .select("id, user_id, status")
+      .eq("secret", secret)
+      .eq("status", "active")
+      .limit(1)
+      .maybeSingle();
+
+    if (hookErr) {
+      return res.status(500).json({ error: `Erro ao validar webhook: ${hookErr.message}` });
+    }
+    if (!hookRow?.user_id) {
+      return res.status(401).json({ error: "Webhook inválido ou desativado." });
+    }
+
+    const envelope = Array.isArray(req.body) ? req.body[0] : req.body;
+    const envelopeObj = isRecord(envelope) ? envelope : {};
+
+    const headersPayload = isRecord(envelopeObj.headers)
+      ? envelopeObj.headers
+      : (req.headers as unknown as Record<string, unknown>);
+    const paramsPayload = isRecord(envelopeObj.params)
+      ? envelopeObj.params
+      : {};
+    const queryPayload = isRecord(envelopeObj.query)
+      ? envelopeObj.query
+      : (req.query as unknown as Record<string, unknown>);
+    const bodyPayload =
+      Object.prototype.hasOwnProperty.call(envelopeObj, "body")
+        ? envelopeObj.body
+        : req.body;
+
+    const xfwd = req.headers["x-forwarded-for"];
+    const sourceIp =
+      (Array.isArray(xfwd) ? xfwd[0] : xfwd)?.split(",")[0]?.trim() ||
+      (req.headers["x-real-ip"] as string | undefined) ||
+      req.ip ||
+      null;
+    const userAgent = (req.headers["user-agent"] as string | undefined) || null;
+
+    const { error: logErr } = await db.from("webhooks_events").insert({
+      user_id: String(hookRow.user_id),
+      provider: "kommo",
+      received_at: new Date().toISOString(),
+      headers: headersPayload,
+      params: paramsPayload,
+      query: queryPayload,
+      body: bodyPayload,
+      source_ip: sourceIp,
+      user_agent: userAgent,
+      status: "processed",
+      error: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    if (logErr) {
+      return res.status(500).json({ error: `Erro ao salvar evento: ${logErr.message}` });
+    }
+
+    res.status(200).json({ success: true, provider: "kommo" });
+  } catch (error: any) {
+    res.status(500).json({
+      error: error?.message || "Erro inesperado ao processar webhook Kommo.",
+    });
+  }
+});
 
 app.use("/api", subscriptionRoutes);
 app.use("/api", dashboardShareRoutes);

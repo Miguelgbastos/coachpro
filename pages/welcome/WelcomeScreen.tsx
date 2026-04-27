@@ -8,6 +8,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onLogout, 
   onConnect,
   onConnectAPI,
+  onConnectKommo,
   onSkip,
 }) => {
   return (
@@ -65,6 +66,30 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </svg>
             CONECTAR WHATSAPP
           </button>
+
+          {onConnectKommo && (
+            <button
+              onClick={() => void onConnectKommo()}
+              className="w-full py-4 bg-blue-600 text-white font-black rounded-xl hover:bg-blue-700 shadow-lg shadow-blue-600/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+              aria-label="Conectar Kommo CRM via Webhook"
+              tabIndex={0}
+            >
+              <svg
+                className="w-5 h-5"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="2"
+                  d="M13 10V3L4 14h7v7l9-11h-7z"
+                />
+              </svg>
+              CONECTAR KOMMO CRM
+            </button>
+          )}
 
           <button 
             onClick={onConnectAPI}
