@@ -24,9 +24,11 @@ import { promptService } from "@/src/services/prompt-service";
 import { buildCriteriaFromAnswers } from "@/src/services/criteria-builder";
 import { generateCustomPrompt } from "@/geminiService";
 import { showErrorToUser } from "@/src/utils/error-handler";
+import { getCriteriaPersistenceInstanceId } from "@/constants/workspace-criteria";
 
 type DashboardCriteriaEditFlowProps = {
   userId: string;
+  /** UUID da instância, `"kommo"`, ou `__workspace__` para um único formulário por utilizador (`instance_id` '' na BD). */
   instanceId: string;
   open: boolean;
   onClose: () => void;
@@ -107,6 +109,11 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     const [saveError, setSaveError] = useState<string | null>(null);
     const [suggestedFromDb, setSuggestedFromDb] = useState(false);
 
+    const persistenceInstanceId = useMemo(
+      () => getCriteriaPersistenceInstanceId(instanceId),
+      [instanceId],
+    );
+
     useEffect(() => {
       if (!open) return;
 
@@ -117,7 +124,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       void (async () => {
         const [allFrameworks, savedAnswers] = await Promise.all([
           fetchFrameworks(),
-          supabasePersistence.getCriteriaAnswers(userId, instanceId),
+          supabasePersistence.getCriteriaAnswers(userId, persistenceInstanceId),
         ]);
         if (cancelled) return;
 
@@ -182,7 +189,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       return () => {
         cancelled = true;
       };
-    }, [open, userId, instanceId]);
+    }, [open, userId, persistenceInstanceId]);
 
     const selectedFrameworkRows = useMemo(() => {
       if (selectedFrameworkIds.length === 0) return [];
@@ -262,7 +269,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
 
         await supabasePersistence.saveCriteriaAnswers(
           userId,
-          instanceId,
+          persistenceInstanceId,
           mergedAnswers,
           "quick",
           firstFrameworkId,

@@ -129,8 +129,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-900/20">
               {displayUserName.charAt(0)}
             </div>
-            <div>
-              <p className="font-bold text-sm truncate w-32">{displayUserName}</p>
+            <div className="min-w-0 flex-1">
+              <p className="font-bold text-sm truncate">{displayUserName}</p>
               <p className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
                 Dashboard Admin
               </p>
@@ -156,11 +156,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Tab Switcher */}
-        <div className="flex border-b text-sm font-bold overflow-x-auto shrink-0">
+        {/* Tab Switcher — em lg+ usa grelha para caber sem scroll horizontal */}
+        <nav
+          className="flex border-b text-[11px] font-bold shrink-0 overflow-x-auto overflow-y-hidden lg:grid lg:grid-cols-4 lg:w-full lg:overflow-visible lg:text-xs [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+          aria-label="Navegação principal"
+        >
           <button
+            type="button"
             onClick={() => onViewChange("chats")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "chats" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "chats" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -178,8 +182,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             CHATS
           </button>
           <button
+            type="button"
             onClick={() => onViewChange("dashboard")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "dashboard" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "dashboard" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -197,8 +202,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             DASHBOARD
           </button>
           <button
+            type="button"
             onClick={() => onViewChange("kanban")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "kanban" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "kanban" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -216,8 +222,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             KANBAN
           </button>
           <button
+            type="button"
             onClick={() => onViewChange("settings")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-4 px-2 transition-all flex items-center justify-center gap-1.5 whitespace-nowrap ${view === "settings" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "settings" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -240,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </svg>
             AJUSTES
           </button>
-        </div>
+        </nav>
 
         <div className="flex-1 overflow-y-auto bg-slate-50/50">
           {view === "chats" || view === "dashboard" || view === "settings" || view === "kanban" ? (

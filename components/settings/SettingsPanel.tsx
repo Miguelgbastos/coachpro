@@ -13,6 +13,7 @@ import { publishNotice } from "@/src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "../dashboard/DashboardCriteriaEditFlow";
 import { fetchFrameworksByIds } from "@/src/services/framework-service";
 import { ConfirmRemoveInstanceModal } from "../dashboard/ConfirmRemoveInstanceModal";
+import { WORKSPACE_CRITERIA_FLOW_ID } from "@/constants/workspace-criteria";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -40,7 +41,12 @@ export interface SettingsPanelProps {
   userId: string | undefined;
   connections: ConnectionInstance[];
   onAddWhatsAppConnection: () => void;
-  onAddKommoConnection: () => void;
+  /** Apenas criar/registar webhook (sem desactivar WhatsApp); canal CRM activo só após «Ativar». */
+  onPrepareKommoWebhook: () => void | Promise<void>;
+  /** Tornar Kommo o canal principal (desactiva WhatsApp na app). */
+  onActivateKommoChannel: () => void | Promise<void>;
+  /** Bump do pai para voltar a carregar cartão Kommo após operações externas */
+  kommoSettingsRefreshNonce?: number;
   onDisconnectInstance: (id: string) => void | Promise<void>;
   /** Chamado para tentar reconectar uma instância salva (ex.: após reinício do servidor) */
   onReconnect?: (instanceId: string) => void | Promise<void>;
@@ -62,13 +68,17 @@ export interface SettingsPanelProps {
   onLogout: () => void;
   /** Após excluir webhook Kommo no painel de conexões. */
   onKommoWebhookRemoved?: () => void | Promise<void>;
+  /** Após gravar critérios com âmbito workspace (`__workspace__`) — recarregar mapa/session. */
+  onCriteriaAnswersSaved?: () => void | Promise<void>;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   userId,
   connections,
   onAddWhatsAppConnection,
-  onAddKommoConnection,
+  onPrepareKommoWebhook,
+  onActivateKommoChannel,
+  kommoSettingsRefreshNonce = 0,
   onDisconnectInstance,
   onReconnect,
   onDeactivateInstance,
@@ -81,66 +91,54 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRefreshPlan,
   onLogout,
   onKommoWebhookRemoved,
+  onCriteriaAnswersSaved,
 }) => {
   const [criteriaFlowInstanceId, setCriteriaFlowInstanceId] = useState<
     string | null
   >(null);
-  const [criteriaSummaries, setCriteriaSummaries] = useState<
-    Array<{
-      sourceId: string;
-      sourceLabel: string;
-      frameworks: string[];
-      questionnaireDone: boolean;
-      pillarsDone: boolean;
-    }>
-  >([]);
-  const [criteriaSourceSelection, setCriteriaSourceSelection] = useState<string>("");
+  /** Resumo único para o workspace (questionário / pilares por playbook global). */
+  const [workspaceCritSummary, setWorkspaceCritSummary] = useState<{
+    frameworks: string[];
+    questionnaireDone: boolean;
+    pillarsDone: boolean;
+  } | null>(null);
 
   const [kommoRow, setKommoRow] = useState<KommoWebhookRow | null>(null);
   const [kommoFetchError, setKommoFetchError] = useState<string | null>(null);
   const [kommoWebhookCopied, setKommoWebhookCopied] = useState(false);
-  const [removingKommoWebhook, setRemovingKommoWebhook] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<{
     id: string;
     label: string;
   } | null>(null);
+  const [confirmRemoveKommoOpen, setConfirmRemoveKommoOpen] = useState(false);
   const [removeSubmitting, setRemoveSubmitting] = useState(false);
   const [removeSubmitError, setRemoveSubmitError] = useState<string | null>(null);
+  const [kommoRemoveSubmitting, setKommoRemoveSubmitting] = useState(false);
+  const [kommoRemoveError, setKommoRemoveError] = useState<string | null>(null);
   const [deactivatingInstanceId, setDeactivatingInstanceId] = useState<string | null>(
     null,
   );
   const [deactivatingKommo, setDeactivatingKommo] = useState(false);
 
-  const kommoDisplayUrl = React.useMemo(() => {
-    if (!kommoRow?.webhook_url?.trim()) return null;
-    const st = (kommoRow.status || "active").toLowerCase();
-    if (st === "disabled") return null;
-    return kommoRow.webhook_url.trim();
-  }, [kommoRow]);
+  /** URL guardada para copiar (inclui canal inativo até «Ativar»). */
+  const kommoUrlToShow = React.useMemo(
+    () => kommoRow?.webhook_url?.trim() || null,
+    [kommoRow?.webhook_url],
+  );
 
   const kommoStatus = (kommoRow?.status || "").toLowerCase();
   const kommoIsConfigured = Boolean(
     kommoRow?.webhook_url?.trim() && kommoRow?.secret?.trim(),
   );
+  const kommoChannelActive =
+    kommoIsConfigured && kommoStatus !== "disabled";
   const kommoIsInactiveConfigured = kommoIsConfigured && kommoStatus === "disabled";
 
-  /** Mostrar cartão de critérios para Kommo quando há integração ativa (URL visível ou webhook guardado). */
-  const showKommoCriteriaRow = React.useMemo(() => {
-    if (kommoDisplayUrl) return true;
-    const st = (kommoRow?.status || "active").toLowerCase();
-    return Boolean(kommoRow?.webhook_url?.trim()) && st !== "disabled";
-  }, [kommoDisplayUrl, kommoRow]);
-
-  const hasCriteriaText = (instanceId: string) =>
-    Boolean(
-      instanceCriteria.get(instanceId) &&
-        Object.values(instanceCriteria.get(instanceId) || {}).some(
-          (v) => typeof v === "string" && v.trim() !== "",
-        ),
-    );
-
   const handleConfigureCriteriaShortcut = () => {
-    if (criteriaSummaries.length === 0) {
+    const hasChannel =
+      connections.length > 0 ||
+      Boolean(kommoRow?.webhook_url?.trim() && kommoRow?.secret?.trim());
+    if (!hasChannel) {
       publishNotice({
         title: "Sem conexão",
         message:
@@ -148,8 +146,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       });
       return;
     }
-    const fallbackSourceId = criteriaSummaries[0]?.sourceId ?? null;
-    setCriteriaFlowInstanceId(criteriaSourceSelection || fallbackSourceId);
+    setCriteriaFlowInstanceId(WORKSPACE_CRITERIA_FLOW_ID);
   };
 
   const refreshKommoWebhook = React.useCallback(() => {
@@ -166,25 +163,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [refreshKommoWebhook]);
 
   useEffect(() => {
+    if (!kommoSettingsRefreshNonce) return;
+    refreshKommoWebhook();
+  }, [kommoSettingsRefreshNonce, refreshKommoWebhook]);
+
+  useEffect(() => {
     if (!userId) {
-      setCriteriaSummaries([]);
-      setCriteriaSourceSelection("");
-      return;
-    }
-
-    const sources: Array<{ sourceId: string; sourceLabel: string }> = [
-      ...connections.map((conn) => ({
-        sourceId: conn.id,
-        sourceLabel: conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name,
-      })),
-      ...(showKommoCriteriaRow
-        ? [{ sourceId: "kommo", sourceLabel: "Kommo CRM" }]
-        : []),
-    ];
-
-    if (sources.length === 0) {
-      setCriteriaSummaries([]);
-      setCriteriaSourceSelection("");
+      setWorkspaceCritSummary(null);
       return;
     }
 
@@ -192,49 +177,60 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     void (async () => {
       const workspaceFrameworkIds =
         await supabasePersistence.getWorkspaceFrameworkSelections(userId);
-      const loaded = await Promise.all(
-        sources.map(async (source) => {
-          const saved = await supabasePersistence.getCriteriaAnswers(
-            userId,
-            source.sourceId,
-          );
-          const idsFromAnswers = saved?.answers?.selectedFrameworkIds;
-          const frameworkIds =
-            Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
-              ? idsFromAnswers
-              : saved?.framework_id
-                ? [saved.framework_id]
-                : workspaceFrameworkIds;
-          const frameworkRows =
-            frameworkIds.length > 0 ? await fetchFrameworksByIds(frameworkIds) : [];
-          const frameworks = frameworkRows.map((fw) => fw.name);
-          const hasQuestionnaireAnswers = Boolean(
-            saved &&
-              Object.entries(saved.answers || {}).some(([key, value]) => {
-                if (key === "selectedFrameworkIds") return false;
-                return (
-                  value &&
-                  typeof value === "object" &&
-                  !Array.isArray(value) &&
-                  Object.keys(value as object).length > 0
-                );
-              }),
-          );
-          return {
-            sourceId: source.sourceId,
-            sourceLabel: source.sourceLabel,
-            frameworks,
-            questionnaireDone: hasQuestionnaireAnswers,
-            pillarsDone: hasCriteriaText(source.sourceId),
-          };
-        }),
+      let saved = await supabasePersistence.getCriteriaAnswers(userId, null);
+      const tryLegacySources = (): string[] => {
+        const ids = connections.map((c) => c.id);
+        if (
+          kommoRow?.webhook_url?.trim() &&
+          kommoRow?.secret?.trim()
+        ) {
+          ids.push("kommo");
+        }
+        return ids;
+      };
+      if (!saved) {
+        for (const src of tryLegacySources()) {
+          const row = await supabasePersistence.getCriteriaAnswers(userId, src);
+          if (row?.answers && Object.keys(row.answers).length > 0) {
+            saved = row;
+            break;
+          }
+        }
+      }
+      const idsFromAnswers = saved?.answers?.selectedFrameworkIds;
+      const frameworkIds =
+        Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
+          ? idsFromAnswers
+          : saved?.framework_id
+            ? [saved.framework_id]
+            : workspaceFrameworkIds;
+      const frameworkRows =
+        frameworkIds.length > 0 ? await fetchFrameworksByIds(frameworkIds) : [];
+      const frameworks = frameworkRows.map((fw) => fw.name);
+      const hasQuestionnaireAnswers = Boolean(
+        saved &&
+          Object.entries(saved.answers || {}).some(([key, value]) => {
+            if (key === "selectedFrameworkIds") return false;
+            return (
+              value &&
+              typeof value === "object" &&
+              !Array.isArray(value) &&
+              Object.keys(value as object).length > 0
+            );
+          }),
       );
-
       if (cancelled) return;
-      setCriteriaSummaries(loaded);
-      setCriteriaSourceSelection((prev) => {
-        if (prev && loaded.some((item) => item.sourceId === prev)) return prev;
-        return loaded[0]?.sourceId ?? "";
+      const pillarsFilled = [...instanceCriteria.values()].some(
+        (c) =>
+          c &&
+          Object.values(c).some(
+            (v) => typeof v === "string" && v.trim() !== "",
+          ),
+      );
+      setWorkspaceCritSummary({
+        frameworks,
+        questionnaireDone: hasQuestionnaireAnswers,
+        pillarsDone: pillarsFilled,
       });
     })().catch((error) => {
       if (!cancelled) {
@@ -245,7 +241,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [userId, connections, showKommoCriteriaRow, instanceCriteria]);
+  }, [userId, connections, instanceCriteria, kommoRow?.webhook_url, kommoRow?.secret]);
 
   return (
     <div className="flex flex-col h-full">
@@ -362,19 +358,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 WhatsApp e Kommo CRM
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={onAddWhatsAppConnection}
-                className="text-[10px] font-bold text-emerald-600 hover:text-emerald-700 underline"
+                className="text-[10px] font-bold px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-1"
               >
                 + Adicionar WhatsApp
               </button>
-              <span className="text-slate-300 text-[10px]">|</span>
               <button
                 type="button"
-                onClick={onAddKommoConnection}
-                className="text-[10px] font-bold text-blue-600 hover:text-blue-700 underline"
+                onClick={() => void onPrepareKommoWebhook()}
+                className="text-[10px] font-bold px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
               >
                 + Adicionar Kommo CRM
               </button>
@@ -498,23 +493,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <div className="flex items-center gap-2 shrink-0">
                   <span
                     className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                      kommoDisplayUrl
+                      kommoChannelActive
                         ? "bg-blue-50 text-blue-700"
-                        : kommoRow && !kommoDisplayUrl
+                        : kommoIsInactiveConfigured
                           ? "bg-amber-50 text-amber-700"
                           : "bg-slate-100 text-slate-500"
                     }`}
                   >
-                    {kommoDisplayUrl
+                    {kommoChannelActive
                       ? "Webhook ativo"
-                      : kommoRow && !kommoDisplayUrl
+                      : kommoIsInactiveConfigured
                         ? "Inativo"
                         : "Não configurado"}
                   </span>
                   {kommoIsInactiveConfigured && (
                     <button
                       type="button"
-                      onClick={onAddKommoConnection}
+                      onClick={() => void onActivateKommoChannel()}
                       className="px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-50 rounded-lg transition-all"
                       title="Ativar Kommo CRM"
                       aria-label="Ativar Kommo CRM"
@@ -522,7 +517,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       Ativar
                     </button>
                   )}
-                  {kommoDisplayUrl && onDeactivateKommo && (
+                  {kommoChannelActive && onDeactivateKommo && (
                     <button
                       type="button"
                       disabled={deactivatingKommo}
@@ -542,6 +537,33 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       aria-label="Desativar Kommo CRM"
                     >
                       {deactivatingKommo ? "..." : "Desativar"}
+                    </button>
+                  )}
+                  {kommoIsConfigured && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setKommoRemoveError(null);
+                        setConfirmRemoveKommoOpen(true);
+                      }}
+                      className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-95"
+                      title="Remover integração Kommo CRM"
+                      aria-label="Remover integração Kommo CRM"
+                    >
+                      <svg
+                        className="w-4 h-4"
+                        fill="none"
+                        stroke="currentColor"
+                        viewBox="0 0 24 24"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth="2"
+                          d="M6 18L18 6M6 6l12 12"
+                        />
+                      </svg>
                     </button>
                   )}
                 </div>
@@ -564,75 +586,60 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     Tentar novamente
                   </button>
                 </div>
-              ) : kommoDisplayUrl ? (
-                <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <input
-                    value={kommoDisplayUrl}
-                    readOnly
-                    className="w-full flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-[11px] font-mono break-all"
-                    aria-label="URL do webhook Kommo"
-                  />
-                  <div className="flex gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(kommoDisplayUrl);
-                          setKommoWebhookCopied(true);
-                          window.setTimeout(() => setKommoWebhookCopied(false), 2000);
-                        } catch {
-                          setKommoWebhookCopied(true);
-                          window.setTimeout(() => setKommoWebhookCopied(false), 2000);
-                        }
-                      }}
-                      className="px-3 py-2 rounded-lg bg-blue-600 text-white text-[11px] font-black hover:bg-blue-700 min-w-[120px]"
-                    >
-                      {kommoWebhookCopied ? "Copiado" : "Copiar"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={removingKommoWebhook}
-                      onClick={async () => {
-                        if (!userId) return;
-                        try {
-                          setRemovingKommoWebhook(true);
-                          await supabasePersistence.removeKommoWebhook(userId);
-                          setKommoRow(null);
-                          setKommoWebhookCopied(false);
-                          void onKommoWebhookRemoved?.();
-                          refreshKommoWebhook();
-                        } catch (error) {
-                          showErrorToUser(error, "Erro ao excluir webhook Kommo");
-                        } finally {
-                          setRemovingKommoWebhook(false);
-                        }
-                      }}
-                      className="px-3 py-2 rounded-lg border border-red-200 bg-red-50 text-red-700 text-[11px] font-black hover:bg-red-100 disabled:opacity-50 min-w-[120px]"
-                    >
-                      {removingKommoWebhook ? "…" : "Excluir"}
-                    </button>
-                  </div>
-                </div>
-              ) : kommoIsInactiveConfigured ? (
-                <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-                  <p className="text-[11px] text-amber-800">
-                    Webhook Kommo está inativo. Clique em <strong>Ativar</strong>{" "}
-                    para usar o CRM como canal principal.
-                  </p>
-                </div>
               ) : (
-                <p className="mt-3 text-[11px] text-slate-500">
-                  Gere o webhook na tela inicial com &quot;Conectar Kommo CRM&quot;. Se o registo já
-                  existe na tabela <code className="text-[10px]">webhooks_kommo</code> mas esta linha
-                  continua em &quot;Não configurado&quot;, falta política RLS de SELECT para o cliente
-                  autenticado — execute{" "}
-                  <code className="text-[10px]">scripts/supabase-webhooks-kommo-rls.sql</code> no
-                  Supabase.
-                </p>
+                <>
+                  {kommoUrlToShow ? (
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <input
+                        value={kommoUrlToShow}
+                        readOnly
+                        className="w-full flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-[11px] font-mono break-all"
+                        aria-label="URL do webhook Kommo"
+                      />
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(kommoUrlToShow);
+                              setKommoWebhookCopied(true);
+                              window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                            } catch {
+                              setKommoWebhookCopied(true);
+                              window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                            }
+                          }}
+                          className="px-3 py-2 rounded-lg bg-blue-600 text-white text-[11px] font-black hover:bg-blue-700 min-w-[120px]"
+                        >
+                          {kommoWebhookCopied ? "Copiado" : "Copiar"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {kommoIsInactiveConfigured ? (
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+                      <p className="text-[11px] text-amber-800">
+                        Webhook registado como <strong>inativo</strong>: não altera o WhatsApp até
+                        clicar em <strong>Ativar</strong>. Enquanto inativo, o CRM não envia eventos
+                        aceites pelo servidor (URL só passa a receber após activação).
+                      </p>
+                    </div>
+                  ) : null}
+                  {!kommoUrlToShow && !kommoIsConfigured ? (
+                    <p className="mt-3 text-[11px] text-slate-500">
+                      Use «+ Adicionar Kommo CRM» para gerar o webhook ou a tela inicial com
+                      &quot;Conectar Kommo CRM&quot;. Se o registo já existe na tabela{" "}
+                      <code className="text-[10px]">webhooks_kommo</code> mas aparece como não
+                      configurado, falta política RLS de SELECT — execute{" "}
+                      <code className="text-[10px]">scripts/supabase-webhooks-kommo-rls.sql</code> no
+                      Supabase.
+                    </p>
+                  ) : null}
+                </>
               )}
             </div>
 
-            {connections.length === 0 && !kommoDisplayUrl && (
+            {connections.length === 0 && !kommoUrlToShow && (
               <div className="p-6 text-center bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
                 <svg
                   className="w-8 h-8 mx-auto text-slate-300 mb-2"
@@ -666,76 +673,51 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </h5>
           </div>
           <p className="text-[11px] text-slate-500 px-1 leading-relaxed">
-            Configure frameworks, perguntas e critérios finais por fonte.
+            Um único questionário, pilares e frameworks para o seu workspace aplicam-se a todas as
+            conexões (WhatsApp e Kommo CRM).
           </p>
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 space-y-3">
-            {criteriaSummaries.length > 0 ? (
-              <ul className="space-y-2">
-                {criteriaSummaries.map((item) => (
-                  <li
-                    key={item.sourceId}
-                    className="text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1"
+            {workspaceCritSummary ? (
+              <p className="text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-black text-slate-800">Critérios da conta</span>
+                <span className="text-slate-400">-</span>
+                <span>
+                  Questionário:{" "}
+                  <span
+                    className={
+                      workspaceCritSummary.questionnaireDone
+                        ? "text-emerald-700 font-bold"
+                        : "text-amber-700 font-bold"
+                    }
                   >
-                    <span className="font-black">{item.sourceLabel}</span>
-                    <span className="text-slate-400">-</span>
-                    <span>
-                      Questionário:{" "}
-                      <span
-                        className={
-                          item.questionnaireDone
-                            ? "text-emerald-700 font-bold"
-                            : "text-amber-700 font-bold"
-                        }
-                      >
-                        {item.questionnaireDone ? "preenchido" : "pendente"}
-                      </span>
-                    </span>
-                    <span className="text-slate-400">-</span>
-                    <span>
-                      Pilares:{" "}
-                      <span
-                        className={
-                          item.pillarsDone
-                            ? "text-emerald-700 font-bold"
-                            : "text-amber-700 font-bold"
-                        }
-                      >
-                        {item.pillarsDone ? "configurados" : "pendentes"}
-                      </span>
-                    </span>
-                    <span className="text-slate-400">-</span>
-                    <span className="text-slate-500">
-                      Frameworks:{" "}
-                      {item.frameworks.length > 0
-                        ? item.frameworks.join(", ")
-                        : "nenhum selecionado"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+                    {workspaceCritSummary.questionnaireDone ? "preenchido" : "pendente"}
+                  </span>
+                </span>
+                <span className="text-slate-400">-</span>
+                <span>
+                  Pilares:{" "}
+                  <span
+                    className={
+                      workspaceCritSummary.pillarsDone
+                        ? "text-emerald-700 font-bold"
+                        : "text-amber-700 font-bold"
+                    }
+                  >
+                    {workspaceCritSummary.pillarsDone ? "configurados" : "pendentes"}
+                  </span>
+                </span>
+                <span className="text-slate-400">-</span>
+                <span className="text-slate-500">
+                  Frameworks:{" "}
+                  {workspaceCritSummary.frameworks.length > 0
+                    ? workspaceCritSummary.frameworks.join(", ")
+                    : "nenhum selecionado"}
+                </span>
+              </p>
             ) : (
               <p className="text-[11px] text-slate-500">
                 Nenhuma fonte disponível para configurar critérios. Conecte Kommo CRM ou WhatsApp acima.
               </p>
-            )}
-
-            {criteriaSummaries.length > 1 && (
-              <div className="pt-1">
-                <label className="block text-[10px] uppercase tracking-wide font-black text-slate-400 mb-1">
-                  Fonte para configurar
-                </label>
-                <select
-                  value={criteriaSourceSelection}
-                  onChange={(e) => setCriteriaSourceSelection(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-[12px] text-slate-700 bg-white"
-                >
-                  {criteriaSummaries.map((item) => (
-                    <option key={item.sourceId} value={item.sourceId}>
-                      {item.sourceLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
             )}
           </div>
           <button
@@ -791,12 +773,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           instanceId={criteriaFlowInstanceId}
           open
           onClose={() => setCriteriaFlowInstanceId(null)}
-          onSaved={({ criteria, generatedPrompt }) => {
-            onUpdateInstanceCriteria(
-              criteriaFlowInstanceId,
-              criteria,
-              generatedPrompt,
-            );
+          onSaved={() => {
+            void onCriteriaAnswersSaved?.();
             setCriteriaFlowInstanceId(null);
           }}
         />
@@ -827,6 +805,40 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             );
           } finally {
             setRemoveSubmitting(false);
+          }
+        }}
+      />
+
+      <ConfirmRemoveInstanceModal
+        variant="kommo"
+        open={confirmRemoveKommoOpen}
+        instanceLabel="Kommo CRM"
+        loading={kommoRemoveSubmitting}
+        errorMessage={kommoRemoveError}
+        onCancel={() => {
+          if (kommoRemoveSubmitting) return;
+          setConfirmRemoveKommoOpen(false);
+          setKommoRemoveError(null);
+        }}
+        onConfirm={async () => {
+          if (!userId) return;
+          try {
+            setKommoRemoveSubmitting(true);
+            setKommoRemoveError(null);
+            await supabasePersistence.removeKommoWebhook(userId);
+            setKommoRow(null);
+            setKommoWebhookCopied(false);
+            setConfirmRemoveKommoOpen(false);
+            void onKommoWebhookRemoved?.();
+            refreshKommoWebhook();
+          } catch (error) {
+            setKommoRemoveError(
+              error instanceof Error
+                ? error.message
+                : "Não foi possível remover a integração Kommo CRM.",
+            );
+          } finally {
+            setKommoRemoveSubmitting(false);
           }
         }}
       />

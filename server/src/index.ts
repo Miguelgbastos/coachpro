@@ -351,11 +351,22 @@ app.post("/api/instances/:id/fetch-history", async (req, res) => {
       oldestMsgKey,
       oldestMsgTimestamp,
     );
+
+    /** Reaproveitar o último lote já processado quando o cliente liga/Reativar antes de novo messaging-history.set. */
+    const cachedBatch = whatsappManager.getCachedHistoryBatch(id);
+    if (cachedBatch && cachedBatch.length > 0) {
+      io.emit("historyBatch", { instanceId: id, batches: cachedBatch });
+    }
+
     // #region agent log
     fs.appendFileSync(DEBUG_LOG_PATH, JSON.stringify({ sessionId: "e67c65", location: "index.ts:fetch-history:result", message: "fetch-history result", data: { id, success, willSend200: true }, timestamp: Date.now(), hypothesisId: "H3" }) + "\n");
     // #endregion
     if (success) {
-      return res.json({ success: true, count });
+      return res.json({
+        success: true,
+        count,
+        fromCacheReplay: Boolean(cachedBatch?.length),
+      });
     }
     // Instância ainda conectando: aguardar em background; historyBatch virá quando messaging-history.set disparar.
     whatsappManager

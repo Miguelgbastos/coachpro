@@ -12,6 +12,25 @@ function getApiBaseUrl(): string {
 
 const API_BASE_URL = getApiBaseUrl();
 
+/** Evita inicialização infinita se o backend não responder em produção. */
+const FETCH_TIMEOUT_MS = 20_000;
+
+const fetchWithTimeout = async (
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> => {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer =
+    controller != null
+      ? window.setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+      : undefined;
+  try {
+    return await fetch(input, controller ? { ...init, signal: controller.signal } : init);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
+};
+
 /** URL para reproduzir mídia (áudio) de uma mensagem no chat */
 export const getMediaUrl = (
   instanceId: string,
@@ -158,7 +177,7 @@ export class WhatsAppAPI {
   }
 
   async getInstances(): Promise<WhatsAppInstance[]> {
-    const response = await fetch(`${API_BASE_URL}/api/instances`);
+    const response = await fetchWithTimeout(`${API_BASE_URL}/api/instances`);
     if (!response.ok) {
       throw new Error('Erro ao buscar instâncias');
     }
@@ -229,7 +248,7 @@ export class WhatsAppAPI {
    * Lista todas as sessões salvas no servidor (mesmo que não estejam na memória)
    */
   async getSavedSessions(): Promise<string[]> {
-    const response = await fetch(`${API_BASE_URL}/api/sessions/saved`);
+    const response = await fetchWithTimeout(`${API_BASE_URL}/api/sessions/saved`);
     if (!response.ok) {
       throw new Error('Erro ao buscar sessões salvas');
     }
@@ -242,7 +261,7 @@ export class WhatsAppAPI {
    * Útil quando a página é recarregada e a instância já estava autenticada
    */
   async restoreSession(instanceId: string): Promise<WhatsAppInstance> {
-    const response = await fetch(`${API_BASE_URL}/api/sessions/${instanceId}/restore`, {
+    const response = await fetchWithTimeout(`${API_BASE_URL}/api/sessions/${instanceId}/restore`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
     });

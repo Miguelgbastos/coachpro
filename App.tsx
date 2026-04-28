@@ -281,6 +281,8 @@ const App: React.FC = () => {
     open: boolean;
     webhookUrl: string;
   }>({ open: false, webhookUrl: "" });
+  /** Força Ajustes a reler `webhooks_kommo` após preparar/ativar/desativar/remover. */
+  const [kommoSettingsRefreshNonce, setKommoSettingsRefreshNonce] = useState(0);
   const [connections, setConnections] = useState<ConnectionInstance[]>([]);
   const [currentView, setCurrentView] = useState<
     "chats" | "dashboard" | "settings" | "kanban"
@@ -305,6 +307,12 @@ const App: React.FC = () => {
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
+
+  /**
+   * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
+   * GET assíncrono inicial (corrige race que voltava `hasKommoWebhook` para false).
+   */
+  const kommoWebhookSyncGenerationRef = useRef(0);
 
   /** Busca fotos de perfil em lote para sessões que têm contactJid mas não têm profilePicture (ex.: carregadas do Supabase ou do histórico). */
   const fillMissingProfilePictures = (sessionsToFill: ChatSession[]) => {
@@ -367,15 +375,17 @@ const App: React.FC = () => {
   // Integração Kommo: detectar se já existe webhook ativo para o usuário
   useEffect(() => {
     if (!user?.id) {
+      kommoWebhookSyncGenerationRef.current = 0;
       setHasKommoWebhook(false);
       return;
     }
     let cancelled = false;
     void (async () => {
+      const startedGeneration = kommoWebhookSyncGenerationRef.current;
       const row = await supabasePersistence.getKommoWebhook(user.id);
-      if (!cancelled) {
-        setHasKommoWebhook(Boolean(row && row.status === 'active'));
-      }
+      if (cancelled) return;
+      if (startedGeneration !== kommoWebhookSyncGenerationRef.current) return;
+      setHasKommoWebhook(Boolean(row && row.status === "active"));
     })();
     return () => {
       cancelled = true;
@@ -936,9 +946,10 @@ const App: React.FC = () => {
 
           // Adicionar nova sessão e ordenar por última mensagem (mais recente primeiro)
           const updatedSessions = [...prev, session].sort((a, b) => {
-            const aTime = a.lastMessageTimestamp || 0;
-            const bTime = b.lastMessageTimestamp || 0;
-            return bTime - aTime; // Ordem decrescente (mais recente primeiro)
+            const dt =
+              (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0);
+            if (dt !== 0) return dt;
+            return a.id.localeCompare(b.id);
           });
 
           return updatedSessions;
@@ -1016,9 +1027,10 @@ const App: React.FC = () => {
 
         // Ordenar sessões por última mensagem (mais recente primeiro)
         const sortedSessions = uniqueSessions.sort((a, b) => {
-          const aTime = a.lastMessageTimestamp || 0;
-          const bTime = b.lastMessageTimestamp || 0;
-          return bTime - aTime;
+          const dt =
+            (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0);
+          if (dt !== 0) return dt;
+          return a.id.localeCompare(b.id);
         });
 
         return sortedSessions;
@@ -1134,9 +1146,11 @@ const App: React.FC = () => {
             });
           }
         }
-        const next = Array.from(byId.values()).sort(
-          (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
-        );
+        const next = Array.from(byId.values()).sort((a, b) => {
+          const t = (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0);
+          if (t !== 0) return t;
+          return a.id.localeCompare(b.id);
+        });
         fillMissingProfilePictures(next);
         return next;
       });
@@ -1353,16 +1367,17 @@ const App: React.FC = () => {
         }),
       );
 
-      // Salvar instância no Supabase
+      // WhatsApp como canal: desactivar Kommo na BD antes de marcar a instância como ligada.
+      setIsConnected(true);
+      await deactivateKommoConnection();
+
+      // Salvar instância no Supabase (status connected)
       if (user && instanceId) {
         const inst = instances.find((i) => i.id === instanceId);
         supabasePersistence.saveInstance(
           user.id, instanceId, inst?.name || instanceId, inst?.phoneNumber,
         ).catch(() => {});
       }
-
-      setIsConnected(true);
-      await deactivateKommoConnection();
 
       if (instanceId) {
         setNewConnectedInstanceId(instanceId);
@@ -1409,10 +1424,12 @@ const App: React.FC = () => {
   /** Ao activar WhatsApp, desativa Kommo (mantém dados, apenas troca canal ativo). */
   const deactivateKommoConnection = async () => {
     if (!user?.id) return;
+    kommoWebhookSyncGenerationRef.current += 1;
     const row = await supabasePersistence.getKommoWebhook(user.id);
     if (!row?.secret) {
       setHasKommoWebhook(false);
       setSessions((prev) => prev.filter((s) => !s.id.startsWith("kommo-")));
+      setKommoSettingsRefreshNonce((n) => n + 1);
       return;
     }
     await supabasePersistence.upsertKommoWebhook(user.id, {
@@ -1422,6 +1439,7 @@ const App: React.FC = () => {
     });
     setHasKommoWebhook(false);
     setSessions((prev) => prev.filter((s) => !s.id.startsWith("kommo-")));
+    setKommoSettingsRefreshNonce((n) => n + 1);
   };
 
   /** Ao activar Kommo, desativa instâncias WhatsApp (mantém histórico já salvo). */
@@ -1446,6 +1464,29 @@ const App: React.FC = () => {
     setIsConnected(true);
   };
 
+  /**
+   * O `/restore` pode devolver a instância já em memória e conectada sem novo evento Socket `connected`,
+   * pelo que não corre `fetchHistory` pela via do `instance_connected`. Após «Ativar» no Ajustes,
+   * solicitamos histórico com retries para alinhar com o arranque (mensagens mais recentes primeiro no handler).
+   */
+  const scheduleWhatsAppHistoryAfterReconnect = (instanceIdParam: string) => {
+    const count = 200;
+    const requestHistory = () => {
+      whatsappAPI.fetchHistory(instanceIdParam, count).catch((err) => {
+        if (import.meta.env.DEV) {
+          console.error(
+            "Erro ao solicitar histórico após reativação WhatsApp:",
+            instanceIdParam,
+            err,
+          );
+        }
+      });
+    };
+    requestHistory();
+    setTimeout(requestHistory, 2000);
+    setTimeout(requestHistory, 8000);
+  };
+
   const handleReconnectInstance = async (instanceId: string) => {
     try {
       setForceShowWelcome(false);
@@ -1462,6 +1503,7 @@ const App: React.FC = () => {
       );
 
       await whatsappAPI.restoreSession(instanceId);
+      scheduleWhatsAppHistoryAfterReconnect(instanceId);
       if (user?.id) {
         await supabasePersistence.setInstanceStatus(user.id, instanceId, "connected");
       }
@@ -1525,6 +1567,7 @@ const App: React.FC = () => {
 
   const handleDeactivateKommo = async () => {
     if (!user?.id) return;
+    kommoWebhookSyncGenerationRef.current += 1;
     const row = await supabasePersistence.getKommoWebhook(user.id);
     if (!row?.secret) return;
 
@@ -1542,10 +1585,13 @@ const App: React.FC = () => {
     setIsConnected(
       connections.some((c) => c.status === "active" || c.status === "connecting"),
     );
+    setKommoSettingsRefreshNonce((n) => n + 1);
   };
 
+  /** Tela inicial / escolha explícita: Kommo como canal principal (desactiva WhatsApp na app). */
   const handleConnectKommo = async () => {
     if (!user?.id) return;
+    kommoWebhookSyncGenerationRef.current += 1;
     setForceShowWelcome(false);
 
     await deactivateWhatsAppConnections();
@@ -1573,8 +1619,101 @@ const App: React.FC = () => {
       status: "active",
     });
 
-    setHasKommoWebhook(true);
+    const verified = await supabasePersistence.getKommoWebhook(user.id);
+    setHasKommoWebhook(
+      Boolean(verified && (verified.status || "active").toLowerCase() !== "disabled"),
+    );
     setKommoConnect({ open: true, webhookUrl });
+  };
+
+  /**
+   * Ajustes → «Adicionar Kommo CRM»: só gera/guarda URL e secret com status inativo.
+   * Não desactiva WhatsApp nem activa o canal CRM até o utilizador clicar em «Ativar».
+   * Se o webhook já estiver activo, apenas reabre o modal para copiar a URL.
+   */
+  const handlePrepareKommoWebhook = async () => {
+    if (!user?.id) return;
+    kommoWebhookSyncGenerationRef.current += 1;
+    setForceShowWelcome(false);
+
+    const existing = await supabasePersistence.getKommoWebhook(user.id);
+    const existingSt = (existing?.status || "").toLowerCase();
+    if (existing?.webhook_url?.trim() && existingSt === "active") {
+      setKommoConnect({
+        open: true,
+        webhookUrl: existing.webhook_url.trim(),
+      });
+      return;
+    }
+
+    const secret =
+      existing?.secret?.trim() ||
+      (typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+    const base =
+      (
+        import.meta.env.VITE_PUBLIC_WEBHOOK_BASE_URL as
+          | string
+          | undefined
+      )?.trim() ||
+      (typeof window !== "undefined" ? window.location.origin : "");
+
+    const webhookUrl =
+      existing?.webhook_url?.trim() || `${base}/api/webhooks/kommo/${secret}`;
+
+    await supabasePersistence.upsertKommoWebhook(user.id, {
+      webhook_url: webhookUrl,
+      secret,
+      status: "disabled",
+    });
+
+    const verified = await supabasePersistence.getKommoWebhook(user.id);
+    setHasKommoWebhook(
+      Boolean(verified && (verified.status || "active").toLowerCase() !== "disabled"),
+    );
+    setKommoSettingsRefreshNonce((n) => n + 1);
+    setKommoConnect({ open: true, webhookUrl });
+  };
+
+  /** Ajustes → «Ativar» no cartão Kommo: CRM passa a ser o canal principal; WhatsApp só desactivado aqui. */
+  const handleActivateKommoChannel = async () => {
+    if (!user?.id) return;
+    kommoWebhookSyncGenerationRef.current += 1;
+    try {
+      const row = await supabasePersistence.getKommoWebhook(user.id);
+      if (!row?.secret?.trim() || !row?.webhook_url?.trim()) {
+        publishNotice({
+          title: "Kommo CRM",
+          message:
+            "Gere primeiro o webhook com «+ Adicionar Kommo CRM» antes de activar o canal.",
+        });
+        return;
+      }
+
+      await deactivateWhatsAppConnections();
+
+      await supabasePersistence.upsertKommoWebhook(user.id, {
+        webhook_url: row.webhook_url,
+        secret: row.secret,
+        status: "active",
+      });
+
+      const verified = await supabasePersistence.getKommoWebhook(user.id);
+      setHasKommoWebhook(
+        Boolean(verified && (verified.status || "active").toLowerCase() !== "disabled"),
+      );
+      setIsConnected(true);
+      setKommoSettingsRefreshNonce((n) => n + 1);
+      await loadInstances();
+    } catch (e) {
+      if (import.meta.env.DEV) console.error(e);
+      publishNotice({
+        title: "Kommo CRM",
+        message: "Não foi possível activar o Kommo CRM. Tente novamente.",
+      });
+    }
   };
 
   const handleInitialCriteriaSave = (criteria: CriteriaConfig, generatedPrompt?: string) => {
@@ -2015,7 +2154,28 @@ const App: React.FC = () => {
       newConnectedInstanceId ||
       connections[0]?.id ||
       (hasKommoWebhook ? "kommo" : null);
-    if (!targetInstanceId) return <LoadingScreen />;
+    if (!targetInstanceId) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50 p-6">
+          <p className="text-slate-700 text-center text-sm font-medium max-w-md">
+            Não foi possível abrir o questionário (fonte indefinida). Volte à tela inicial e conecte
+            WhatsApp ou Kommo CRM.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setShowCriteriaSetup(false);
+              setNewConnectedInstanceId(null);
+              setForceShowWelcome(true);
+              setIsConnected(false);
+            }}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          >
+            Voltar à conexão
+          </button>
+        </div>
+      );
+    }
 
     return (
       <DashboardCriteriaEditFlow
@@ -2032,6 +2192,61 @@ const App: React.FC = () => {
     );
   }
 
+  const kommoWebhookOverlay =
+    user != null ? (
+      <KommoWebhookModal
+        open={kommoConnect.open}
+        webhookUrl={kommoConnect.webhookUrl}
+        onClose={() => setKommoConnect({ open: false, webhookUrl: "" })}
+        onProceed={async () => {
+          setForceShowWelcome(false);
+          setKommoConnect({ open: false, webhookUrl: "" });
+          try {
+            const hasWorkspaceCriteria = user?.id
+              ? await supabasePersistence.hasSavedCriteria(user.id)
+              : false;
+
+            if (user?.id) {
+              const row = await supabasePersistence.getKommoWebhook(user.id);
+              const kommoChannelOn =
+                Boolean(row && (row.status || "active").toLowerCase() !== "disabled");
+              setHasKommoWebhook(kommoChannelOn);
+            }
+
+            await loadInstances();
+
+            if (hasWorkspaceCriteria) {
+              setNewConnectedInstanceId(null);
+              setShowCriteriaSetup(false);
+              void refreshCriteriaFromSupabase();
+            } else {
+              setNewConnectedInstanceId("kommo");
+              setShowCriteriaSetup(true);
+            }
+          } catch {
+            publishNotice({
+              title: "Erro ao continuar",
+              message:
+                "Não foi possível verificar os critérios salvos. A sessão será aberta mesmo assim.",
+            });
+            if (user?.id) {
+              try {
+                const row = await supabasePersistence.getKommoWebhook(user.id);
+                setHasKommoWebhook(
+                  Boolean(row && (row.status || "active").toLowerCase() !== "disabled"),
+                );
+              } catch {
+                setHasKommoWebhook(false);
+              }
+            }
+            await loadInstances();
+            setNewConnectedInstanceId("kommo");
+            setShowCriteriaSetup(true);
+          }
+        }}
+      />
+    ) : null;
+
   // Tela de boas-vindas (sem conexão)
   if (!isConnected && (forceShowWelcome || !hasKommoWebhook || kommoConnect.open)) {
     return (
@@ -2047,40 +2262,27 @@ const App: React.FC = () => {
               message: "Conexão via WhatsApp API será implementada em breve.",
             });
           }}
-          onSkip={async () => {
+          onSkip={() => {
             setForceShowWelcome(false);
+            const fallbackInstanceId =
+              newConnectedInstanceId ||
+              connections[0]?.id ||
+              (hasKommoWebhook ? "kommo" : null) ||
+              "kommo";
+            setNewConnectedInstanceId(fallbackInstanceId);
             setShowCriteriaSetup(true);
           }}
         />
-
-        <KommoWebhookModal
-          open={kommoConnect.open}
-          webhookUrl={kommoConnect.webhookUrl}
-          onClose={() => setKommoConnect({ open: false, webhookUrl: "" })}
-          onProceed={async () => {
-            setForceShowWelcome(false);
-            setKommoConnect({ open: false, webhookUrl: "" });
-            const hasWorkspaceCriteria = user?.id
-              ? await supabasePersistence.hasSavedCriteria(user.id)
-              : false;
-
-            if (hasWorkspaceCriteria) {
-              setNewConnectedInstanceId(null);
-              setShowCriteriaSetup(false);
-              void refreshCriteriaFromSupabase();
-            } else {
-              setNewConnectedInstanceId("kommo");
-              setShowCriteriaSetup(true);
-            }
-          }}
-        />
+        {kommoWebhookOverlay}
       </>
     );
   }
 
   // Dashboard Principal
   return (
-    <MainLayout
+    <>
+      {kommoWebhookOverlay}
+      <MainLayout
       userId={user?.id}
       sessions={displayedSessions}
       activeSessionId={activeSessionId}
@@ -2135,13 +2337,16 @@ const App: React.FC = () => {
             userId={user?.id}
             connections={connections}
             onAddWhatsAppConnection={handleAddConnection}
-            onAddKommoConnection={handleConnectKommo}
+            onPrepareKommoWebhook={handlePrepareKommoWebhook}
+            onActivateKommoChannel={handleActivateKommoChannel}
+            kommoSettingsRefreshNonce={kommoSettingsRefreshNonce}
             onDisconnectInstance={handleDisconnectInstance}
             onReconnect={handleReconnectInstance}
             onDeactivateInstance={handleDeactivateInstance}
             onDeactivateKommo={handleDeactivateKommo}
             instanceCriteria={instanceCriteria}
             onUpdateInstanceCriteria={updateInstanceCriteria}
+            onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
             plan={plan}
             planLoading={planLoading}
             onRefreshPlan={refreshPlan}
@@ -2152,6 +2357,7 @@ const App: React.FC = () => {
             onLogout={handleLogout}
             onKommoWebhookRemoved={() => {
               setHasKommoWebhook(false);
+              setKommoSettingsRefreshNonce((n) => n + 1);
               const hasActiveWhatsapp = connections.some((c) => c.status === "active");
               if (!hasActiveWhatsapp) {
                 setIsConnected(false);
@@ -2176,13 +2382,16 @@ const App: React.FC = () => {
                 userId={user?.id}
                 connections={connections}
                 onAddWhatsAppConnection={handleAddConnection}
-                onAddKommoConnection={handleConnectKommo}
+                onPrepareKommoWebhook={handlePrepareKommoWebhook}
+                onActivateKommoChannel={handleActivateKommoChannel}
+                kommoSettingsRefreshNonce={kommoSettingsRefreshNonce}
                 onDisconnectInstance={handleDisconnectInstance}
                 onReconnect={handleReconnectInstance}
                 onDeactivateInstance={handleDeactivateInstance}
                 onDeactivateKommo={handleDeactivateKommo}
                 instanceCriteria={instanceCriteria}
                 onUpdateInstanceCriteria={updateInstanceCriteria}
+                onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
                 onOpenCredits={() => {
                   setCurrentView("settings");
                   setSettingsSubView("credits");
@@ -2190,6 +2399,7 @@ const App: React.FC = () => {
                 onLogout={handleLogout}
                 onKommoWebhookRemoved={() => {
                   setHasKommoWebhook(false);
+                  setKommoSettingsRefreshNonce((n) => n + 1);
                   const hasActiveWhatsapp = connections.some((c) => c.status === "active");
                   if (!hasActiveWhatsapp) {
                     setIsConnected(false);
@@ -2221,6 +2431,7 @@ const App: React.FC = () => {
         />
       )}
     </MainLayout>
+    </>
   );
 };
 
