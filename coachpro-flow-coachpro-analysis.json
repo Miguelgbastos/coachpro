@@ -1,0 +1,354 @@
+{
+  "name": "coachpro teste",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "testemiguel2",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -260,
+        -220
+      ],
+      "id": "d0957a06-ac7b-4957-8b44-29df417d5961",
+      "name": "Webhook",
+      "webhookId": "04ccd056-877d-4216-806a-4b28a324b7cb"
+    },
+    {
+      "parameters": {
+        "url": "=https://womantrip.kommo.com/api/v4/leads/{{ $json.body.lead_id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "accept",
+              "value": "application/json"
+            },
+            {
+              "name": "authorization",
+              "value": "=Bearer {{$env.KOMMO_BEARER_TOKEN}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -20,
+        -220
+      ],
+      "id": "0c5df857-dbdb-4f44-b8eb-45147358e3c9",
+      "name": "Detalhe do lead"
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = typeof $json.data === 'string' ? JSON.parse($json.data) : $json;\nconst historicoRaw = $('Webhook').first().json.body.historico_bruto || '';\n\nconst campos = lead.custom_fields_values || [];\nfunction getCampo(nome) {\n  const campo = campos.find(c => c.field_name === nome);\n  return campo?.values?.[0]?.value || null;\n}\n\nconst consultoraNome = getCampo('Consultora Responsável') || 'Consultora';\nlet linhas = historicoRaw.split('\\n').map(l => l.trim()).filter(l => l.length > 0);\n\nconst possiveisNomes = {};\nfor (const linha of linhas) {\n  if (linha.length < 40 && !linha.match(/[0-9]/) && !linha.includes('Robot') && !linha.includes('SalesBot') && linha.split(' ').length >= 2) {\n    possiveisNomes[linha] = (possiveisNomes[linha] || 0) + 1;\n  }\n}\ndelete possiveisNomes[consultoraNome];\nconst clienteNome = Object.entries(possiveisNomes).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Cliente';\n\nlet conversa = [];\nlet eventos = [];\nlet autorAtual = null;\nlet ultimoEvento = false;\n\nfor (const linha of linhas) {\n  if (linha.includes('Funil de Atendimento')) {\n    ultimoEvento = true;\n    continue;\n  }\n\n  if (ultimoEvento && !linha.includes('de ')) {\n    eventos.push(linha);\n    ultimoEvento = false;\n    continue;\n  }\n\n  if (linha.includes('Robot') || linha.includes('SalesBot') || linha.includes('Campo alterado') || linha.includes('Download') || linha.includes('Conversa №')) continue;\n\n  if (linha === clienteNome) {\n    autorAtual = 'cliente';\n    continue;\n  }\n\n  if (linha === consultoraNome || linha.includes(consultoraNome)) {\n    autorAtual = 'consultora';\n    continue;\n  }\n\n  if (autorAtual === 'cliente') conversa.push(`${clienteNome}: ${linha}`);\n  if (autorAtual === 'consultora') conversa.push(`${consultoraNome}: ${linha}`);\n}\n\nconst eventosUnicos = [...new Set(eventos)];\nconst contexto = `DADOS DO LEAD:\\nNome: ${lead.name}\\nCliente: ${clienteNome}\\nConsultora: ${consultoraNome}\\nDestino: ${getCampo('Local de destino')}\\nMês: ${getCampo('Mês de viagem')}\\nPrioridade: ${getCampo('Prioridade')}\\n\\nETAPAS:\\n${eventosUnicos.join(' → ')}\\n\\nCONVERSA:\\n${conversa.join('\\n')}`;\n\nreturn [{ json: { lead_id: lead.id, cliente_nome: clienteNome, consultora_nome: consultoraNome, contexto_completo: contexto } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        -220
+      ],
+      "id": "1f6129eb-8ec5-493e-9da5-b3ac916f32c6",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Você é um gestor comercial sênior. Gere uma auditoria estruturada da conversa.\n\nHISTÓRICO:\n{{ $json.contexto_completo }}",
+        "hasOutputParser": true,
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        460,
+        -220
+      ],
+      "id": "0134a8bf-465b-4ec0-b916-361d0896e48f",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-pro-preview",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        350,
+        10
+      ],
+      "id": "d61c956e-1983-4f49-b872-9106b0c21c4e",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "qoUl5ySgILDw2EJN",
+          "name": "Gemini Marketing"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"perfil_disc\": \"string\",\n  \"bant_budget\": \"string\",\n  \"bant_authority\": \"string\",\n  \"bant_need\": \"string\",\n  \"bant_timeline\": \"string\",\n  \"erros_conversao\": \"string\",\n  \"proxima_acao\": \"string\"\n}",
+        "autoFix": true
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        -10
+      ],
+      "id": "e8dc63a6-4e73-4441-a66a-531d0483434e",
+      "name": "Structured Output Parser"
+    },
+    {
+      "parameters": {
+        "resource": "notes",
+        "operation": "createNotes",
+        "notes": {
+          "common": [
+            {
+              "entity_id": "={{ $('Code in JavaScript').item.json.lead_id }}",
+              "created_by": 14933292,
+              "text": "={{ `👑 DIAGNÓSTICO WOMAN TRIP\\n\\n👤 PERFIL DISC:\\n${$json.output.perfil_disc || ''}\\n\\n💎 BANT\\nBudget: ${$json.output.bant_budget || ''}\\nAuthority: ${$json.output.bant_authority || ''}\\nNeed/Dor: ${$json.output.bant_need || ''}\\nTimeline: ${$json.output.bant_timeline || ''}\\n\\n🚫 ERROS DE CONVERSÃO:\\n${$json.output.erros_conversao || ''}\\n\\n✨ PRÓXIMA AÇÃO:\\n${$json.output.proxima_acao || ''}` }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-kommo.kommo",
+      "typeVersion": 1,
+      "position": [
+        900,
+        -220
+      ],
+      "id": "b0c3338c-4c62-46a9-966c-e039a43ce9d3",
+      "name": "Create new notes",
+      "credentials": {
+        "kommoOAuth2Api": {
+          "id": "1fdb8Ey8j2Gd5GfD",
+          "name": "Kommo WomanTrip"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $('AI Agent').item.json.output }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1130,
+        -220
+      ],
+      "id": "47322d63-af1f-4098-82f6-ba917c0a2811",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "coachpro-analysis-in",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -260,
+        220
+      ],
+      "id": "ed6db1b8-f7f2-4d5b-80e7-a2fe8a571f21",
+      "name": "Webhook CoachPro Analysis",
+      "webhookId": "coachpro-analysis-in-001"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $('Webhook CoachPro Analysis').first().json;\nconst body = req.body ?? req;\n\nconst leadIdRaw = body.lead_id ?? body.leadId ?? body.crm?.lead_id ?? body.crm?.leadId ?? body.session?.lead_id ?? body.session?.leadId;\nconst lead_id = Number(leadIdRaw);\nif (!lead_id || Number.isNaN(lead_id)) {\n  throw new Error('lead_id não informado no payload do CoachPro');\n}\n\nconst analysis = body.analysis ?? body.result ?? body.payload?.analysis ?? body.payload ?? {};\nconst heatmap = body.heatmap ?? body.payload?.heatmap ?? null;\n\nconst score = analysis.score ?? analysis.result?.score ?? null;\nconst strengths = analysis.strengths ?? analysis.result?.strengths ?? [];\nconst improvements = analysis.improvements ?? analysis.result?.improvements ?? [];\nconst coachingTips = analysis.coachingTips ?? analysis.result?.coachingTips ?? analysis.coaching_tips ?? '';\nconst nextAction = analysis.next_action ?? analysis.proxima_acao ?? '';\nconst summary = analysis.summary ?? analysis.resumo ?? '';\nconst analysisId = body.analysis_id ?? body.analysisId ?? analysis.id ?? `cp-${Date.now()}`;\nconst source = body.source ?? 'coachpro';\n\nconst lines = [];\nlines.push('🤖 COACH PRO - ANÁLISE AUTOMÁTICA');\nlines.push(`ID análise: ${analysisId}`);\nlines.push(`Origem: ${source}`);\nif (score !== null && score !== undefined) lines.push(`Score: ${score}`);\nif (summary) {\n  lines.push('');\n  lines.push('📌 Resumo');\n  lines.push(String(summary));\n}\nif (Array.isArray(strengths) && strengths.length) {\n  lines.push('');\n  lines.push('✅ Pontos fortes');\n  for (const s of strengths) lines.push(`- ${s}`);\n}\nif (Array.isArray(improvements) && improvements.length) {\n  lines.push('');\n  lines.push('⚠️ Melhorias');\n  for (const i of improvements) lines.push(`- ${i}`);\n}\nif (coachingTips) {\n  lines.push('');\n  lines.push('🎯 Coaching');\n  lines.push(String(coachingTips));\n}\nif (nextAction) {\n  lines.push('');\n  lines.push('🚀 Próxima ação');\n  lines.push(String(nextAction));\n}\nif (heatmap) {\n  lines.push('');\n  lines.push('🔥 Heatmap');\n  lines.push(typeof heatmap === 'string' ? heatmap : JSON.stringify(heatmap));\n}\n\nreturn [{\n  json: {\n    lead_id,\n    analysis_id: analysisId,\n    note_text: lines.join('\\n'),\n    raw_payload: body\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10,
+        220
+      ],
+      "id": "72ed1b5d-d57b-4df9-b67e-1c06ca0c4821",
+      "name": "Code Normalize CoachPro Analysis"
+    },
+    {
+      "parameters": {
+        "resource": "notes",
+        "operation": "createNotes",
+        "notes": {
+          "common": [
+            {
+              "entity_id": "={{ $json.lead_id }}",
+              "created_by": 14933292,
+              "text": "={{ $json.note_text }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-kommo.kommo",
+      "typeVersion": 1,
+      "position": [
+        300,
+        220
+      ],
+      "id": "fdf6ec8a-78cb-4d6f-b7c2-560f0306ab41",
+      "name": "Create note from CoachPro",
+      "credentials": {
+        "kommoOAuth2Api": {
+          "id": "1fdb8Ey8j2Gd5GfD",
+          "name": "Kommo WomanTrip"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, source: 'coachpro-analysis', lead_id: $('Code Normalize CoachPro Analysis').item.json.lead_id, analysis_id: $('Code Normalize CoachPro Analysis').item.json.analysis_id } }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        580,
+        220
+      ],
+      "id": "b57f1a4e-b4a0-43b2-8f3c-bb4be51e93d0",
+      "name": "Respond CoachPro Webhook"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Detalhe do lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detalhe do lead": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Structured Output Parser",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Create new notes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create new notes": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook CoachPro Analysis": {
+      "main": [
+        [
+          {
+            "node": "Code Normalize CoachPro Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code Normalize CoachPro Analysis": {
+      "main": [
+        [
+          {
+            "node": "Create note from CoachPro",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create note from CoachPro": {
+      "main": [
+        [
+          {
+            "node": "Respond CoachPro Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false,
+    "callerPolicy": "workflowsFromSameOwner"
+  }
+}
