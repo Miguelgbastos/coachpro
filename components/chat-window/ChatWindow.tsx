@@ -216,6 +216,32 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   }, [session?.id, session?.messages?.length]);
 
+  const createFallbackAnalysisEntry = (
+    promptUsed: string,
+    error?: unknown,
+  ): AnalysisEntry => {
+    const errorMessage =
+      error instanceof Error && error.message?.trim()
+        ? ` Motivo técnico: ${error.message.trim()}.`
+        : "";
+    return {
+      id: Date.now().toString(),
+      timestamp: new Date().toLocaleString("pt-BR"),
+      promptUsed,
+      result: {
+        score: 0,
+        strengths: [],
+        improvements: [
+          "Análise automática indisponível no momento (alta demanda ou instabilidade).",
+        ],
+        coachingTips:
+          "Análise do Coach Pro não pôde ser concluída agora por alta demanda. " +
+          "Tentaremos novamente na próxima execução. Esta nota foi enviada para confirmar o fluxo de integração com o Kommo." +
+          errorMessage,
+      },
+    };
+  };
+
   const handleAnalyze = async () => {
     if (!session) return;
     if (!canAnalyze) {
@@ -239,6 +265,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setSelectedHistoryId(newEntry.id);
       await onIncrementUsage?.();
     } catch (error) {
+      const fallbackEntry = createFallbackAnalysisEntry(
+        `${currentPrompt} (fallback por indisponibilidade)`,
+        error,
+      );
+      onSaveAnalysis(session.id, fallbackEntry, session);
+      setSelectedHistoryId(fallbackEntry.id);
       showErrorToUser(error, "Erro ao analisar conversa");
     } finally {
       setIsAnalyzing(false);
@@ -347,6 +379,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setSelectedHeatmapId(newHeatmapId);
       await onIncrementUsage?.();
     } catch (error) {
+      if (onSaveAnalysis) {
+        const fallbackEntry = createFallbackAnalysisEntry(
+          "Análise Heatmap Score (fallback por indisponibilidade)",
+          error,
+        );
+        onSaveAnalysis(session.id, fallbackEntry, session);
+        setSelectedHistoryId(fallbackEntry.id);
+      }
       showErrorToUser(error, "Erro ao gerar Heatmap Score");
     } finally {
       setIsAnalyzingHeatmap(false);
