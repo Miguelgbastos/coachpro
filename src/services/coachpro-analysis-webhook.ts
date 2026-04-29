@@ -1,9 +1,16 @@
 import type { AnalysisEntry, ChatSession, HeatmapAnalysis } from "@/types";
 
-const DEFAULT_COACHPRO_ANALYSIS_WEBHOOK_URL =
-  "https://n8n.srv937396.hstgr.cloud/webhook/coachpro-analysis-in";
+const BACKEND_PORT = 3000;
+const REQUEST_TIMEOUT_MS = 10000;
 
-const WEBHOOK_TIMEOUT_MS = 10000;
+const getApiBaseUrl = (): string => {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+  if (configured) return configured;
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    return `${window.location.protocol}//${window.location.hostname}:${BACKEND_PORT}`;
+  }
+  return `http://localhost:${BACKEND_PORT}`;
+};
 
 const parseKommoLeadId = (session: ChatSession): number | null => {
   if (!session.id.startsWith("kommo-")) return null;
@@ -22,26 +29,63 @@ type PublishAnalysisInput = {
   heatmap?: HeatmapAnalysis;
 };
 
-export const publishAnalysisToCoachProWebhook = async ({
+const buildKommoNoteText = ({
+  userEmail,
+  session,
+  analysis,
+  heatmap,
+}: Omit<PublishAnalysisInput, "userId">): string => {
+  const lines: string[] = [
+    "Coach Pro - Analise automatica",
+    `Contato: ${session.contactName || "Nao identificado"}`,
+    `Sessao: ${session.id}`,
+    `Gerado em: ${new Date().toLocaleString("pt-BR")}`,
+  ];
+
+  if (userEmail?.trim()) {
+    lines.push(`Usuario: ${userEmail.trim()}`);
+  }
+
+  if (analysis) {
+    lines.push(
+      "",
+      "Resumo da analise classica:",
+      `Nota geral: ${analysis.result?.score ?? "-"}`,
+      `Pontos fortes: ${(analysis.result?.strengths || []).join("; ") || "-"}`,
+      `Melhorias: ${(analysis.result?.improvements || []).join("; ") || "-"}`,
+      `Orientacao do coach: ${analysis.result?.coachingTips || "-"}`,
+    );
+  }
+
+  if (heatmap) {
+    lines.push(
+      "",
+      "Resumo da analise heatmap:",
+      `Nota final: ${heatmap.nota_final ?? "-"}`,
+      `Status: ${heatmap.performance_status || "-"}`,
+      `Estrutura: ${heatmap.analise?.estrutura?.nota ?? "-"}`,
+      `SPIN: ${heatmap.analise?.spiced?.nota ?? "-"}`,
+      `Solucao: ${heatmap.analise?.solucao?.nota ?? "-"}`,
+      `Objecoes: ${heatmap.analise?.objeções?.nota ?? "-"}`,
+      `Rapport: ${heatmap.analise?.rapport?.nota ?? "-"}`,
+    );
+  }
+
+  return lines.join("\n");
+};
+
+export const publishAnalysisToKommoNote = async ({
   userId,
   userEmail,
   session,
   analysis,
   heatmap,
 }: PublishAnalysisInput): Promise<void> => {
-  const url =
-    (
-      import.meta.env.VITE_COACHPRO_ANALYSIS_WEBHOOK_URL as
-        | string
-        | undefined
-    )?.trim() || DEFAULT_COACHPRO_ANALYSIS_WEBHOOK_URL;
-  if (!url) return;
-
   const leadId = parseKommoLeadId(session);
-  if (!leadId) {
-    // O endpoint no n8n cria nota no Kommo e depende de lead_id válido.
-    return;
-  }
+  if (!leadId) return;
+
+  const apiBase = getApiBaseUrl();
+  const noteText = buildKommoNoteText({ userEmail, session, analysis, heatmap });
   const payload = {
     source: "coachpro-app",
     generated_at: new Date().toISOString(),
@@ -49,9 +93,9 @@ export const publishAnalysisToCoachProWebhook = async ({
     workspace_id: userId || null,
     user_email: userEmail || null,
     lead_id: leadId,
+    note_text: noteText,
     session: {
       id: session.id,
-      channel: "kommo",
       contact_name: session.contactName || "",
       contact_jid: session.contactJid || "",
       last_message: session.lastMessage || "",
@@ -73,17 +117,20 @@ export const publishAnalysisToCoachProWebhook = async ({
   };
 
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT_MS);
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url, {
+    const response = await fetch(
+      `${apiBase}/api/kommo/leads/${encodeURIComponent(String(leadId))}/notes`,
+      {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       signal: controller.signal,
-    });
+      },
+    );
     if (!response.ok && import.meta.env.DEV) {
       console.warn(
-        "[coachpro-webhook] Falha ao publicar análise:",
+        "[coachpro-kommo] Falha ao publicar analise no Kommo:",
         response.status,
       );
     }

@@ -33,7 +33,7 @@ import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { buildKommoSessionsFromEvents } from "./src/utils/kommo-events";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
-import { publishAnalysisToCoachProWebhook } from "./src/services/coachpro-analysis-webhook";
+import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
 
 type AuthPage = "login" | "register" | "reset";
 
@@ -1901,14 +1901,14 @@ const App: React.FC = () => {
     }
 
     if (targetSession) {
-      void publishAnalysisToCoachProWebhook({
+      void publishAnalysisToKommoNote({
         userId: user?.id,
         userEmail: user?.email,
         session: targetSession,
         heatmap,
       }).catch((err) => {
         if (import.meta.env.DEV) {
-          console.warn("Falha ao enviar heatmap para webhook CoachPro:", err);
+          console.warn("Falha ao enviar heatmap para nota do Kommo:", err);
         }
       });
     }
@@ -1942,14 +1942,14 @@ const App: React.FC = () => {
       return;
     }
     if (targetSession) {
-      void publishAnalysisToCoachProWebhook({
+      void publishAnalysisToKommoNote({
         userId: user?.id,
         userEmail: user?.email,
         session: targetSession,
         analysis,
       }).catch((err) => {
         if (import.meta.env.DEV) {
-          console.warn("Falha ao enviar análise para webhook CoachPro:", err);
+          console.warn("Falha ao enviar analise para nota do Kommo:", err);
         }
       });
     }

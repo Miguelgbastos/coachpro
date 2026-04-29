@@ -15,6 +15,7 @@ import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
 import { supabaseAdmin } from "./supabase-admin.js";
+import { createKommoLeadNote } from "./kommo-api.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -71,6 +72,42 @@ app.post(
 );
 
 app.use(express.json());
+
+/**
+ * Cria nota no lead diretamente na API do Kommo.
+ * Usa credenciais de `server/.env` (KOMMO_BEARER_TOKEN + KOMMO_SUBDOMAIN/KOMMO_BASE_URL).
+ */
+app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
+  try {
+    const leadId = Number(String(req.params.leadId || "").trim());
+    if (!Number.isFinite(leadId) || leadId <= 0) {
+      return res.status(400).json({ error: "leadId invalido." });
+    }
+
+    const noteText = String(req.body?.note_text || "").trim();
+    if (!noteText) {
+      return res.status(400).json({ error: "note_text e obrigatorio." });
+    }
+
+    const result = await createKommoLeadNote({ leadId, noteText });
+    if (!result.ok) {
+      return res.status(result.status).json({
+        error: "Falha ao criar nota no Kommo.",
+        details: result.data,
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      lead_id: leadId,
+      kommo: result.data,
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      error: error?.message || "Erro inesperado ao enviar nota para o Kommo.",
+    });
+  }
+});
 
 /**
  * Webhook Kommo/CRM (sem auth JWT).
