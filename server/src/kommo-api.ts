@@ -26,6 +26,14 @@ export const getKommoConfig = (): {
   const bearerToken = normalizeBearerToken(process.env.KOMMO_BEARER_TOKEN);
   if (!bearerToken) return null;
 
+  const subdomain = (process.env.KOMMO_SUBDOMAIN || "").trim();
+  if (subdomain) {
+    return {
+      baseUrl: `https://${subdomain}.kommo.com`,
+      bearerToken,
+    };
+  }
+
   const baseFromEnv = (process.env.KOMMO_BASE_URL || "").trim();
   if (baseFromEnv) {
     return {
@@ -33,14 +41,7 @@ export const getKommoConfig = (): {
       bearerToken,
     };
   }
-
-  const subdomain = (process.env.KOMMO_SUBDOMAIN || "").trim();
-  if (!subdomain) return null;
-
-  return {
-    baseUrl: `https://${subdomain}.kommo.com`,
-    bearerToken,
-  };
+  return null;
 };
 
 export const createKommoLeadNote = async ({
@@ -69,6 +70,12 @@ export const createKommoLeadNote = async ({
       data = raw ? JSON.parse(raw) : null;
     } catch {
       data = raw || null;
+    }
+    if (data === null) {
+      data = {
+        status: response.status,
+        statusText: response.statusText,
+      };
     }
     return {
       ok: response.ok,
