@@ -4,6 +4,13 @@ type KommoNotePayload = {
   params: {
     text: string;
   };
+  request_id?: string;
+};
+
+type KommoCallResult = {
+  ok: boolean;
+  status: number;
+  data: unknown;
 };
 
 const normalizeBearerToken = (raw: string | undefined): string | null => {
@@ -42,11 +49,7 @@ export const createKommoLeadNote = async ({
 }: {
   leadId: number;
   noteText: string;
-}): Promise<{
-  ok: boolean;
-  status: number;
-  data: unknown;
-}> => {
+}): Promise<KommoCallResult> => {
   const config = getKommoConfig();
   if (!config) {
     return {
@@ -59,11 +62,48 @@ export const createKommoLeadNote = async ({
     };
   }
 
+  const parseResponse = async (response: Response): Promise<KommoCallResult> => {
+    const raw = await response.text();
+    let data: unknown = raw || null;
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch {
+      data = raw || null;
+    }
+    return {
+      ok: response.ok,
+      status: response.status,
+      data,
+    };
+  };
+
+  // 1) Validar que o lead existe e é acessível para este token.
+  const leadResponse = await fetch(`${config.baseUrl}/api/v4/leads/${leadId}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${config.bearerToken}`,
+      Accept: "application/json, application/hal+json",
+    },
+  });
+  if (!leadResponse.ok) {
+    const parsed = await parseResponse(leadResponse);
+    return {
+      ok: false,
+      status: parsed.status,
+      data: {
+        step: "fetch_lead",
+        lead_id: leadId,
+        details: parsed.data,
+      },
+    };
+  }
+
   const body: KommoNotePayload[] = [
     {
       entity_id: leadId,
       note_type: "common",
       params: { text: noteText },
+      request_id: `coachpro-${leadId}-${Date.now()}`,
     },
   ];
 
@@ -77,17 +117,17 @@ export const createKommoLeadNote = async ({
     body: JSON.stringify(body),
   });
 
-  const raw = await response.text();
-  let data: unknown = raw;
-  try {
-    data = raw ? JSON.parse(raw) : null;
-  } catch {
-    data = raw;
+  const parsed = await parseResponse(response);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      status: parsed.status,
+      data: {
+        step: "create_note",
+        lead_id: leadId,
+        details: parsed.data,
+      },
+    };
   }
-
-  return {
-    ok: response.ok,
-    status: response.status,
-    data,
-  };
+  return parsed;
 };

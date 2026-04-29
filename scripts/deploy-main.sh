@@ -41,7 +41,7 @@ echo "==> Publicando frontend em $DOC_ROOT"
 rsync -av --delete dist/ "$DOC_ROOT/"
 
 echo "==> Reiniciando backend ($PM2_APP)"
-pm2 restart "$PM2_APP"
+pm2 restart "$PM2_APP" --update-env
 
 DEPLOYED_SHA="$(git rev-parse HEAD)"
 echo "==> Deploy concluído no commit: $DEPLOYED_SHA"

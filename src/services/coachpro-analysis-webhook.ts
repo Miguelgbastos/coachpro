@@ -13,12 +13,21 @@ const getApiBaseUrl = (): string => {
 };
 
 const parseKommoLeadId = (session: ChatSession): number | null => {
-  if (!session.id.startsWith("kommo-")) return null;
-  const raw = session.id.slice("kommo-".length).trim();
-  const match = raw.match(/\d+/);
-  if (!match) return null;
-  const parsed = Number(match[0]);
-  return Number.isFinite(parsed) ? parsed : null;
+  const candidates = [
+    session.id?.startsWith("kommo-") ? session.id.slice("kommo-".length) : "",
+    session.id || "",
+    session.contactJid || "",
+    session.contactName || "",
+    session.lastMessage || "",
+  ].map((value) => String(value || "").trim());
+
+  for (const raw of candidates) {
+    const match = raw.match(/\d{5,}/);
+    if (!match) continue;
+    const parsed = Number(match[0]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
 };
 
 type PublishAnalysisInput = {
