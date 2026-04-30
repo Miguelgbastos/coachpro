@@ -97,7 +97,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
   const totalMonthly = channels * 99 + analysesPerMonth * 1;
   const canAddChannel = plan ? connectionsCount < plan.channelsLimit : false;
   const canAnalyzeMore = plan
-    ? plan.analysesUsedThisMonth < plan.analysesPerMonth
+    ? plan.currentUsages > 0
     : false;
 
   return (
@@ -135,6 +135,9 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
                 </h2>
                 <p className="text-sm text-slate-500">
                   {plan?.analysesUsedThisMonth ?? 0} de {plan?.analysesPerMonth ?? 0}
+                </p>
+                <p className="text-sm text-slate-500">
+                  Disponíveis agora: {plan?.currentUsages ?? 0}
                 </p>
               </div>
             </div>

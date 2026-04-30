@@ -313,6 +313,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       <p className="text-xs text-slate-500 mt-0.5">
                         {plan.analysesUsedThisMonth} de {plan.analysesPerMonth}{" "}
                         análises usadas este mês
+                        {" · "}
+                        {plan.currentUsages} disponíveis
                         {plan.periodEnd && (
                           <>
                             {" "}

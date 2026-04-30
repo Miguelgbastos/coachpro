@@ -193,6 +193,8 @@ export async function upsertUserPlanFromSubscription(
       user_id: userId,
       channels_limit: channelsLimit,
       analyses_per_month: analysesPerMonth,
+      current_usages: analysesPerMonth,
+      analyses_used_this_month: 0,
       period_start: periodStart.toISOString().split("T")[0],
       period_end: periodEnd.toISOString().split("T")[0],
       status: "active",
@@ -281,6 +283,8 @@ export async function extendUserPlanPeriod(userId: string): Promise<void> {
   const newEnd = new Date(currentEnd.getFullYear(), currentEnd.getMonth() + 2, 0);
 
   await (supabaseAdmin.from("user_plans") as any).update({
+    analyses_used_this_month: 0,
+    current_usages: planTyped.analyses_per_month,
     period_end: newEnd.toISOString().split("T")[0],
     updated_at: new Date().toISOString(),
   }).eq("user_id", userId);

@@ -11,6 +11,7 @@ type PlanUsageResult = {
   channelsLimit: number;
   analysesPerMonth: number;
   analysesUsedThisMonth: number;
+  currentUsages: number;
   periodEnd: string | null;
   hasPlan: boolean;
 };
@@ -34,12 +35,6 @@ const db = (): any => {
   return supabaseAdmin;
 };
 
-const toMonthDate = (date = new Date()): string => {
-  const y = date.getUTCFullYear();
-  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
-  return `${y}-${m}-01`;
-};
-
 const normalizeSource = (source?: string): UsageSource => {
   const value = String(source || "").trim();
   if (
@@ -59,38 +54,45 @@ const isUuid = (value: unknown): value is string =>
     value,
   );
 
-const getCurrentUsageCount = async (userId: string): Promise<number> => {
-  const periodMonth = toMonthDate();
-  const { data, error } = await db()
-    .from("usage")
-    .select("leads_audited")
-    .eq("user_id", userId)
-    .eq("period_month", periodMonth)
-    .limit(1)
-    .maybeSingle();
-
-  if (error) throw error;
-  return Number(data?.leads_audited || 0);
+const normalizeNumber = (value: unknown): number => {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n)) return 0;
+  return n;
 };
 
-const syncUserPlanUsageCounter = async (
+const normalizeInt = (value: unknown): number => {
+  const n = Math.floor(normalizeNumber(value));
+  return n < 0 ? 0 : n;
+};
+
+const initializeCurrentUsagesIfNeeded = async (
   userId: string,
+  analysesPerMonth: number,
   analysesUsedThisMonth: number,
-): Promise<void> => {
-  await db()
+  currentUsagesRaw: unknown,
+): Promise<number> => {
+  if (currentUsagesRaw !== null && currentUsagesRaw !== undefined) {
+    return normalizeInt(currentUsagesRaw);
+  }
+
+  const fallback = Math.max(analysesPerMonth - analysesUsedThisMonth, 0);
+  const { error } = await db()
     .from("user_plans")
     .update({
-      analyses_used_this_month: analysesUsedThisMonth,
+      current_usages: fallback,
       updated_at: new Date().toISOString(),
     })
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .is("current_usages", null);
+  if (error) throw error;
+  return fallback;
 };
 
 export const getPlanAndUsage = async (userId: string): Promise<PlanUsageResult> => {
   const { data, error } = await db()
     .from("user_plans")
     .select(
-      "channels_limit, analyses_per_month, analyses_used_this_month, period_end, status",
+      "channels_limit, analyses_per_month, analyses_used_this_month, current_usages, period_end, status",
     )
     .eq("user_id", userId)
     .limit(1)
@@ -102,25 +104,28 @@ export const getPlanAndUsage = async (userId: string): Promise<PlanUsageResult> 
       channelsLimit: 0,
       analysesPerMonth: 0,
       analysesUsedThisMonth: 0,
+      currentUsages: 0,
       periodEnd: null,
       hasPlan: false,
     };
   }
 
-  const channelsLimit = Number(data.channels_limit || 0);
-  const analysesPerMonth = Number(data.analyses_per_month || 0);
+  const channelsLimit = normalizeInt(data.channels_limit);
+  const analysesPerMonth = normalizeInt(data.analyses_per_month);
+  const analysesUsedThisMonth = normalizeInt(data.analyses_used_this_month);
+  const currentUsages = await initializeCurrentUsagesIfNeeded(
+    userId,
+    analysesPerMonth,
+    analysesUsedThisMonth,
+    data.current_usages,
+  );
   const active = !data.status || String(data.status) === "active";
-
-  const usageCount = await getCurrentUsageCount(userId);
-  const planCounter = Number(data.analyses_used_this_month || 0);
-  if (usageCount !== planCounter) {
-    await syncUserPlanUsageCounter(userId, usageCount);
-  }
 
   return {
     channelsLimit,
     analysesPerMonth,
-    analysesUsedThisMonth: usageCount,
+    analysesUsedThisMonth,
+    currentUsages,
     periodEnd: (data.period_end as string | null) ?? null,
     hasPlan: active && channelsLimit > 0 && analysesPerMonth > 0,
   };
@@ -149,63 +154,63 @@ const insertUsageEvent = async (input: IncrementUsageInput): Promise<boolean> =>
   throw error;
 };
 
-const incrementUsageAggregate = async (userId: string): Promise<number> => {
-  const periodMonth = toMonthDate();
-  const table = db().from("usage");
-
-  const { data: existing, error: selectError } = await table
-    .select("id, leads_audited")
-    .eq("user_id", userId)
-    .eq("period_month", periodMonth)
-    .limit(1)
-    .maybeSingle();
-
-  if (selectError) throw selectError;
-
-  if (!existing?.id) {
-    const { error: insertError } = await table.insert({
-      user_id: userId,
-      period_month: periodMonth,
-      leads_audited: 1,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    });
-
-    if (!insertError) return 1;
-    if (String(insertError.code) !== "23505") throw insertError;
-  }
-
-  const latest = await table
-    .select("id, leads_audited")
-    .eq("user_id", userId)
-    .eq("period_month", periodMonth)
-    .limit(1)
-    .maybeSingle();
-
-  if (latest.error) throw latest.error;
-  if (!latest.data?.id) throw new Error("Não foi possível encontrar linha de usage.");
-
-  const nextCount = Number(latest.data.leads_audited || 0) + 1;
-  const { error: updateError } = await table
-    .update({
-      leads_audited: nextCount,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", latest.data.id);
-
-  if (updateError) throw updateError;
-  return nextCount;
-};
-
 export const incrementAnalysisUsage = async (
   input: IncrementUsageInput,
 ): Promise<number> => {
   const created = await insertUsageEvent(input);
   if (!created) {
-    return getCurrentUsageCount(input.userId);
+    const summary = await getPlanAndUsage(input.userId);
+    return summary.analysesUsedThisMonth;
   }
 
-  const usageCount = await incrementUsageAggregate(input.userId);
-  await syncUserPlanUsageCounter(input.userId, usageCount);
-  return usageCount;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const { data: row, error } = await db()
+      .from("user_plans")
+      .select("analyses_used_this_month, analyses_per_month, current_usages")
+      .eq("user_id", input.userId)
+      .limit(1)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!row) throw new Error("Plano do usuário não encontrado.");
+
+    const analysesPerMonth = normalizeInt(row.analyses_per_month);
+    const currentUsages = await initializeCurrentUsagesIfNeeded(
+      input.userId,
+      analysesPerMonth,
+      normalizeInt(row.analyses_used_this_month),
+      row.current_usages,
+    );
+
+    if (currentUsages <= 0) {
+      throw new Error("Limite de análises atingido.");
+    }
+
+    const nextUsed = normalizeInt(row.analyses_used_this_month) + 1;
+    const nextCurrent = currentUsages - 1;
+
+    const update = await db()
+      .from("user_plans")
+      .update({
+        analyses_used_this_month: nextUsed,
+        current_usages: nextCurrent,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("user_id", input.userId)
+      .eq("current_usages", currentUsages)
+      .eq("analyses_used_this_month", normalizeInt(row.analyses_used_this_month))
+      .select("analyses_used_this_month")
+      .limit(1)
+      .maybeSingle();
+
+    if (!update.error && update.data) {
+      return normalizeInt(update.data.analyses_used_this_month);
+    }
+
+    if (update.error && String(update.error.code) !== "PGRST116") {
+      throw update.error;
+    }
+  }
+
+  throw new Error("Não foi possível contabilizar análise por concorrência.");
 };

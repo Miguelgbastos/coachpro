@@ -263,6 +263,7 @@ router.get("/me/plan", requireAuth, async (req: AuthenticatedRequest, res: Respo
       channelsLimit: summary.channelsLimit,
       analysesPerMonth: summary.analysesPerMonth,
       analysesUsedThisMonth: summary.analysesUsedThisMonth,
+      currentUsages: summary.currentUsages,
       periodEnd: summary.periodEnd,
       hasPlan: summary.hasPlan,
     });
@@ -299,7 +300,11 @@ router.post(
             : undefined,
       });
 
-      res.json({ analysesUsedThisMonth });
+      const summary = await getPlanAndUsage(userId);
+      res.json({
+        analysesUsedThisMonth,
+        currentUsages: summary.currentUsages,
+      });
     } catch (err: any) {
       console.error("Erro ao incrementar uso:", err);
       res.status(500).json({ error: "Erro ao registrar uso" });

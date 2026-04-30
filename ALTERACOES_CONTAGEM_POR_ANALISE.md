@@ -1,21 +1,20 @@
 # Alterações — Contagem por análise (CoachPro)
 
-Este documento descreve as alterações aplicadas no repositório para que o consumo do plano seja **por análise executada** (e não por lead auditado), com trilha auditável via `usage_events`.
+Este documento descreve as alterações aplicadas no repositório para que o consumo do plano seja **por análise executada** (e não por lead auditado), usando o saldo direto em `user_plans.current_usages`.
 
 ## Objetivo
 
 - **1 análise executada = 1 crédito consumido**
 - Consumo contabiliza tanto análises feitas pelo **app** quanto pelo **Kommo** (quando o endpoint recebe `user_id/workspace_id`).
-- Persistir histórico de consumo em **eventos** e manter um **agregado mensal** para leitura rápida.
+- Persistir histórico de consumo em **eventos** e fazer a contabilização oficial diretamente em `user_plans`.
 
 ## Estrutura de dados (Supabase)
 
 - **`public.user_plans`**
   - `channels_limit`
   - `analyses_per_month`
-  - `analyses_used_this_month` (contador espelho para UI/plan)
-- **`public.usage`**
-  - agrega o consumo mensal por utilizador: `leads_audited` (neste schema, funciona como **contador de análises** no mês)
+  - `analyses_used_this_month`
+  - `current_usages` (**saldo disponível**; decrementa 1 por análise)
 - **`public.usage_events`**
   - trilha auditável: 1 linha por análise cobrada
   - inclui `source`, `occurred_at`, `idempotency_key` e `metadata`
@@ -26,12 +25,12 @@ Este documento descreve as alterações aplicadas no repositório para que o con
 
 - `getPlanAndUsage(userId)`
   - lê `user_plans`
-  - lê consumo atual do mês em `usage`
-  - **sincroniza** `user_plans.analyses_used_this_month` com `usage.leads_audited` quando divergirem
+  - inicializa `current_usages` quando nulo
+  - retorna `currentUsages` para o frontend
 - `incrementAnalysisUsage({ userId, source, idempotencyKey, metadata, ... })`
   - registra evento em `usage_events`
-  - incrementa agregado mensal em `usage` (com tolerância a corrida via unique `(user_id, period_month)`)
-  - atualiza `user_plans.analyses_used_this_month`
+  - decrementa `user_plans.current_usages` em 1 (controle otimista para concorrência)
+  - incrementa `user_plans.analyses_used_this_month`
 
 ### Rotas atualizadas: `server/src/subscription-routes.ts`
 
@@ -40,6 +39,7 @@ Este documento descreve as alterações aplicadas no repositório para que o con
     - `channelsLimit`
     - `analysesPerMonth`
     - `analysesUsedThisMonth`
+    - `currentUsages`
     - `periodEnd`
     - `hasPlan`
 - `POST /api/usage/increment`
@@ -70,10 +70,11 @@ Este documento descreve as alterações aplicadas no repositório para que o con
   - `UserPlan` agora usa:
     - `analysesPerMonth`
     - `analysesUsedThisMonth`
+    - `currentUsages`
   - `incrementAnalysisUsage(params)` (antes `incrementLeadUsage`)
 
 - `src/hooks/usePlan.ts`
-  - `canAnalyze` agora compara `analysesUsedThisMonth < analysesPerMonth`
+  - `canAnalyze` agora compara `currentUsages > 0`
 
 ### Consumo por ação
 

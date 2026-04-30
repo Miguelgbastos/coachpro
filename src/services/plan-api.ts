@@ -6,6 +6,7 @@ export interface UserPlan {
   channelsLimit: number;
   analysesPerMonth: number;
   analysesUsedThisMonth: number;
+  currentUsages: number;
   periodEnd: string | null;
   hasPlan: boolean;
 }
@@ -35,6 +36,13 @@ export async function fetchPlan(): Promise<UserPlan | null> {
       channelsLimit: data.channelsLimit ?? 0,
       analysesPerMonth: data.analysesPerMonth ?? 0,
       analysesUsedThisMonth: data.analysesUsedThisMonth ?? 0,
+      currentUsages:
+        data.currentUsages ??
+        Math.max(
+          Number(data.analysesPerMonth ?? 0) -
+            Number(data.analysesUsedThisMonth ?? 0),
+          0,
+        ),
       periodEnd: data.periodEnd ?? null,
       hasPlan: data.hasPlan ?? false,
     };

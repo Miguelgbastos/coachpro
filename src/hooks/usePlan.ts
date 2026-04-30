@@ -6,6 +6,7 @@ const DEV_SKIP_PLAN_MOCK: UserPlan = {
   channelsLimit: 5,
   analysesPerMonth: 1000,
   analysesUsedThisMonth: 0,
+  currentUsages: 1000,
   periodEnd: null,
 };
 
@@ -43,7 +44,7 @@ export function usePlan(userId: string | undefined) {
   }, [refresh]);
 
   const canAnalyze = plan
-    ? plan.hasPlan && plan.analysesUsedThisMonth < plan.analysesPerMonth
+    ? plan.hasPlan && plan.currentUsages > 0
     : false;
 
   const canAddChannel = plan
