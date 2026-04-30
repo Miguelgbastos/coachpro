@@ -28,7 +28,11 @@ import { CreditsPage } from "./pages/credits/CreditsPage";
 import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { KanbanBoard } from "./components/kanban/KanbanBoard";
-import { createCheckout, claimPendingSubscription, incrementLeadUsage } from "./src/services/plan-api";
+import {
+  createCheckout,
+  claimPendingSubscription,
+  incrementAnalysisUsage,
+} from "./src/services/plan-api";
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { buildKommoSessionsFromEvents } from "./src/utils/kommo-events";
 import { publishNotice } from "./src/utils/notice-bus";
@@ -399,16 +403,24 @@ const App: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
     const checkout = params.get("checkout");
     const channelsParam = params.get("channels");
-    const leadsParam = params.get("leads");
-    if (checkout !== "1" || !channelsParam || !leadsParam) return;
+    const analysesParam = params.get("analyses") || params.get("leads");
+    if (checkout !== "1" || !channelsParam || !analysesParam) return;
 
     const channels = parseInt(channelsParam, 10);
-    const leads = parseInt(leadsParam, 10);
-    if (isNaN(channels) || isNaN(leads) || channels < 1 || channels > 10 || leads < 50 || leads > 1000) return;
+    const analysesPerMonth = parseInt(analysesParam, 10);
+    if (
+      isNaN(channels) ||
+      isNaN(analysesPerMonth) ||
+      channels < 1 ||
+      channels > 10 ||
+      analysesPerMonth < 50 ||
+      analysesPerMonth > 1000
+    )
+      return;
 
     const run = async () => {
       try {
-        const result = await createCheckout(channels, leads);
+        const result = await createCheckout(channels, analysesPerMonth);
         if (result?.initPoint) {
           window.history.replaceState({}, "", window.location.pathname);
           window.location.href = result.initPoint;
@@ -2452,8 +2464,8 @@ const App: React.FC = () => {
           instanceCriteria={instanceCriteria}
           plan={plan}
           canAnalyze={canAnalyze}
-          onIncrementUsage={async () => {
-            await incrementLeadUsage();
+          onIncrementUsage={async (params) => {
+            await incrementAnalysisUsage(params);
             refreshPlan();
           }}
           onFetchHistory={async (instanceId) => {

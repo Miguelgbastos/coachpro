@@ -33,8 +33,8 @@ Foi implementado um bypass **apenas em modo desenvolvimento** para pular a tela 
    - Verificação no início do hook: se `import.meta.env.DEV` é `true` **e** `VITE_DEV_SKIP_PLAN_CHECK === 'true'`, o hook **não chama** a API `/api/me/plan` e retorna um plano mock com:
      - `hasPlan: true`
      - `channelsLimit: 5`
-     - `leadsPerMonth: 1000`
-     - `leadsAuditedThisMonth: 0`
+    - `analysesPerMonth: 1000`
+    - `analysesUsedThisMonth: 0`
      - `periodEnd: null`
    - Com isso, a condição em `App.tsx` que exibe o paywall (`plan && !plan.hasPlan`) fica falsa e o usuário acessa a tela principal (conexões, conversas, etc.).
 

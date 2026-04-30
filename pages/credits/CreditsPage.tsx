@@ -26,16 +26,19 @@ const IconLoader = () => (
 );
 
 /** Alinhado com POST /api/checkout/create (subscription-routes): 50–1000 */
-const CHECKOUT_LEADS_MIN = 50;
-const CHECKOUT_LEADS_MAX = 1000;
+const CHECKOUT_ANALYSES_MIN = 50;
+const CHECKOUT_ANALYSES_MAX = 1000;
 const CHECKOUT_CHANNELS_MIN = 1;
 const CHECKOUT_CHANNELS_MAX = 10;
 
 const clampChannels = (n: number) =>
   Math.min(CHECKOUT_CHANNELS_MAX, Math.max(CHECKOUT_CHANNELS_MIN, Math.round(n)));
-const clampLeadsForCheckout = (n: number) => {
+const clampAnalysesForCheckout = (n: number) => {
   const stepped = Math.round(n / 50) * 50;
-  return Math.min(CHECKOUT_LEADS_MAX, Math.max(CHECKOUT_LEADS_MIN, stepped));
+  return Math.min(
+    CHECKOUT_ANALYSES_MAX,
+    Math.max(CHECKOUT_ANALYSES_MIN, stepped),
+  );
 };
 
 interface CreditsPageProps {
@@ -55,24 +58,26 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
   const [channels, setChannels] = useState(() =>
     clampChannels(plan?.channelsLimit || 3),
   );
-  const [leadsPerMonth, setLeadsPerMonth] = useState(() =>
-    clampLeadsForCheckout(plan?.leadsPerMonth || 200),
+  const [analysesPerMonth, setAnalysesPerMonth] = useState(() =>
+    clampAnalysesForCheckout(plan?.analysesPerMonth || 200),
   );
 
-  // Plano pode carregar depois (ex.: leads_per_month=20000 no DB) — nunca enviar fora do limite da API
+  // Plano pode carregar depois; nunca enviar fora do limite da API
   React.useEffect(() => {
     if (!plan) return;
     setChannels((c) => clampChannels(plan.channelsLimit || c));
-    setLeadsPerMonth((l) => clampLeadsForCheckout(plan.leadsPerMonth || l));
-  }, [plan?.channelsLimit, plan?.leadsPerMonth]);
+    setAnalysesPerMonth((l) =>
+      clampAnalysesForCheckout(plan.analysesPerMonth || l),
+    );
+  }, [plan?.channelsLimit, plan?.analysesPerMonth]);
 
   const handleBuyMore = async () => {
     setLoading(true);
     try {
-      console.log("[v0] Iniciando checkout com:", { channels, leadsPerMonth });
+      console.log("[v0] Iniciando checkout com:", { channels, analysesPerMonth });
       const result = await createCheckout(
         clampChannels(channels),
-        clampLeadsForCheckout(leadsPerMonth),
+        clampAnalysesForCheckout(analysesPerMonth),
       );
       console.log("[v0] Resultado checkout:", result);
       if (result?.initPoint) {
@@ -89,10 +94,10 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
     }
   };
 
-  const totalMonthly = channels * 99 + leadsPerMonth * 1;
+  const totalMonthly = channels * 99 + analysesPerMonth * 1;
   const canAddChannel = plan ? connectionsCount < plan.channelsLimit : false;
   const canAnalyzeMore = plan
-    ? plan.leadsAuditedThisMonth < plan.leadsPerMonth
+    ? plan.analysesUsedThisMonth < plan.analysesPerMonth
     : false;
 
   return (
@@ -125,9 +130,11 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
                 <IconBarChart />
               </div>
               <div>
-                <h2 className="font-semibold text-slate-800">Leads auditados este mês</h2>
+                <h2 className="font-semibold text-slate-800">
+                  Análises usadas este mês
+                </h2>
                 <p className="text-sm text-slate-500">
-                  {plan?.leadsAuditedThisMonth ?? 0} de {plan?.leadsPerMonth ?? 0}
+                  {plan?.analysesUsedThisMonth ?? 0} de {plan?.analysesPerMonth ?? 0}
                 </p>
               </div>
             </div>
@@ -143,7 +150,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 mb-6">
             <p className="text-amber-800 font-medium mb-2">Você ainda não tem um plano ativo.</p>
             <p className="text-amber-700 text-sm mb-4">
-              Escolha quantos canais e leads deseja e assine para começar a usar o Coach Pro.
+              Escolha quantos canais e análises deseja e assine para começar a usar o Coach Pro.
             </p>
             <button
               type="button"
@@ -180,18 +187,20 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
 
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-2">
-                Leads por mês
+                Análises por mês
               </label>
               <input
                 type="range"
                 min="50"
                 max="1000"
                 step="50"
-                value={leadsPerMonth}
-                onChange={(e) => setLeadsPerMonth(Number(e.target.value))}
+                value={analysesPerMonth}
+                onChange={(e) => setAnalysesPerMonth(Number(e.target.value))}
                 className="w-full h-2 bg-amber-200 rounded-lg accent-amber-500"
               />
-              <p className="text-sm text-slate-600 mt-1">{leadsPerMonth} leads × R$1 = R${leadsPerMonth}/mês</p>
+              <p className="text-sm text-slate-600 mt-1">
+                {analysesPerMonth} análises × R$1 = R${analysesPerMonth}/mês
+              </p>
             </div>
           </div>
 

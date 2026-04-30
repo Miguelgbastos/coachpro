@@ -20,6 +20,7 @@ import {
   analyzeKommoWidgetPayload,
   buildKommoWidgetNoteText,
 } from "./kommo-widget-analysis-service.js";
+import { incrementAnalysisUsage } from "./usage-service.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -118,6 +119,34 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
 
     const noteResult = await createKommoLeadNote({ leadId, noteText });
 
+    const widgetUserId = String(
+      req.body?.user_id ?? req.body?.workspace_id ?? "",
+    ).trim();
+    let analysesUsedThisMonth: number | null = null;
+    let usageTrackingError: string | null = null;
+
+    if (widgetUserId) {
+      try {
+        analysesUsedThisMonth = await incrementAnalysisUsage({
+          userId: widgetUserId,
+          source: "kommo_widget",
+          instanceId: "kommo",
+          idempotencyKey: String(
+            req.body?.idempotency_key ||
+              `kommo_widget:${widgetUserId}:${leadId}:${new Date().toISOString()}`,
+          ),
+          metadata: {
+            route: "/api/kommo/widget/analyze",
+            kommo_lead_id: leadId,
+            fallback_used: analysis.usedFallback,
+          },
+        });
+      } catch (err: unknown) {
+        usageTrackingError =
+          err instanceof Error ? err.message : "Erro ao contabilizar análise.";
+      }
+    }
+
     return res.status(200).json({
       output: analysis.output,
       lead_id: leadId,
@@ -125,6 +154,8 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       note_details: noteResult.data,
       fallback_used: analysis.usedFallback,
       fallback_reason: analysis.fallbackReason ?? null,
+      analyses_used_this_month: analysesUsedThisMonth,
+      usage_tracking_error: usageTrackingError,
     });
   } catch (error: any) {
     return res.status(500).json({

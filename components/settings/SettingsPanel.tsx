@@ -307,11 +307,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   ) : plan?.hasPlan ? (
                     <>
                       <p className="font-bold text-slate-800 text-base">
-                        {plan.channelsLimit} canal(is) · {plan.leadsPerMonth}{" "}
-                        leads/mês
+                        {plan.channelsLimit} canal(is) · {plan.analysesPerMonth}{" "}
+                        análises/mês
                       </p>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        {plan.leadsAuditedThisMonth} de {plan.leadsPerMonth}{" "}
+                        {plan.analysesUsedThisMonth} de {plan.analysesPerMonth}{" "}
                         análises usadas este mês
                         {plan.periodEnd && (
                           <>

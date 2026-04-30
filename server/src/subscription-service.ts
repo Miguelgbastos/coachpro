@@ -20,19 +20,19 @@ const getStripe = (): Stripe => {
 };
 
 const CHANNEL_PRICE = 99;
-const LEAD_PRICE = 1;
+const ANALYSIS_PRICE = 1;
 
 export interface CreateSubscriptionParams {
   userId: string;
   userEmail: string;
   channels: number;
-  leadsPerMonth: number;
+  analysesPerMonth: number;
 }
 
 export interface CreateSubscriptionGuestParams {
   email: string;
   channels: number;
-  leadsPerMonth: number;
+  analysesPerMonth: number;
   /** Legado Mercado Pago — ignorado; o pagamento é no Stripe Checkout. */
   cardTokenId?: string;
 }
@@ -44,19 +44,22 @@ export interface CreateSubscriptionResult {
   status?: string;
 }
 
-function monthlyTotalBRL(channels: number, leadsPerMonth: number): number {
-  return channels * CHANNEL_PRICE + leadsPerMonth * LEAD_PRICE;
+function monthlyTotalBRL(channels: number, analysesPerMonth: number): number {
+  return channels * CHANNEL_PRICE + analysesPerMonth * ANALYSIS_PRICE;
 }
 
 async function createStripeSubscriptionSession(params: {
   externalRef: string;
   customerEmail: string;
   channels: number;
-  leadsPerMonth: number;
+  analysesPerMonth: number;
   clientReferenceId?: string;
 }): Promise<{ url: string; sessionId: string }> {
   const stripe = getStripe();
-  const totalAmount = monthlyTotalBRL(params.channels, params.leadsPerMonth);
+  const totalAmount = monthlyTotalBRL(
+    params.channels,
+    params.analysesPerMonth,
+  );
   if (totalAmount < 1) {
     throw new Error("Valor mínimo de assinatura é R$1");
   }
@@ -68,14 +71,14 @@ async function createStripeSubscriptionSession(params: {
     metadata: {
       external_ref: params.externalRef,
       channels: String(params.channels),
-      leads_per_month: String(params.leadsPerMonth),
+      analyses_per_month: String(params.analysesPerMonth),
     },
     line_items: [
       {
         price_data: {
           currency: "brl",
           product_data: {
-            name: `Coach Pro — ${params.channels} canal(is), ${params.leadsPerMonth} leads/mês`,
+            name: `Coach Pro — ${params.channels} canal(is), ${params.analysesPerMonth} análises/mês`,
           },
           unit_amount: Math.round(totalAmount * 100),
           recurring: { interval: "month" },
@@ -89,7 +92,7 @@ async function createStripeSubscriptionSession(params: {
       metadata: {
         external_ref: params.externalRef,
         channels: String(params.channels),
-        leads_per_month: String(params.leadsPerMonth),
+        analyses_per_month: String(params.analysesPerMonth),
       },
     },
   });
@@ -107,12 +110,12 @@ async function createStripeSubscriptionSession(params: {
 export async function createSubscription(
   params: CreateSubscriptionParams
 ): Promise<CreateSubscriptionResult> {
-  const externalRef = `${params.userId}|${params.channels}|${params.leadsPerMonth}`;
+  const externalRef = `${params.userId}|${params.channels}|${params.analysesPerMonth}`;
   const { url, sessionId } = await createStripeSubscriptionSession({
     externalRef,
     customerEmail: params.userEmail,
     channels: params.channels,
-    leadsPerMonth: params.leadsPerMonth,
+    analysesPerMonth: params.analysesPerMonth,
     clientReferenceId: params.userId,
   });
 
@@ -132,12 +135,12 @@ export async function createSubscriptionGuest(
   params: CreateSubscriptionGuestParams
 ): Promise<CreateSubscriptionResult> {
   const email = params.email.toLowerCase().trim();
-  const externalRef = `pending|${email}|${params.channels}|${params.leadsPerMonth}`;
+  const externalRef = `pending|${email}|${params.channels}|${params.analysesPerMonth}`;
   const { url, sessionId } = await createStripeSubscriptionSession({
     externalRef,
     customerEmail: email,
     channels: params.channels,
-    leadsPerMonth: params.leadsPerMonth,
+    analysesPerMonth: params.analysesPerMonth,
   });
 
   if (supabaseAdmin) {
@@ -145,7 +148,7 @@ export async function createSubscriptionGuest(
       preapproval_id: sessionId,
       email,
       channels_limit: params.channels,
-      leads_per_month: params.leadsPerMonth,
+      leads_per_month: params.analysesPerMonth,
       status: "pending",
     });
   }
@@ -165,7 +168,7 @@ export async function createSubscriptionGuestWithWallet(
   return createSubscriptionGuest({
     email: params.email,
     channels: params.channels,
-    leadsPerMonth: params.leadsPerMonth,
+    analysesPerMonth: params.analysesPerMonth,
   });
 }
 
@@ -177,7 +180,7 @@ export async function upsertUserPlanFromSubscription(
   stripeSubscriptionId: string,
   stripeCustomerId: string | null,
   channelsLimit: number,
-  leadsPerMonth: number
+  analysesPerMonth: number
 ): Promise<void> {
   if (!supabaseAdmin) return;
 
@@ -189,7 +192,7 @@ export async function upsertUserPlanFromSubscription(
     {
       user_id: userId,
       channels_limit: channelsLimit,
-      leads_per_month: leadsPerMonth,
+      analyses_per_month: analysesPerMonth,
       period_start: periodStart.toISOString().split("T")[0],
       period_end: periodEnd.toISOString().split("T")[0],
       status: "active",
@@ -223,7 +226,7 @@ export async function finalizePendingSubscriptionFromStripeSession(
  */
 export async function getAuthorizedPendingByEmail(
   email: string
-): Promise<{ preapprovalId: string; channelsLimit: number; leadsPerMonth: number } | null> {
+): Promise<{ preapprovalId: string; channelsLimit: number; analysesPerMonth: number } | null> {
   if (!supabaseAdmin) return null;
 
   const { data } = await (supabaseAdmin.from("pending_subscriptions") as any)
@@ -237,7 +240,7 @@ export async function getAuthorizedPendingByEmail(
   return {
     preapprovalId: data.preapproval_id,
     channelsLimit: data.channels_limit,
-    leadsPerMonth: data.leads_per_month,
+    analysesPerMonth: data.leads_per_month,
   };
 }
 
@@ -262,14 +265,18 @@ export async function extendUserPlanPeriod(userId: string): Promise<void> {
 
   const { data: plan } = await (supabaseAdmin
     .from("user_plans") as any)
-    .select("period_end, channels_limit, leads_per_month")
+    .select("period_end, channels_limit, analyses_per_month")
     .eq("user_id", userId)
     .eq("status", "active")
     .single();
 
   if (!plan) return;
 
-  const planTyped = plan as { period_end: string; channels_limit: number; leads_per_month: number };
+  const planTyped = plan as {
+    period_end: string;
+    channels_limit: number;
+    analyses_per_month: number;
+  };
   const currentEnd = new Date(planTyped.period_end);
   const newEnd = new Date(currentEnd.getFullYear(), currentEnd.getMonth() + 2, 0);
 
@@ -305,12 +312,12 @@ export async function getUserIdByPreapprovalId(
 }
 
 /**
- * Obtém userId e plano (canais, leads) do external_reference no preapproval
- * Formato: userId|channels|leadsPerMonth  OU  pending|email|channels|leadsPerMonth
+ * Obtém userId e plano (canais, análises) do external_reference no checkout
+ * Formato: userId|channels|analysesPerMonth  OU  pending|email|channels|analysesPerMonth
  */
 export function parseExternalRef(externalRef: string):
-  | { userId: string; channels: number; leadsPerMonth: number; isPending: false }
-  | { email: string; channels: number; leadsPerMonth: number; isPending: true }
+  | { userId: string; channels: number; analysesPerMonth: number; isPending: false }
+  | { email: string; channels: number; analysesPerMonth: number; isPending: true }
   | null {
   const stored = externalRef?.split("|");
   if (!stored || stored.length < 3) return null;
@@ -321,14 +328,14 @@ export function parseExternalRef(externalRef: string):
     const leads = parseInt(stored[3], 10);
     if (!email || !email.includes("@") || isNaN(channels) || isNaN(leads))
       return null;
-    return { email, channels, leadsPerMonth: leads, isPending: true };
+    return { email, channels, analysesPerMonth: leads, isPending: true };
   }
 
   const userId = stored[0];
   const channels = parseInt(stored[1], 10);
   const leads = parseInt(stored[2], 10);
   if (!userId || isNaN(channels) || isNaN(leads)) return null;
-  return { userId, channels, leadsPerMonth: leads, isPending: false };
+  return { userId, channels, analysesPerMonth: leads, isPending: false };
 }
 
 /** Recupera customer Stripe da assinatura (ex.: fluxo claim-pending). */

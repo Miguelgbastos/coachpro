@@ -4,8 +4,8 @@ const API_BASE = import.meta.env.VITE_API_URL || "";
 
 export interface UserPlan {
   channelsLimit: number;
-  leadsPerMonth: number;
-  leadsAuditedThisMonth: number;
+  analysesPerMonth: number;
+  analysesUsedThisMonth: number;
   periodEnd: string | null;
   hasPlan: boolean;
 }
@@ -33,8 +33,8 @@ export async function fetchPlan(): Promise<UserPlan | null> {
     const data = await res.json();
     return {
       channelsLimit: data.channelsLimit ?? 0,
-      leadsPerMonth: data.leadsPerMonth ?? 0,
-      leadsAuditedThisMonth: data.leadsAuditedThisMonth ?? 0,
+      analysesPerMonth: data.analysesPerMonth ?? 0,
+      analysesUsedThisMonth: data.analysesUsedThisMonth ?? 0,
       periodEnd: data.periodEnd ?? null,
       hasPlan: data.hasPlan ?? false,
     };
@@ -43,16 +43,28 @@ export async function fetchPlan(): Promise<UserPlan | null> {
   }
 }
 
-export async function incrementLeadUsage(): Promise<number | null> {
+type IncrementUsageParams = {
+  source?: "app_classic" | "app_heatmap" | "kommo_widget" | "kommo_note";
+  conversationId?: string;
+  leadId?: string | number;
+  instanceId?: string;
+  idempotencyKey?: string;
+  metadata?: Record<string, unknown>;
+};
+
+export async function incrementAnalysisUsage(
+  params?: IncrementUsageParams,
+): Promise<number | null> {
   try {
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/api/usage/increment`, {
       method: "POST",
       headers,
+      body: JSON.stringify(params || {}),
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data.leadsAuditedThisMonth ?? null;
+    return data.analysesUsedThisMonth ?? null;
   } catch {
     return null;
   }
@@ -75,15 +87,19 @@ export async function claimPendingSubscription(): Promise<boolean> {
 
 export async function createCheckout(
   channels: number,
-  leadsPerMonth: number
+  analysesPerMonth: number
 ): Promise<{ initPoint: string } | null> {
   try {
     const headers = await getAuthHeaders();
-    console.log("[v0] Enviando checkout request:", { API_BASE, channels, leadsPerMonth });
+    console.log("[v0] Enviando checkout request:", {
+      API_BASE,
+      channels,
+      analysesPerMonth,
+    });
     const res = await fetch(`${API_BASE}/api/checkout/create`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ channels, leadsPerMonth }),
+      body: JSON.stringify({ channels, analysesPerMonth }),
     });
     console.log("[v0] Resposta do servidor:", { status: res.status, statusText: res.statusText });
     if (!res.ok) {

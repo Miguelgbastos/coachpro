@@ -263,7 +263,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       };
       onSaveAnalysis(session.id, newEntry, session);
       setSelectedHistoryId(newEntry.id);
-      await onIncrementUsage?.();
+      await onIncrementUsage?.({
+        source: "app_classic",
+        instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+        idempotencyKey: `classic:${session.id}:${newEntry.id}`,
+        metadata: { session_id: session.id },
+      });
     } catch (error) {
       const fallbackEntry = createFallbackAnalysisEntry(
         `${currentPrompt} (fallback por indisponibilidade)`,
@@ -377,7 +382,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       // Selecionar o heatmap recém-criado
       const newHeatmapId = Date.now().toString();
       setSelectedHeatmapId(newHeatmapId);
-      await onIncrementUsage?.();
+      await onIncrementUsage?.({
+        source: "app_heatmap",
+        instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+        idempotencyKey: `heatmap:${session.id}:${newHeatmapId}`,
+        metadata: { session_id: session.id },
+      });
     } catch (error) {
       if (onSaveAnalysis) {
         const fallbackEntry = createFallbackAnalysisEntry(

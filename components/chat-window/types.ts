@@ -17,7 +17,14 @@ export interface ChatWindowProps {
     instanceCriteria?: Map<string, CriteriaConfig>;
     plan?: UserPlan | null;
     canAnalyze?: boolean;
-    onIncrementUsage?: () => Promise<void>;
+    onIncrementUsage?: (params?: {
+      source?: "app_classic" | "app_heatmap" | "kommo_widget" | "kommo_note";
+      idempotencyKey?: string;
+      leadId?: string | number;
+      conversationId?: string;
+      instanceId?: string;
+      metadata?: Record<string, unknown>;
+    }) => Promise<void>;
     /** On-demand history sync: solicitar mais histórico ao dispositivo (Baileys fetchMessageHistory) */
     onFetchHistory?: (instanceId: string) => Promise<void>;
     /** Chamado quando a foto de perfil do contato falha ao carregar (refetch). */

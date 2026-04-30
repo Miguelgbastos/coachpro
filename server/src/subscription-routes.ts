@@ -10,18 +10,10 @@ import {
   getStripeCustomerIdForSubscription,
   isStripeConfigured,
 } from "./subscription-service.js";
+import { getPlanAndUsage, incrementAnalysisUsage } from "./usage-service.js";
 import { createClient } from "@supabase/supabase-js";
 
 const router = Router();
-
-/** Linha retornada por select em user_plans (get_user_plan fallback) */
-type UserPlanRow = {
-  channels_limit?: number | null;
-  leads_per_month?: number | null;
-  leads_audited_this_month?: number | null;
-  period_end?: string | null;
-  status?: string | null;
-};
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -34,7 +26,7 @@ if (supabaseUrl && supabaseServiceKey) {
 /**
  * POST /api/checkout/create
  * Cria assinatura recorrente no Stripe Checkout
- * Body: { channels, leadsPerMonth }
+ * Body: { channels, analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post(
   "/checkout/create",
@@ -46,17 +38,21 @@ router.post(
         return res.status(401).json({ error: "Não autenticado" });
       }
 
-      const { channels, leadsPerMonth } = req.body;
+      const channels = Number(req.body?.channels);
+      const analysesPerMonth = Number(
+        req.body?.analysesPerMonth ?? req.body?.leadsPerMonth,
+      );
       if (
-        typeof channels !== "number" ||
-        typeof leadsPerMonth !== "number" ||
+        Number.isNaN(channels) ||
+        Number.isNaN(analysesPerMonth) ||
         channels < 1 ||
         channels > 10 ||
-        leadsPerMonth < 50 ||
-        leadsPerMonth > 1000
+        analysesPerMonth < 50 ||
+        analysesPerMonth > 1000
       ) {
         return res.status(400).json({
-          error: "Canais (1-10) e leadsPerMonth (50-1000) são obrigatórios",
+          error:
+            "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
         });
       }
 
@@ -75,7 +71,7 @@ router.post(
         userId,
         userEmail,
         channels,
-        leadsPerMonth,
+        analysesPerMonth,
       });
 
       res.json({ initPoint: result.initPoint });
@@ -91,25 +87,29 @@ router.post(
 /**
  * POST /api/checkout/create-guest
  * Cria checkout sem login (pagamento antes do cadastro)
- * Body: { email, channels, leadsPerMonth }
+ * Body: { email, channels, analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post("/checkout/create-guest", async (req: Request, res: Response) => {
   try {
-    const { email, channels, leadsPerMonth } = req.body;
+    const { email, channels } = req.body;
+    const analysesPerMonth = Number(
+      req.body?.analysesPerMonth ?? req.body?.leadsPerMonth,
+    );
     const emailStr = typeof email === "string" ? email.trim() : "";
     if (!emailStr || !emailStr.includes("@")) {
       return res.status(400).json({ error: "Email válido é obrigatório" });
     }
     if (
       typeof channels !== "number" ||
-      typeof leadsPerMonth !== "number" ||
+      Number.isNaN(analysesPerMonth) ||
       channels < 1 ||
       channels > 10 ||
-      leadsPerMonth < 50 ||
-      leadsPerMonth > 1000
+      analysesPerMonth < 50 ||
+      analysesPerMonth > 1000
     ) {
       return res.status(400).json({
-        error: "Canais (1-10) e leadsPerMonth (50-1000) são obrigatórios",
+        error:
+          "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
       });
     }
 
@@ -122,7 +122,7 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
     const result = await createSubscriptionGuest({
       email: emailStr,
       channels,
-      leadsPerMonth,
+      analysesPerMonth,
     });
 
     if (!result.initPoint) {
@@ -140,28 +140,33 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
 /**
  * POST /api/checkout/create-guest-wallet
  * Cria checkout Stripe (redirect para página de pagamento)
- * Body: { email, channels, leadsPerMonth }
+ * Body: { email, channels, analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post("/checkout/create-guest-wallet", async (req: Request, res: Response) => {
   try {
-    const { email, channels: ch, leadsPerMonth: l } = req.body;
+    const { email, channels: ch } = req.body;
+    const analysesRaw = req.body?.analysesPerMonth ?? req.body?.leadsPerMonth;
     const emailStr = typeof email === "string" ? email.trim() : "";
     const channels = typeof ch === "number" ? ch : parseInt(String(ch), 10);
-    const leadsPerMonth = typeof l === "number" ? l : parseInt(String(l), 10);
+    const analysesPerMonth =
+      typeof analysesRaw === "number"
+        ? analysesRaw
+        : parseInt(String(analysesRaw), 10);
 
     if (!emailStr || !emailStr.includes("@")) {
       return res.status(400).json({ error: "Email válido é obrigatório" });
     }
     if (
       Number.isNaN(channels) ||
-      Number.isNaN(leadsPerMonth) ||
+      Number.isNaN(analysesPerMonth) ||
       channels < 1 ||
       channels > 10 ||
-      leadsPerMonth < 50 ||
-      leadsPerMonth > 1000
+      analysesPerMonth < 50 ||
+      analysesPerMonth > 1000
     ) {
       return res.status(400).json({
-        error: "Canais (1-10) e leadsPerMonth (50-1000) são obrigatórios",
+        error:
+          "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
       });
     }
 
@@ -174,7 +179,7 @@ router.post("/checkout/create-guest-wallet", async (req: Request, res: Response)
     const result = await createSubscriptionGuestWithWallet({
       email: emailStr,
       channels,
-      leadsPerMonth,
+      analysesPerMonth,
     });
 
     if (!result.initPoint) {
@@ -217,7 +222,7 @@ router.post(
         pending.preapprovalId,
         customerId,
         pending.channelsLimit,
-        pending.leadsPerMonth
+        pending.analysesPerMonth
       );
       await completePendingSubscription(pending.preapprovalId);
 
@@ -228,7 +233,7 @@ router.post(
           amount_cents: 0,
           type: "initial_plan",
           channels_added: pending.channelsLimit,
-          leads_added: pending.leadsPerMonth,
+          leads_added: pending.analysesPerMonth,
           status: "approved",
           metadata: { webhook: "claim_pending" },
         });
@@ -253,75 +258,13 @@ router.get("/me/plan", requireAuth, async (req: AuthenticatedRequest, res: Respo
       return res.status(503).json({ error: "Serviço indisponível" });
     }
 
-    const { data: planData, error: planError } = await supabaseAdmin.rpc(
-      "get_user_plan_and_usage",
-      { p_user_id: userId } as any
-    );
-
-    if (planError) {
-      console.error("Erro ao buscar plano (RPC):", planError);
-      // Fallback: buscar direto na tabela user_plans
-      const { data: directData, error: directError } = await supabaseAdmin
-        .from("user_plans")
-        .select("channels_limit, leads_per_month, leads_audited_this_month, period_end, status")
-        .eq("user_id", userId)
-        .limit(1)
-        .maybeSingle();
-
-      const directRow = directData as UserPlanRow | null;
-      const activeRow = !directError && directRow && (directRow.status === "active" || directRow.status == null);
-      if (activeRow && directRow && (Number(directRow.channels_limit) || 0) > 0) {
-        const channelsLimit = Number(directRow.channels_limit) || 0;
-        return res.json({
-          channelsLimit,
-          leadsPerMonth: Number(directRow.leads_per_month) || 0,
-          leadsAuditedThisMonth: Number(directRow.leads_audited_this_month) || 0,
-          periodEnd: (directRow.period_end as string) ?? null,
-          hasPlan: true,
-        });
-      }
-      return res.status(500).json({ error: "Erro ao buscar plano" });
-    }
-
-    const row = (Array.isArray(planData) ? planData[0] : planData) as Record<string, unknown> | null;
-    if (!row) {
-      // Fallback: plano pode existir com status diferente de 'active'
-      const { data: directData, error: directError } = await supabaseAdmin
-        .from("user_plans")
-        .select("channels_limit, leads_per_month, leads_audited_this_month, period_end, status")
-        .eq("user_id", userId)
-        .limit(1)
-        .maybeSingle();
-
-      const directRow = directData as UserPlanRow | null;
-      const activeRow = !directError && directRow && (directRow.status === "active" || directRow.status == null);
-      if (activeRow && directRow && (Number(directRow.channels_limit) || 0) > 0) {
-        const channelsLimit = Number(directRow.channels_limit) || 0;
-        return res.json({
-          channelsLimit,
-          leadsPerMonth: Number(directRow.leads_per_month) || 0,
-          leadsAuditedThisMonth: Number(directRow.leads_audited_this_month) || 0,
-          periodEnd: (directRow.period_end as string) ?? null,
-          hasPlan: true,
-        });
-      }
-
-      return res.json({
-        channelsLimit: 0,
-        leadsPerMonth: 0,
-        leadsAuditedThisMonth: 0,
-        periodEnd: null,
-        hasPlan: false,
-      });
-    }
-
-    const channelsLimit = Number(row.channels_limit) || 0;
+    const summary = await getPlanAndUsage(userId);
     res.json({
-      channelsLimit,
-      leadsPerMonth: Number(row.leads_per_month) || 0,
-      leadsAuditedThisMonth: Number(row.leads_audited_this_month) || 0,
-      periodEnd: (row.period_end as string) ?? null,
-      hasPlan: channelsLimit > 0,
+      channelsLimit: summary.channelsLimit,
+      analysesPerMonth: summary.analysesPerMonth,
+      analysesUsedThisMonth: summary.analysesUsedThisMonth,
+      periodEnd: summary.periodEnd,
+      hasPlan: summary.hasPlan,
     });
   } catch (err: any) {
     console.error("Erro ao buscar plano:", err);
@@ -331,7 +274,7 @@ router.get("/me/plan", requireAuth, async (req: AuthenticatedRequest, res: Respo
 
 /**
  * POST /api/usage/increment
- * Incrementa contador de leads auditados
+ * Incrementa contador de análises do mês e registra evento em usage_events
  */
 router.post(
   "/usage/increment",
@@ -343,16 +286,20 @@ router.post(
         return res.status(503).json({ error: "Serviço indisponível" });
       }
 
-    const { data, error } = await supabaseAdmin.rpc("increment_lead_usage", {
-      p_user_id: userId,
-    } as any);
+      const analysesUsedThisMonth = await incrementAnalysisUsage({
+        userId,
+        source: req.body?.source,
+        conversationId: req.body?.conversationId,
+        leadId: req.body?.leadId,
+        instanceId: req.body?.instanceId,
+        idempotencyKey: req.body?.idempotencyKey,
+        metadata:
+          req.body?.metadata && typeof req.body.metadata === "object"
+            ? req.body.metadata
+            : undefined,
+      });
 
-      if (error) {
-        console.error("Erro ao incrementar uso:", error);
-        return res.status(500).json({ error: "Erro ao registrar uso" });
-      }
-
-      res.json({ leadsAuditedThisMonth: data ?? 0 });
+      res.json({ analysesUsedThisMonth });
     } catch (err: any) {
       console.error("Erro ao incrementar uso:", err);
       res.status(500).json({ error: "Erro ao registrar uso" });

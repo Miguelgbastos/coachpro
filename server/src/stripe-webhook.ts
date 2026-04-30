@@ -58,7 +58,7 @@ const processCheckoutSessionCompleted = async (
     subscriptionId,
     customerId,
     parsed.channels,
-    parsed.leadsPerMonth
+    parsed.analysesPerMonth
   );
 
   if (supabaseAdmin) {
@@ -77,7 +77,7 @@ const processCheckoutSessionCompleted = async (
         amount_cents: amountCents,
         type: "initial_plan",
         channels_added: parsed.channels,
-        leads_added: parsed.leadsPerMonth,
+        leads_added: parsed.analysesPerMonth,
         status: "approved",
         metadata: { webhook: "checkout.session.completed", session_id: session.id },
       });
