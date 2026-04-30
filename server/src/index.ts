@@ -16,6 +16,10 @@ import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
 import { supabaseAdmin } from "./supabase-admin.js";
 import { createKommoLeadNote } from "./kommo-api.js";
+import {
+  analyzeKommoWidgetPayload,
+  buildKommoWidgetNoteText,
+} from "./kommo-widget-analysis-service.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -61,6 +65,14 @@ const io = new Server(httpServer, {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
+const extractWidgetToken = (req: express.Request): string => {
+  const auth = String(req.headers.authorization || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice("bearer ".length).trim();
+  }
+  return String(req.headers["x-coachpro-key"] || "").trim();
+};
+
 app.use(cors());
 
 app.post(
@@ -72,6 +84,54 @@ app.post(
 );
 
 app.use(express.json());
+
+/**
+ * Endpoint síncrono para o Widget do Kommo CRM.
+ * Entrada: { lead_id, historico_bruto }
+ * Saída: { output: { perfil_disc, bant, dor_real, erros_conversao, proxima_acao }, ... }
+ */
+app.post("/api/kommo/widget/analyze", async (req, res) => {
+  try {
+    const requiredToken = String(process.env.KOMMO_WIDGET_API_KEY || "").trim();
+    if (requiredToken) {
+      const incoming = extractWidgetToken(req);
+      if (!incoming || incoming !== requiredToken) {
+        return res.status(401).json({ error: "Não autorizado para usar endpoint do widget." });
+      }
+    }
+
+    const leadId = Number(String(req.body?.lead_id ?? "").trim());
+    const historicoBruto = String(req.body?.historico_bruto ?? "").trim();
+    if (!Number.isFinite(leadId) || leadId <= 0) {
+      return res.status(400).json({ error: "lead_id inválido." });
+    }
+    if (!historicoBruto) {
+      return res.status(400).json({ error: "historico_bruto é obrigatório." });
+    }
+
+    const analysis = await analyzeKommoWidgetPayload(leadId, historicoBruto);
+    const noteText = buildKommoWidgetNoteText(
+      leadId,
+      analysis.output,
+      analysis.usedFallback,
+    );
+
+    const noteResult = await createKommoLeadNote({ leadId, noteText });
+
+    return res.status(200).json({
+      output: analysis.output,
+      lead_id: leadId,
+      note_posted: noteResult.ok,
+      note_details: noteResult.data,
+      fallback_used: analysis.usedFallback,
+      fallback_reason: analysis.fallbackReason ?? null,
+    });
+  } catch (error: any) {
+    return res.status(500).json({
+      error: error?.message || "Erro inesperado ao processar análise do widget.",
+    });
+  }
+});
 
 /**
  * Cria nota no lead diretamente na API do Kommo.
