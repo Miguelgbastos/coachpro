@@ -5,6 +5,7 @@ ROOT_DIR="/var/www/coach-pro-ai"
 DOC_ROOT="/var/www/html/app"
 PM2_APP="coach-backend"
 BACKEND_HEALTH_URL="${BACKEND_HEALTH_URL:-http://127.0.0.1:3001/health}"
+TMP_BUILD_DIR="$ROOT_DIR/.tmp-build"
 
 echo "==> Deploy from origin/main"
 cd "$ROOT_DIR"
@@ -32,6 +33,8 @@ if [[ "$LOCAL_SHA" != "$REMOTE_SHA" ]]; then
 fi
 
 echo "==> Instalando dependências (root/server)"
+mkdir -p "$TMP_BUILD_DIR"
+export TMPDIR="$TMP_BUILD_DIR"
 npm ci
 (cd server && npm ci)
 
