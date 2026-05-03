@@ -2,7 +2,7 @@
   "widget": {
     "name": "Coach Pro AI",
     "short_description": "Gerente comercial con IA",
-    "description": "Análisis estratégico de atención para mayor conversión."
+    "description": "Análisis estratégico para mayor conversión. La lista completa de leads en el Chat se sincroniza en el servidor Coach Pro al activar Kommo, no desde este widget."
   },
   "settings": {
     "webhook_url": "Endpoint de análisis (POST): https://…/api/kommo/widget/analyze",

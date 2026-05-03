@@ -38,12 +38,16 @@ import { buildKommoSessionsFromEvents } from "./src/utils/kommo-events";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
+import { syncKommoLeads } from "./src/services/kommo-sync-api";
 
 type AuthPage = "login" | "register" | "reset";
 
 // Constantes para localStorage
 const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
 const STORAGE_KEY_CRITERIA = "whatsapp_coach_criteria";
+/** Throttle sync completa Kommo → Supabase (evita refetch de milhares de leads a cada reload). */
+const KOMMO_SYNC_STORAGE_KEY = "coachpro_kommo_last_full_sync_ms";
+const KOMMO_SYNC_INTERVAL_MS = 30 * 60 * 1000;
 
 // Limite de conversas para exibir na interface (melhora performance)
 // Exibe apenas as N conversas mais recentes
@@ -598,6 +602,50 @@ const App: React.FC = () => {
       window.clearInterval(interval);
     };
   }, [user?.id, hasLoadedFromStorage]);
+
+  // Kommo: sincronizar catálogo de leads (API) → conversas na aba CHATS (throttle 30 min)
+  useEffect(() => {
+    if (!user?.id || !hasKommoWebhook || !hasLoadedFromStorage) return;
+
+    let cancelled = false;
+
+    const runThrottledSync = async () => {
+      try {
+        if (typeof window === "undefined") return;
+        const last = Number(localStorage.getItem(KOMMO_SYNC_STORAGE_KEY) || "0");
+        if (Date.now() - last < KOMMO_SYNC_INTERVAL_MS) return;
+
+        const result = await syncKommoLeads();
+        if (cancelled || !result.ok) {
+          if (!cancelled && result.error) {
+            console.warn("[Kommo] Sincronização de leads:", result.error);
+          }
+          return;
+        }
+
+        localStorage.setItem(KOMMO_SYNC_STORAGE_KEY, String(Date.now()));
+
+        const dbSessions = await supabasePersistence.getConversations(user.id);
+        if (cancelled || dbSessions.length === 0) return;
+
+        setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+
+        setInstanceIdsWithSessions((prev) => {
+          const next = new Set(prev);
+          next.add("kommo");
+          return next;
+        });
+      } catch (e) {
+        if (!cancelled) console.warn("[Kommo] Sincronização de leads:", e);
+      }
+    };
+
+    void runThrottledSync();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, hasKommoWebhook, hasLoadedFromStorage]);
 
   // Kommo CRM: carregar eventos já recebidos em `webhooks_events` e projetar em sessões no Chat.
   useEffect(() => {
@@ -1490,6 +1538,13 @@ const App: React.FC = () => {
     setConnections([]);
     setIsConnected(false);
     setHasLoadedFromStorage(false);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem(KOMMO_SYNC_STORAGE_KEY);
+      } catch {
+        /* ignore */
+      }
+    }
     await signOut();
   };
 
@@ -1848,6 +1903,26 @@ const App: React.FC = () => {
       setIsConnected(true);
       setKommoSettingsRefreshNonce((n) => n + 1);
       await loadInstances();
+
+      const syncResult = await syncKommoLeads();
+      if (syncResult.ok && user.id) {
+        if (typeof window !== "undefined") {
+          localStorage.setItem(KOMMO_SYNC_STORAGE_KEY, String(Date.now()));
+        }
+        const dbSessions = await supabasePersistence.getConversations(user.id);
+        if (dbSessions.length > 0) {
+          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+        }
+        publishNotice({
+          title: "Kommo CRM",
+          message: `Sincronização concluída: ${syncResult.synced ?? dbSessions.length} lead(s) no Chat.`,
+        });
+      } else if (syncResult.error) {
+        publishNotice({
+          title: "Kommo CRM",
+          message: `Canal activo. Sincronização de leads: ${syncResult.error}`,
+        });
+      }
     } catch (e) {
       if (import.meta.env.DEV) console.error(e);
       publishNotice({

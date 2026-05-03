@@ -23,6 +23,8 @@ import {
 import { incrementAnalysisUsage } from "./usage-service.js";
 import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
+import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
+import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -340,6 +342,68 @@ app.post("/api/webhooks/kommo/:secret", async (req, res) => {
     });
   }
 });
+
+/**
+ * Sincroniza todos os leads do Kommo (API v4) para `conversations`, canal `kommo`.
+ * Requer JWT + webhook Kommo ativo para o utilizador + env KOMMO_* no servidor.
+ */
+app.post(
+  "/api/kommo/sync-leads",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+
+      if (!supabaseAdmin) {
+        return res.status(503).json({
+          error: "Supabase não configurado no servidor.",
+        });
+      }
+
+      const db = supabaseAdmin as any;
+      const { data: hook, error: hookErr } = await db
+        .from("webhooks_kommo")
+        .select("status")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (hookErr) {
+        return res.status(500).json({ error: hookErr.message });
+      }
+
+      const st = String(hook?.status || "").toLowerCase();
+      if (!hook || st !== "active") {
+        return res.status(403).json({
+          error:
+            "Ative o Kommo CRM em Ajustes (webhook) antes de sincronizar os leads.",
+        });
+      }
+
+      const result = await syncKommoLeadsForUser(userId);
+      if (!result.ok) {
+        return res.status(502).json({
+          ok: false,
+          synced: result.synced,
+          pages: result.pages,
+          error: result.error ?? "Falha na sincronização.",
+        });
+      }
+
+      return res.status(200).json({
+        ok: true,
+        synced: result.synced,
+        pages: result.pages,
+      });
+    } catch (error: unknown) {
+      const msg =
+        error instanceof Error ? error.message : "Erro ao sincronizar leads Kommo.";
+      return res.status(500).json({ error: msg });
+    }
+  },
+);
 
 app.use("/api", subscriptionRoutes);
 app.use("/api", dashboardShareRoutes);

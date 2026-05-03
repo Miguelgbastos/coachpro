@@ -2,7 +2,7 @@
   "widget": {
     "name": "Coach Pro AI",
     "short_description": "AI sales manager",
-    "description": "Strategic analysis of conversations for higher conversion."
+    "description": "Strategic analysis for higher conversion. The full lead list in the app Chat is synced by the Coach Pro server when Kommo is active — not by this widget."
   },
   "settings": {
     "webhook_url": "Analysis endpoint (POST): https://…/api/kommo/widget/analyze",
