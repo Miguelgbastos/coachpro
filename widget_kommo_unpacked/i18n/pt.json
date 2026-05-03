@@ -1,0 +1,15 @@
+{
+  "widget": {
+    "name": "Coach Pro AI",
+    "short_description": "Gerente comercial com IA",
+    "description": "Análise estratégica de atendimentos para alta conversão."
+  },
+  "settings": {
+    "webhook_url": "Endpoint de análise (POST): https://…/api/kommo/widget/analyze",
+    "kommo_instance_webhook_url": "Webhook Kommo CRM (URL completa copiada no app Coach Pro → Ajustes → Conexões → Kommo)",
+    "supabase_url": "Supabase URL (mesmo projeto do app Coach Pro)",
+    "supabase_anon_key": "Chave anon do Supabase (pública)",
+    "coachpro_email": "E-mail da conta Coach Pro",
+    "coachpro_password": "Senha da conta Coach Pro"
+  }
+}

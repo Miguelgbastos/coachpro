@@ -255,6 +255,84 @@ const saveCriteriaToStorage = (criteria: Map<string, CriteriaConfig>) => {
   }
 };
 
+/**
+ * Kommo: unifica id de eventos (`kommo-<leadId>`) com persistência em BD (`kommo-kommo:<leadId>`).
+ */
+const canonicalKommoSessionId = (session: ChatSession): string => {
+  const m = /^kommo:(\d+)$/.exec(session.contactJid || "");
+  if (m) return `kommo-kommo:${m[1]}`;
+  return session.id;
+};
+
+const mergeDbSessionsIntoState = (
+  prev: ChatSession[],
+  dbSessions: ChatSession[],
+): ChatSession[] => {
+  const map = new Map<string, ChatSession>();
+
+  const upsert = (s: ChatSession) => {
+    const key = canonicalKommoSessionId(s);
+    const normalized = { ...s, id: key };
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, normalized);
+      return;
+    }
+
+    const aHist = [...(existing.analysisHistory || [])];
+    const seenA = new Set(aHist.map((a) => a.id));
+    for (const a of normalized.analysisHistory || []) {
+      if (!seenA.has(a.id)) {
+        seenA.add(a.id);
+        aHist.push(a);
+      }
+    }
+    aHist.sort((x, y) =>
+      String(y.timestamp || "").localeCompare(String(x.timestamp || "")),
+    );
+
+    const hHist = [...(existing.heatmapHistory || [])];
+    const seenH = new Set(hHist.map((h) => h.id));
+    for (const h of normalized.heatmapHistory || []) {
+      if (!seenH.has(h.id)) {
+        seenH.add(h.id);
+        hHist.push(h);
+      }
+    }
+
+    const ts = Math.max(
+      existing.lastMessageTimestamp || 0,
+      normalized.lastMessageTimestamp || 0,
+    );
+    const newerFirst =
+      (normalized.lastMessageTimestamp || 0) >=
+      (existing.lastMessageTimestamp || 0);
+
+    map.set(key, {
+      ...existing,
+      ...normalized,
+      id: key,
+      messages:
+        (existing.messages?.length || 0) >= (normalized.messages?.length || 0)
+          ? existing.messages
+          : normalized.messages,
+      analysisHistory: aHist.slice(0, 50),
+      heatmapHistory: hHist.slice(0, 20),
+      lastMessageTimestamp: ts,
+      contactName: normalized.contactName || existing.contactName,
+      lastMessage: newerFirst ? normalized.lastMessage : existing.lastMessage,
+      timestamp: newerFirst ? normalized.timestamp : existing.timestamp,
+    });
+  };
+
+  for (const s of prev) upsert(s);
+  for (const s of dbSessions) upsert(s);
+
+  return Array.from(map.values()).sort(
+    (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
+  );
+};
+
 const App: React.FC = () => {
   const {
     user,
@@ -432,7 +510,7 @@ const App: React.FC = () => {
     run();
   }, [user, loadingConnections]);
 
-  // Ao logar: usar cache (localStorage) e critérios do Supabase; conversas vêm sempre do WhatsApp (fetchHistory)
+  // Ao logar: usar cache (localStorage), critérios do Supabase e conversas persistidas (widget Kommo / uso geral)
   useEffect(() => {
     if (user && !hasLoadedFromStorage) {
       const loadInitial = async () => {
@@ -444,7 +522,7 @@ const App: React.FC = () => {
           fillMissingProfilePictures(cached);
         }
 
-        // 2) Critérios e prompt global do Supabase (não carregamos conversas do Supabase)
+        // 2) Critérios e prompt global do Supabase
         try {
           const [storedCriteria, promptRes] = await Promise.all([
             supabasePersistence.getCriteria(user.id),
@@ -476,27 +554,77 @@ const App: React.FC = () => {
     }
   }, [user, hasLoadedFromStorage]);
 
+  // Supabase `conversations` + `conversation_analyses` (ex.: análise pelo widget Kommo com JWT)
+  useEffect(() => {
+    if (!user?.id || !hasLoadedFromStorage) return;
+    let cancelled = false;
+
+    const pullPersistedConversations = async () => {
+      try {
+        const dbSessions = await supabasePersistence.getConversations(user.id);
+        if (cancelled || dbSessions.length === 0) return;
+
+        setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+
+        setInstanceIdsWithSessions((prev) => {
+          const next = new Set(prev);
+          for (const s of dbSessions) {
+            const dash = s.id.lastIndexOf("-");
+            if (dash > 0) next.add(s.id.substring(0, dash));
+          }
+          return next;
+        });
+
+        setActiveSessionId((aid) => {
+          if (!aid) return aid;
+          const legacy = /^kommo-(\d+)$/.exec(aid);
+          if (legacy && !aid.includes("kommo-kommo")) {
+            return `kommo-kommo:${legacy[1]}`;
+          }
+          return aid;
+        });
+      } catch (e) {
+        console.error("Erro ao carregar conversas persistidas (Supabase):", e);
+      }
+    };
+
+    void pullPersistedConversations();
+    const interval = window.setInterval(() => {
+      void pullPersistedConversations();
+    }, 45000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [user?.id, hasLoadedFromStorage]);
+
   // Kommo CRM: carregar eventos já recebidos em `webhooks_events` e projetar em sessões no Chat.
   useEffect(() => {
     if (!user?.id || !hasKommoWebhook) return;
     let cancelled = false;
 
     const mergeKommoSessions = (prev: ChatSession[], incoming: ChatSession[]) => {
-      const byId = new Map<string, ChatSession>(
-        prev.map((s) => [s.id, { ...s, messages: [...s.messages] }]),
-      );
+      const byId = new Map<string, ChatSession>();
+
+      for (const s of prev) {
+        const key = canonicalKommoSessionId(s);
+        byId.set(key, { ...s, id: key, messages: [...s.messages] });
+      }
 
       const keyFor = (m: Message) => `${m.sender}|${m.rawTimestamp || 0}|${m.text}`;
 
       for (const session of incoming) {
-        const existing = byId.get(session.id);
+        const canonId = canonicalKommoSessionId(session);
+        const normalized = { ...session, id: canonId };
+        const existing = byId.get(canonId);
         if (!existing) {
-          byId.set(session.id, session);
+          byId.set(canonId, normalized);
           continue;
         }
 
         const messageMap = new Map<string, Message>();
-        for (const msg of [...existing.messages, ...session.messages]) {
+        for (const msg of [...existing.messages, ...normalized.messages]) {
           messageMap.set(keyFor(msg), msg);
         }
         const mergedMessages = Array.from(messageMap.values()).sort(
@@ -504,9 +632,9 @@ const App: React.FC = () => {
         );
         const last = mergedMessages[mergedMessages.length - 1];
 
-        byId.set(session.id, {
+        byId.set(canonId, {
           ...existing,
-          contactName: session.contactName || existing.contactName,
+          contactName: normalized.contactName || existing.contactName,
           messages: mergedMessages,
           lastMessage: last?.text ?? existing.lastMessage,
           timestamp: last

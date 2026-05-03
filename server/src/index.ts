@@ -21,6 +21,8 @@ import {
   buildKommoWidgetNoteText,
 } from "./kommo-widget-analysis-service.js";
 import { incrementAnalysisUsage } from "./usage-service.js";
+import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
+import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -66,13 +68,16 @@ const io = new Server(httpServer, {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-const extractWidgetToken = (req: express.Request): string => {
+const extractBearerToken = (req: express.Request): string => {
   const auth = String(req.headers.authorization || "").trim();
   if (auth.toLowerCase().startsWith("bearer ")) {
     return auth.slice("bearer ".length).trim();
   }
-  return String(req.headers["x-coachpro-key"] || "").trim();
+  return "";
 };
+
+const extractWidgetApiKeyHeader = (req: express.Request): string =>
+  String(req.headers["x-coachpro-key"] || "").trim();
 
 app.use(cors());
 
@@ -94,10 +99,29 @@ app.use(express.json());
 app.post("/api/kommo/widget/analyze", async (req, res) => {
   try {
     const requiredToken = String(process.env.KOMMO_WIDGET_API_KEY || "").trim();
-    if (requiredToken) {
-      const incoming = extractWidgetToken(req);
-      if (!incoming || incoming !== requiredToken) {
-        return res.status(401).json({ error: "Não autorizado para usar endpoint do widget." });
+    const bearer = extractBearerToken(req);
+    const xApiKey = extractWidgetApiKeyHeader(req);
+
+    let jwtUserId: string | null = null;
+
+    if (bearer && looksLikeJwt(bearer)) {
+      const jwtResult = await resolveJwtUserId(bearer);
+      if (!jwtResult.userId) {
+        return res.status(401).json({
+          error:
+            jwtResult.error ||
+            "JWT inválido ou expirado. Faça login novamente no widget.",
+        });
+      }
+      jwtUserId = jwtResult.userId;
+    } else if (requiredToken) {
+      const incoming =
+        (bearer && bearer === requiredToken) ||
+        (xApiKey && xApiKey === requiredToken);
+      if (!incoming) {
+        return res.status(401).json({
+          error: "Não autorizado para usar endpoint do widget.",
+        });
       }
     }
 
@@ -110,6 +134,12 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       return res.status(400).json({ error: "historico_bruto é obrigatório." });
     }
 
+    const leadName = String(req.body?.lead_name ?? "").trim();
+    const idempotencyKey = String(
+      req.body?.idempotency_key ||
+        `kommo_widget:${jwtUserId || "legacy"}:${leadId}:${new Date().toISOString()}`,
+    ).trim();
+
     const analysis = await analyzeKommoWidgetPayload(leadId, historicoBruto);
     const noteText = buildKommoWidgetNoteText(
       leadId,
@@ -119,9 +149,10 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
 
     const noteResult = await createKommoLeadNote({ leadId, noteText });
 
-    const widgetUserId = String(
-      req.body?.user_id ?? req.body?.workspace_id ?? "",
-    ).trim();
+    const widgetUserId =
+      jwtUserId ||
+      String(req.body?.user_id ?? req.body?.workspace_id ?? "").trim();
+
     let analysesUsedThisMonth: number | null = null;
     let usageTrackingError: string | null = null;
 
@@ -131,10 +162,7 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
           userId: widgetUserId,
           source: "kommo_widget",
           instanceId: "kommo",
-          idempotencyKey: String(
-            req.body?.idempotency_key ||
-              `kommo_widget:${widgetUserId}:${leadId}:${new Date().toISOString()}`,
-          ),
+          idempotencyKey,
           metadata: {
             route: "/api/kommo/widget/analyze",
             kommo_lead_id: leadId,
@@ -147,6 +175,26 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       }
     }
 
+    let conversationId: string | null = null;
+    let analysisId: string | null = null;
+    let analysisSaved = false;
+    let persistenceError: string | null = null;
+
+    if (widgetUserId) {
+      const persist = await persistKommoWidgetAnalysis({
+        userId: widgetUserId,
+        leadId,
+        leadName,
+        historicoBruto,
+        output: analysis.output,
+        idempotencyKey,
+      });
+      conversationId = persist.conversationId;
+      analysisId = persist.analysisId;
+      analysisSaved = persist.analysisSaved;
+      persistenceError = persist.persistenceError ?? null;
+    }
+
     return res.status(200).json({
       output: analysis.output,
       lead_id: leadId,
@@ -156,6 +204,10 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       fallback_reason: analysis.fallbackReason ?? null,
       analyses_used_this_month: analysesUsedThisMonth,
       usage_tracking_error: usageTrackingError,
+      conversation_id: conversationId,
+      analysis_id: analysisId,
+      analysis_saved: analysisSaved,
+      persistence_error: persistenceError,
     });
   } catch (error: any) {
     return res.status(500).json({

@@ -1,0 +1,15 @@
+{
+  "widget": {
+    "name": "Coach Pro AI",
+    "short_description": "AI sales manager",
+    "description": "Strategic analysis of conversations for higher conversion."
+  },
+  "settings": {
+    "webhook_url": "Analysis endpoint (POST): https://…/api/kommo/widget/analyze",
+    "kommo_instance_webhook_url": "Kommo CRM webhook (full URL from Coach Pro app → Settings → Connections → Kommo)",
+    "supabase_url": "Supabase URL (same project as Coach Pro app)",
+    "supabase_anon_key": "Supabase anon key (public)",
+    "coachpro_email": "Coach Pro account email",
+    "coachpro_password": "Coach Pro account password"
+  }
+}
