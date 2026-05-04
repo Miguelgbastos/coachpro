@@ -7,7 +7,8 @@ export const Login: React.FC<LoginProps> = ({
   onSignIn, 
   onClearError,
   onNavigateToRegister,
-  onNavigateToReset 
+  onNavigateToReset,
+  redirectAfterLogin,
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -23,7 +24,13 @@ export const Login: React.FC<LoginProps> = ({
       return;
     }
     
-    await onSignIn(email, password);
+    const ok = await onSignIn(email, password);
+    if (ok && redirectAfterLogin?.trim()) {
+      const target = redirectAfterLogin.trim().startsWith("/")
+        ? redirectAfterLogin.trim()
+        : `/${redirectAfterLogin.trim()}`;
+      window.location.assign(target);
+    }
   };
 
   const displayError = localError || error?.message;

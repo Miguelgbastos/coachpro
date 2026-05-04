@@ -26,6 +26,7 @@ import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
 import { CreditsPage } from "./pages/credits/CreditsPage";
 import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
+import { KommoWidgetBridgePage } from "./pages/kommo-widget-bridge/KommoWidgetBridgePage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { KanbanBoard } from "./components/kanban/KanbanBoard";
 import {
@@ -2443,6 +2444,13 @@ const App: React.FC = () => {
 
   const isHistoryLoading = Object.values(historyLoadingByInstance).some(Boolean);
 
+  /** Popup de autenticação para o widget Kommo (envia JWT ao opener; antes do loading/login). */
+  const kommoBridgePath =
+    window.location.pathname.replace(/\/$/, "") === "/kommo-widget-bridge";
+  if (kommoBridgePath) {
+    return <KommoWidgetBridgePage />;
+  }
+
   // Tela de carregamento inicial
   if (authLoading && !user && !isRecoveryMode) {
     return <LoadingScreen />;
@@ -2498,6 +2506,11 @@ const App: React.FC = () => {
       );
     }
 
+    const loginRedirect =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("redirect")?.trim()
+        : undefined;
+
     return (
       <Login
         loading={authLoading}
@@ -2506,6 +2519,7 @@ const App: React.FC = () => {
         onClearError={clearError}
         onNavigateToRegister={() => setAuthPage("register")}
         onNavigateToReset={() => setAuthPage("reset")}
+        redirectAfterLogin={loginRedirect || undefined}
       />
     );
   }

@@ -7,4 +7,6 @@ export interface LoginProps {
   onClearError: () => void;
   onNavigateToRegister: () => void;
   onNavigateToReset: () => void;
+  /** Após login bem-sucedido, navegar para este caminho (ex.: /kommo-widget-bridge?origin=…). */
+  redirectAfterLogin?: string;
 }

@@ -3,7 +3,7 @@
     "name": "widget.name",
     "description": "widget.description",
     "short_description": "widget.short_description",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "interface_version": 2,
     "init_once": false,
     "locale": ["pt", "en", "es"],
@@ -11,33 +11,8 @@
   },
   "locations": ["lcard-1"],
   "settings": {
-    "webhook_url": {
-      "name": "settings.webhook_url",
-      "type": "text",
-      "required": true
-    },
     "kommo_instance_webhook_url": {
       "name": "settings.kommo_instance_webhook_url",
-      "type": "text",
-      "required": true
-    },
-    "supabase_url": {
-      "name": "settings.supabase_url",
-      "type": "text",
-      "required": true
-    },
-    "supabase_anon_key": {
-      "name": "settings.supabase_anon_key",
-      "type": "text",
-      "required": true
-    },
-    "coachpro_email": {
-      "name": "settings.coachpro_email",
-      "type": "text",
-      "required": true
-    },
-    "coachpro_password": {
-      "name": "settings.coachpro_password",
       "type": "text",
       "required": true
     }
