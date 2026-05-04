@@ -57,6 +57,45 @@ const FETCH_TIMEOUT_MS = Math.min(
   600_000,
 );
 
+type KommoEventsPayload = {
+  _embedded?: { events?: Record<string, unknown>[] };
+};
+
+const parseKommoEventsResponseBody = (
+  raw: string,
+  context: { leadId: number; page: number },
+):
+  | { ok: true; data: KommoEventsPayload }
+  | { ok: false; error: string } => {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { ok: true, data: { _embedded: { events: [] } } };
+  }
+  try {
+    const data = JSON.parse(trimmed) as unknown;
+    if (data === null || typeof data !== "object" || Array.isArray(data)) {
+      console.warn(
+        `[kommo-lead-chat-events] events JSON não é objeto (lead=${context.leadId} page=${context.page})`,
+        trimmed.slice(0, 500),
+      );
+      return {
+        ok: false,
+        error: "Resposta events: JSON não é um objecto.",
+      };
+    }
+    return { ok: true, data: data as KommoEventsPayload };
+  } catch {
+    console.warn(
+      `[kommo-lead-chat-events] events JSON inválido (lead=${context.leadId} page=${context.page}):`,
+      trimmed.slice(0, 500),
+    );
+    return {
+      ok: false,
+      error: `Resposta events não é JSON válido. Pré-visualização: ${trimmed.slice(0, 160)}`,
+    };
+  }
+};
+
 /**
  * Obtém mensagens de chat associadas ao lead (eventos CRM).
  */
@@ -122,14 +161,15 @@ export const fetchKommoLeadChatMessages = async (
       };
     }
 
-    let data: {
-      _embedded?: { events?: Record<string, unknown>[] };
-    };
-    try {
-      data = (await res.json()) as typeof data;
-    } catch {
-      return { ok: false, lines, error: "Resposta events não é JSON válido." };
+    const rawBody = await res.text();
+    const parsed = parseKommoEventsResponseBody(rawBody, {
+      leadId,
+      page,
+    });
+    if (!parsed.ok) {
+      return { ok: false, lines, error: parsed.error };
     }
+    const data = parsed.data;
 
     const events = data._embedded?.events ?? [];
     for (const ev of events) {
