@@ -25,10 +25,7 @@ import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
-import {
-  fetchKommoLeadChatMessages,
-  persistKommoChatLines,
-} from "./kommo-lead-chat-events.js";
+import { fetchKommoLeadChatMessages } from "./kommo-lead-chat-events.js";
 
 /** Visível na aba Network (resposta) — sem dados sensíveis. */
 const setKommoSyncTraceHeaders = (
@@ -469,8 +466,8 @@ app.post(
 );
 
 /**
- * Mensagens de chat do lead (API Kommo v4 events: incoming/outgoing_chat_message).
- * Grava em `messages` no Supabase para reutilização offline.
+ * Mensagens de chat do lead (Kommo: eventos e/ou Chats API Amojo).
+ * Não persiste texto em `messages` — só devolve JSON para o cliente renderizar (igual regra WhatsApp local).
  */
 app.get(
   "/api/kommo/leads/:leadId/messages",
@@ -526,42 +523,13 @@ app.get(
         });
       }
 
-      const { data: convRow } = await db
-        .from("conversations")
-        .select("contact_name")
-        .eq("user_id", userId)
-        .eq("instance_id", "kommo")
-        .eq("contact_jid", `kommo:${leadId}`)
-        .maybeSingle();
-
-      const contactName =
-        String((convRow as { contact_name?: string } | null)?.contact_name || "").trim() ||
-        `Lead ${leadId}`;
-
-      const persist = await persistKommoChatLines(
-        userId,
-        leadId,
-        chat.lines,
-        contactName,
-      );
-      if (!persist.ok) {
-        res.setHeader(
-          "X-CoachPro-Kommo-Messages",
-          `lead=${leadId};error=persist`,
-        );
-        return res.status(500).json({
-          ok: false,
-          error: persist.error ?? "Erro ao gravar mensagens.",
-        });
-      }
-
       console.log(
-        `[kommo/leads/messages] user=${userId} lead=${leadId} count=${chat.lines.length}`,
+        `[kommo/leads/messages] user=${userId} lead=${leadId} count=${chat.lines.length} (sem persistência BD)`,
       );
 
       res.setHeader(
         "X-CoachPro-Kommo-Messages",
-        `count=${chat.lines.length};lead=${leadId};persist=${persist.ok ? "ok" : "err"}`,
+        `count=${chat.lines.length};lead=${leadId};persist=skipped`,
       );
 
       return res.json({

@@ -11,7 +11,6 @@ import {
 } from "./kommo-amojo-chat.js";
 import { describeNodeFetchError } from "./kommo-network-errors.js";
 import { findKommoChatIdForLead } from "./kommo-lead-talks.js";
-import { supabaseAdmin } from "./supabase-admin.js";
 
 export type KommoParsedChatLine = {
   eventId: string;
@@ -330,61 +329,4 @@ export const fetchKommoLeadChatMessages = async (
       hint +
       " Configure KOMMO_CHAT_CHANNEL_SECRET + KOMMO_CHAT_SCOPE_ID (Chats API), ou confirme o WhatsApp no lead.",
   };
-};
-
-/**
- * Grava mensagens na tabela `messages` (service role) para o cliente poder usar getMessagesForConversation depois.
- */
-export const persistKommoChatLines = async (
-  userId: string,
-  leadId: number,
-  lines: KommoParsedChatLine[],
-  contactName: string,
-): Promise<{ ok: boolean; error?: string }> => {
-  if (!supabaseAdmin || lines.length === 0) return { ok: true };
-
-  const db = supabaseAdmin as any;
-
-  const contact_jid = `kommo:${leadId}`;
-  const { data: conv, error: cErr } = await db
-    .from("conversations")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("instance_id", "kommo")
-    .eq("contact_jid", contact_jid)
-    .maybeSingle();
-
-  if (cErr) {
-    return { ok: false, error: cErr.message };
-  }
-  if (!conv?.id) {
-    return {
-      ok: false,
-      error:
-        "Conversa não encontrada no Supabase. Execute sincronização de leads primeiro.",
-    };
-  }
-
-  const rows = lines.map((l) => ({
-    conversation_id: conv.id,
-    user_id: userId,
-    message_id: l.eventId,
-    sender: l.sender,
-    body: l.text,
-    timestamp: Math.round(l.rawTs),
-    contact_name: contactName || "",
-  }));
-
-  const chunkSize = 80;
-  for (let i = 0; i < rows.length; i += chunkSize) {
-    const chunk = rows.slice(i, i + chunkSize);
-    const { error } = await db.from("messages").upsert(chunk, {
-      onConflict: "conversation_id,message_id",
-    });
-    if (error) {
-      return { ok: false, error: error.message || "Erro ao gravar mensagens." };
-    }
-  }
-
-  return { ok: true };
 };
