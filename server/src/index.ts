@@ -1,5 +1,5 @@
 import "./env.js";
-import express from "express";
+import express, { type Response } from "express";
 import cors from "cors";
 import { createServer } from "http";
 import { Server } from "socket.io";
@@ -25,6 +25,18 @@ import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
+
+/** Visível na aba Network (resposta) — sem dados sensíveis. */
+const setKommoSyncTraceHeaders = (
+  res: Response,
+  line: string,
+  requestId?: string,
+) => {
+  if (requestId) {
+    res.setHeader("X-CoachPro-Request-Id", requestId);
+  }
+  res.setHeader("X-CoachPro-Kommo-Sync", line.slice(0, 600));
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -351,13 +363,26 @@ app.post(
   "/api/kommo/sync-leads",
   requireAuth,
   async (req: AuthenticatedRequest, res) => {
+    const requestId = String(
+      req.get("x-request-id") || req.get("X-Request-Id") || "",
+    ).trim();
     try {
       const userId = req.userId;
       if (!userId) {
+        setKommoSyncTraceHeaders(
+          res,
+          "blocked;reason=unauthorized",
+          requestId || undefined,
+        );
         return res.status(401).json({ error: "Não autenticado." });
       }
 
       if (!supabaseAdmin) {
+        setKommoSyncTraceHeaders(
+          res,
+          "blocked;reason=supabase_admin_missing",
+          requestId || undefined,
+        );
         return res.status(503).json({
           error: "Supabase não configurado no servidor.",
         });
@@ -371,19 +396,43 @@ app.post(
         .maybeSingle();
 
       if (hookErr) {
+        setKommoSyncTraceHeaders(
+          res,
+          `error;reason=db_hook_query;detail=${hookErr.message.slice(0, 120)}`,
+          requestId || undefined,
+        );
         return res.status(500).json({ error: hookErr.message });
       }
 
       const st = String(hook?.status || "").toLowerCase();
       if (!hook || st !== "active") {
+        setKommoSyncTraceHeaders(
+          res,
+          `blocked;reason=webhook_not_active;status=${st || "none"}`,
+          requestId || undefined,
+        );
+        console.warn(
+          `[kommo/sync-leads] 403 user=${userId} hookStatus=${st || "none"} requestId=${requestId || "—"}`,
+        );
         return res.status(403).json({
           error:
             "Ative o Kommo CRM em Ajustes (webhook) antes de sincronizar os leads.",
         });
       }
 
+      const t0 = Date.now();
       const result = await syncKommoLeadsForUser(userId);
+      const ms = Date.now() - t0;
+      console.log(
+        `[kommo/sync-leads] user=${userId} ok=${result.ok} synced=${result.synced} pages=${result.pages} ${ms}ms requestId=${requestId || "—"}`,
+      );
       if (!result.ok) {
+        const errShort = (result.error ?? "unknown").replace(/\s+/g, " ").slice(0, 180);
+        setKommoSyncTraceHeaders(
+          res,
+          `error;synced=${result.synced};pages=${result.pages};ms=${ms};detail=${errShort}`,
+          requestId || undefined,
+        );
         return res.status(502).json({
           ok: false,
           synced: result.synced,
@@ -392,6 +441,11 @@ app.post(
         });
       }
 
+      setKommoSyncTraceHeaders(
+        res,
+        `ok;synced=${result.synced};pages=${result.pages};ms=${ms}`,
+        requestId || undefined,
+      );
       return res.status(200).json({
         ok: true,
         synced: result.synced,
@@ -400,6 +454,11 @@ app.post(
     } catch (error: unknown) {
       const msg =
         error instanceof Error ? error.message : "Erro ao sincronizar leads Kommo.";
+      setKommoSyncTraceHeaders(
+        res,
+        `error;reason=exception;detail=${msg.slice(0, 180)}`,
+        requestId || undefined,
+      );
       return res.status(500).json({ error: msg });
     }
   },

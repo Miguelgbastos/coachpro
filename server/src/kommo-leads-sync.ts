@@ -1,6 +1,9 @@
 import { supabaseAdmin } from "./supabase-admin.js";
 import { getKommoConfig } from "./kommo-api.js";
 
+const SYNC_TRACE =
+  String(process.env.KOMMO_SYNC_VERBOSE ?? "").trim() === "1";
+
 type KommoLeadEmbedded = {
   id: number;
   name?: string | null;
@@ -40,6 +43,7 @@ export const syncKommoLeadsForUser = async (
 
   const config = getKommoConfig();
   if (!config) {
+    console.warn("[kommo-leads-sync] getKommoConfig() null — KOMMO_* em falta");
     return {
       ok: false,
       synced: 0,
@@ -47,6 +51,12 @@ export const syncKommoLeadsForUser = async (
       error:
         "Kommo API não configurada no servidor. Defina KOMMO_BEARER_TOKEN e KOMMO_SUBDOMAIN (ou KOMMO_BASE_URL).",
     };
+  }
+
+  if (SYNC_TRACE) {
+    console.log(
+      `[kommo-leads-sync] start user=${userId} baseUrl=${config.baseUrl.replace(/\/+$/, "")}`,
+    );
   }
 
   const db = supabaseAdmin as any;
@@ -80,6 +90,12 @@ export const syncKommoLeadsForUser = async (
     const data = (await res.json()) as KommoLeadsResponse;
     const leads = data._embedded?.leads ?? [];
 
+    if (SYNC_TRACE || page === 1) {
+      console.log(
+        `[kommo-leads-sync] page=${page} leadsInPage=${leads.length} totalSyncedSoFar=${totalSynced}`,
+      );
+    }
+
     if (leads.length === 0) {
       break;
     }
@@ -99,7 +115,7 @@ export const syncKommoLeadsForUser = async (
         instance_id: "kommo",
         contact_jid: `kommo:${lead.id}`,
         contact_name: name,
-        last_message: "",
+        last_message: "Kommo · lead (metadados da API)",
         last_message_timestamp: Math.round(tsMs),
       };
     });
@@ -127,5 +143,8 @@ export const syncKommoLeadsForUser = async (
     page += 1;
   }
 
+  console.log(
+    `[kommo-leads-sync] done user=${userId} synced=${totalSynced} lastPage=${page}`,
+  );
   return { ok: true, synced: totalSynced, pages: page };
 };

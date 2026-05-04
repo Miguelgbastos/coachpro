@@ -1,38 +1,84 @@
 import { supabase } from "../lib/supabase";
+import { isKommoSyncDebug, kommoSyncLog } from "../utils/kommo-sync-debug";
 
 const apiBase = (): string =>
   (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "";
+
+const newRequestId = (): string => {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+};
 
 export type SyncKommoLeadsResult = {
   ok: boolean;
   synced?: number;
   pages?: number;
   error?: string;
+  /** Correlaciona com a aba Network (Request headers). */
+  requestId?: string;
+  httpStatus?: number;
 };
 
 /**
  * Chama o backend para listar todos os leads na API Kommo e gravar em `conversations`.
+ * Envia X-Request-Id (sempre) para correlacionar com os logs do servidor e cabeçalhos X-CoachPro-* na resposta.
  */
 export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
+  const requestId = newRequestId();
+  const base = apiBase();
+  const url = `${base}/api/kommo/sync-leads`;
+  const urlForLog = base
+    ? `${base.replace(/\/+$/, "")}/api/kommo/sync-leads`
+    : "(same-origin)/api/kommo/sync-leads";
+
   try {
     const { data: sessionData } = await supabase.auth.getSession();
     const token = sessionData.session?.access_token;
     if (!token) {
-      return { ok: false, error: "Sessão não encontrada." };
+      kommoSyncLog("sync-leads abortado: sem access_token Supabase", {
+        requestId,
+      });
+      return { ok: false, error: "Sessão não encontrada.", requestId };
     }
 
-    const res = await fetch(`${apiBase()}/api/kommo/sync-leads`, {
+    kommoSyncLog("POST sync-leads", {
+      requestId,
+      url: urlForLog,
+      apiBaseSet: Boolean(base),
+    });
+
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
+        "X-Request-Id": requestId,
+        "X-CoachPro-Client": "1",
       },
     });
+
+    const headerKommo = res.headers.get("X-CoachPro-Kommo-Sync");
+    const headerReqEcho = res.headers.get("X-CoachPro-Request-Id");
 
     const body = (await res.json().catch(() => ({}))) as Record<
       string,
       unknown
     >;
+
+    if (isKommoSyncDebug()) {
+      kommoSyncLog("resposta sync-leads", {
+        requestId,
+        httpStatus: res.status,
+        headerXCoachProKommoSync: headerKommo,
+        headerXCoachProRequestId: headerReqEcho,
+        bodyOk: body.ok,
+        synced: body.synced,
+        pages: body.pages,
+        error: body.error,
+      });
+    }
 
     if (!res.ok) {
       return {
@@ -43,6 +89,8 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
           typeof body.error === "string"
             ? body.error
             : `Erro HTTP ${res.status}`,
+        requestId,
+        httpStatus: res.status,
       };
     }
 
@@ -50,11 +98,13 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
       ok: Boolean(body.ok),
       synced: Number(body.synced) || 0,
       pages: Number(body.pages) || 0,
-      error:
-        typeof body.error === "string" ? body.error : undefined,
+      error: typeof body.error === "string" ? body.error : undefined,
+      requestId,
+      httpStatus: res.status,
     };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : "Falha na rede.";
-    return { ok: false, error: msg };
+    kommoSyncLog("sync-leads excepção de rede", { requestId, message: msg });
+    return { ok: false, error: msg, requestId };
   }
 };

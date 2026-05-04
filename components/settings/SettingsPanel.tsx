@@ -10,6 +10,7 @@ import { AutomationPanel } from "../kanban/AutomationPanel";
 import { AutomationSettings } from "../kanban/AutomationSettings";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { publishNotice } from "@/src/utils/notice-bus";
+import { isKommoWebhookRowActive } from "@/src/utils/kommo-webhook-status";
 import { DashboardCriteriaEditFlow } from "../dashboard/DashboardCriteriaEditFlow";
 import { fetchFrameworksByIds } from "@/src/services/framework-service";
 import { ConfirmRemoveInstanceModal } from "../dashboard/ConfirmRemoveInstanceModal";
@@ -126,13 +127,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     [kommoRow?.webhook_url],
   );
 
-  const kommoStatus = (kommoRow?.status || "").toLowerCase();
   const kommoIsConfigured = Boolean(
     kommoRow?.webhook_url?.trim() && kommoRow?.secret?.trim(),
   );
-  const kommoChannelActive =
-    kommoIsConfigured && kommoStatus !== "disabled";
-  const kommoIsInactiveConfigured = kommoIsConfigured && kommoStatus === "disabled";
+  const kommoChannelActive = isKommoWebhookRowActive(kommoRow);
+  const kommoIsInactiveConfigured =
+    kommoIsConfigured && !isKommoWebhookRowActive(kommoRow);
 
   const handleConfigureCriteriaShortcut = () => {
     const hasChannel =

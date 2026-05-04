@@ -1,4 +1,6 @@
 import { supabase } from '../lib/supabase';
+import { isKommoWebhookRowActive } from '../utils/kommo-webhook-status';
+import { isKommoSyncDebug, kommoSyncLog } from '../utils/kommo-sync-debug';
 import { ChatSession, Message, CriteriaConfig, HeatmapAnalysis, SalesScript } from '../../types';
 import type {
   BlocoId,
@@ -20,6 +22,9 @@ type ResolutionRow = {
 };
 
 const BLOCO_IDS: BlocoId[] = ['contexto', 'qualificacao', 'diagnostico', 'postura', 'sucesso'];
+
+/** Máximo de conversas a carregar para a lista CHATS (ordenadas por última actividade). */
+const CONVERSATIONS_LIST_QUERY_LIMIT = 500;
 
 const loadResolutionPool = async (): Promise<ResolutionRow[]> => {
   if (!supabase) return [];
@@ -388,7 +393,7 @@ export const supabasePersistence = {
       .select('*')
       .eq('user_id', userId)
       .order('last_message_timestamp', { ascending: false })
-      .limit(200);
+      .limit(CONVERSATIONS_LIST_QUERY_LIMIT);
 
     if (!convs || convs.length === 0) return [];
 
@@ -459,6 +464,19 @@ export const supabasePersistence = {
       markedAsSale: conv.marked_as_sale || false,
       customPrompt: conv.custom_prompt || undefined,
     }));
+
+    if (isKommoSyncDebug()) {
+      const kommoChats = sessions.filter(
+        (s) =>
+          s.contactJid?.startsWith('kommo:') || s.id.startsWith('kommo-'),
+      ).length;
+      kommoSyncLog('getConversations (Supabase)', {
+        userShort: `${(userId || '').slice(0, 8)}…`,
+        rowCount: sessions.length,
+        kommoSessionRows: kommoChats,
+        limit: CONVERSATIONS_LIST_QUERY_LIMIT,
+      });
+    }
 
     return sessions;
   },
@@ -843,9 +861,7 @@ export const supabasePersistence = {
     }
 
     const kommoRow = await this.getKommoWebhook(userId);
-    const hasKommo =
-      Boolean(kommoRow?.webhook_url?.trim()) &&
-      String(kommoRow?.status || "active").toLowerCase() !== "disabled";
+    const hasKommo = isKommoWebhookRowActive(kommoRow);
     if (hasKommo) {
       map.set("kommo", config);
     }
