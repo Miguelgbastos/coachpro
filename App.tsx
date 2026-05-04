@@ -154,6 +154,36 @@ const loadSessionsFromStorage = (): ChatSession[] => {
   return [];
 };
 
+/** Evita QuotaExceededError com muitos leads Kommo + históricos. */
+const MAX_CACHED_SESSIONS = 100;
+
+const trimSessionsForLocalStorage = (
+  validSessions: ChatSession[],
+): ChatSession[] => {
+  const sorted = [...validSessions].sort(
+    (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
+  );
+  const cap = sorted.slice(0, MAX_CACHED_SESSIONS);
+  return cap.map((session) => {
+    const isKommo =
+      session.contactJid?.startsWith("kommo:") ||
+      session.id.startsWith("kommo-");
+    if (isKommo) {
+      return {
+        ...session,
+        messages: [],
+        analysisHistory: (session.analysisHistory || []).slice(0, 5),
+        heatmapHistory: (session.heatmapHistory || []).slice(0, 3),
+        salesScriptHistory: (session.salesScriptHistory || []).slice(0, 2),
+      };
+    }
+    return {
+      ...session,
+      messages: session.messages.slice(-100),
+    };
+  });
+};
+
 const saveSessionsToStorage = (sessions: ChatSession[]) => {
   try {
     // Filtrar sessões inválidas antes de salvar
@@ -190,12 +220,7 @@ const saveSessionsToStorage = (sessions: ChatSession[]) => {
           arr.findIndex((s) => s.id === session.id) === idx,
       );
 
-    // Limitar quantidade de mensagens por sessão para não estourar o localStorage
-    // Reduzido para 100 mensagens por sessão para evitar problemas de quota
-    const sessionsToStore = validSessions.map((session) => ({
-      ...session,
-      messages: session.messages.slice(-100), // Manter últimas 100 mensagens por conversa
-    }));
+    const sessionsToStore = trimSessionsForLocalStorage(validSessions);
     localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessionsToStore));
     console.log(
       `💾 ${sessionsToStore.length} sessões válidas salvas no localStorage (${sessions.length - sessionsToStore.length} filtradas)`,
@@ -222,14 +247,15 @@ const saveSessionsToStorage = (sessions: ChatSession[]) => {
             arr.findIndex((s) => s.id === session.id) === idx,
         );
 
-      // Redução ainda mais agressiva em caso de erro de quota
-      const minimalSessions = validSessions.map((session) => ({
-        ...session,
-        messages: session.messages.slice(-50), // Apenas últimas 50 mensagens
-        analysisHistory: session.analysisHistory.slice(-5), // Apenas últimas 5 análises
-        heatmapHistory: session.heatmapHistory?.slice(-3), // Apenas últimos 3 heatmaps
-        salesScriptHistory: session.salesScriptHistory?.slice(-3), // Apenas últimos 3 scripts
-      }));
+      const minimalSessions = trimSessionsForLocalStorage(validSessions).map(
+        (session) => ({
+          ...session,
+          messages: session.messages.slice(-25),
+          analysisHistory: (session.analysisHistory || []).slice(0, 2),
+          heatmapHistory: (session.heatmapHistory || []).slice(0, 2),
+          salesScriptHistory: (session.salesScriptHistory || []).slice(0, 2),
+        }),
+      );
       localStorage.setItem(
         STORAGE_KEY_SESSIONS,
         JSON.stringify(minimalSessions),

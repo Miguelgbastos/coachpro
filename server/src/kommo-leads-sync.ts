@@ -1,8 +1,25 @@
+import dns from "node:dns";
 import { supabaseAdmin } from "./supabase-admin.js";
 import { getKommoConfig } from "./kommo-api.js";
+import { describeNodeFetchError } from "./kommo-network-errors.js";
 
 const SYNC_TRACE =
   String(process.env.KOMMO_SYNC_VERBOSE ?? "").trim() === "1";
+
+/** IPv6 quebrado em alguns VPS → forçar IPv4 primeiro (Node 17+). */
+if (String(process.env.KOMMO_DNS_IPV4_FIRST ?? "").trim() === "1") {
+  try {
+    dns.setDefaultResultOrder("ipv4first");
+    console.log("[kommo-leads-sync] DNS ipv4first (KOMMO_DNS_IPV4_FIRST=1)");
+  } catch {
+    // ignorar
+  }
+}
+
+const FETCH_TIMEOUT_MS = Math.min(
+  Math.max(Number(process.env.KOMMO_FETCH_TIMEOUT_MS ?? 120_000) || 120_000, 10_000),
+  600_000,
+);
 
 type KommoLeadEmbedded = {
   id: number;
@@ -68,14 +85,38 @@ export const syncKommoLeadsForUser = async (
     const url = new URL(`${config.baseUrl}/api/v4/leads`);
     url.searchParams.set("limit", String(PAGE_SIZE));
     url.searchParams.set("page", String(page));
+    const urlStr = url.toString();
 
-    const res = await fetch(url.toString(), {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${config.bearerToken}`,
-        Accept: "application/hal+json, application/json",
-      },
-    });
+    let res: Response;
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" &&
+        typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(FETCH_TIMEOUT_MS)
+          : undefined;
+
+      res = await fetch(urlStr, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${config.bearerToken}`,
+          Accept: "application/hal+json, application/json",
+        },
+        ...(signal ? { signal } : {}),
+      });
+    } catch (err) {
+      const detail = describeNodeFetchError(err);
+      console.error(
+        `[kommo-leads-sync] fetch falhou page=${page} host=${url.hostname} → ${detail}`,
+      );
+      return {
+        ok: false,
+        synced: totalSynced,
+        pages: page - 1,
+        error:
+          `Não foi possível contactar a API Kommo a partir deste servidor (${detail}). ` +
+          `No VPS teste: curl -sI \"https://${url.hostname}/\" ; confirme firewall de saída (HTTPS 443), DNS e defina KOMMO_DNS_IPV4_FIRST=1 se a rede IPv6 estiver incorrecta.`,
+      };
+    }
 
     if (!res.ok) {
       const text = await res.text();
@@ -87,7 +128,18 @@ export const syncKommoLeadsForUser = async (
       };
     }
 
-    const data = (await res.json()) as KommoLeadsResponse;
+    let data: KommoLeadsResponse;
+    try {
+      data = (await res.json()) as KommoLeadsResponse;
+    } catch (jsonErr) {
+      const detail = describeNodeFetchError(jsonErr);
+      return {
+        ok: false,
+        synced: totalSynced,
+        pages: page - 1,
+        error: `Resposta Kommo não é JSON válido: ${detail}`,
+      };
+    }
     const leads = data._embedded?.leads ?? [];
 
     if (SYNC_TRACE || page === 1) {
