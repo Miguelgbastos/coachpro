@@ -2,9 +2,10 @@
   "widget": {
     "name": "Coach Pro AI",
     "short_description": "Gerente comercial com IA",
-    "description": "Análise estratégica de atendimentos para alta conversão. Autentique-se com a Coach Pro (OAuth via popup) e cole apenas o webhook de entrada aqui."
+    "description": "Análise estratégica no cartão do lead; webhook e login na Coach Pro ficam em Integrações → Editar."
   },
   "settings": {
+    "coachpro_auth": "Coach Pro — login e sessão",
     "kommo_instance_webhook_url": "Webhook Kommo CRM (URL completa copiada no app Coach Pro → Ajustes → Conexões → Kommo)"
   }
 }

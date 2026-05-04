@@ -77,11 +77,17 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
         );
     };
 
-    var formatAuthSummaryHtml = function(auth) {
+    /**
+     * @param {string} [outerId] — se definido, adiciona id ao div exterior (para atualizar após auth em Configurações).
+     */
+    var formatAuthSummaryHtml = function(auth, outerId) {
+        var idAttr = outerId ? ' id="' + outerId + '"' : '';
         if (!auth) {
             return (
-                '<div style="padding:10px;border:1px dashed #ccc;border-radius:6px;background:#fafafa;font-size:11px;color:#555;">' +
-                '<b>Coach Pro:</b> não autenticado. Use “Entrar na Coach Pro” abaixo ou no cartão do lead.' +
+                '<div' +
+                idAttr +
+                ' style="padding:10px;border:1px dashed #ccc;border-radius:6px;background:#fafafa;font-size:11px;color:#555;">' +
+                '<b>Coach Pro:</b> não autenticado. Em <b>Integrações → Coach Pro → Editar</b>, use “Entrar na Coach Pro”.' +
                 '</div>'
             );
         }
@@ -93,7 +99,9 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
             : '—';
         var cap = escapeHtml(auth.captured_at || '');
         return (
-            '<div style="padding:10px;border:1px solid #c6f6d5;border-radius:6px;background:#f0fff4;font-size:11px;color:#22543d;line-height:1.45;">' +
+            '<div' +
+            idAttr +
+            ' style="padding:10px;border:1px solid #c6f6d5;border-radius:6px;background:#f0fff4;font-size:11px;color:#22543d;line-height:1.45;">' +
             '<div style="font-weight:bold;margin-bottom:6px;color:#276749;">Sessão Coach Pro (popup)</div>' +
             '<div><b>E-mail:</b> ' +
             email +
@@ -158,6 +166,11 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
                 return;
             }
             saveAuthSession(data.payload);
+            try {
+                $('input[name="coachpro_auth"]').val('ok').trigger('change');
+            } catch (e2) {
+                /* ignore */
+            }
             $(document).trigger('coachpro:kommo-auth-updated');
         } catch (e) {
             /* ignore */
@@ -180,54 +193,90 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
     var validateAuthConfigured = function(settings) {
         var inboundKommo = trimStr(settings.kommo_instance_webhook_url);
         if (!inboundKommo) {
-            return 'Informe a URL completa do webhook Kommo CRM (app Coach Pro → Ajustes → Conexões → Kommo).';
+            return 'Configure o webhook em Integrações → Coach Pro → Editar → campo Webhook Kommo CRM (Coach Pro → Ajustes → Conexões).';
         }
         var auth = readAuthSession();
         if (!auth || !auth.access_token) {
-            return 'Autentique-se na Coach Pro (botão “Entrar na Coach Pro”) para obter o token seguro.';
+            return 'Autentique-se na Coach Pro em Integrações → Coach Pro → Editar (botão “Entrar na Coach Pro”).';
         }
         return null;
     };
 
-    var buildIncomingWebhookMarkup = function(settings) {
-        var incomingUrl = trimStr(settings.kommo_instance_webhook_url);
-        if (!incomingUrl) {
-            return '';
-        }
-        return (
-            '<div style="margin-top:12px;padding-top:10px;border-top:1px solid #e1e1e1;font-size:11px;color:#555;">' +
-            '<div style="font-weight:bold;margin-bottom:6px;color:#333;">Webhook Kommo → Coach Pro</div>' +
-            '<div style="font-size:10px;margin-bottom:6px;line-height:1.35;">Use esta URL nas automações do Kommo (entrada de eventos para o app). O endpoint de análise IA é fixo no servidor.</div>' +
-            '<div style="display:flex;gap:6px;align-items:stretch;">' +
-            '<input type="text" readonly id="wt-incoming-webhook" aria-label="URL webhook entrada CRM" style="flex:1;font-size:10px;padding:6px;border:1px solid #ccc;border-radius:4px;" value="' +
-            escapeHtml(incomingUrl) +
-            '" />' +
-            '<button type="button" id="wt-copy-incoming" aria-label="Copiar URL webhook" style="padding:6px 10px;font-size:11px;cursor:pointer;border-radius:4px;border:1px solid #00aeef;background:#00aeef;color:#fff;font-weight:bold;">Copiar</button>' +
-            '</div></div>'
-        );
-    };
-
-    var buildAuthPanelMarkup = function() {
+    /**
+     * HTML para o campo manifest tipo `custom` (div #_custom_content).
+     * O webhook continua no campo `text` do manifest — não duplicar aqui.
+     */
+    var buildCoachProAuthCustomMarkup = function() {
         var auth = readAuthSession();
         return (
-            '<div id="wt-auth-panel" style="margin-bottom:12px;">' +
-            formatAuthSummaryHtml(auth) +
-            '<button type="button" id="wt-btn-kommo-auth" style="margin-top:10px;width:100%;padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">' +
+            '<div class="wt-coachpro-custom-settings" style="padding:12px;font-family:sans-serif;font-size:12px;color:#333;margin-bottom:12px;border:1px solid #e2e8f0;border-radius:8px;background:#fafafa;">' +
+            '<div style="font-weight:bold;margin-bottom:10px;color:#00aeef;">Coach Pro — login</div>' +
+            formatAuthSummaryHtml(auth, 'wt-settings-auth-summary') +
+            '<button type="button" id="wt-settings-btn-kommo-auth" style="margin-top:10px;width:100%;padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">' +
             (auth ? 'Reautenticar na Coach Pro' : 'Entrar na Coach Pro') +
             '</button>' +
             '<p style="font-size:10px;color:#718096;margin-top:8px;line-height:1.35;">Abre ' +
             escapeHtml(COACHPRO_APP_ORIGIN) +
-            ' em popup. Após login, o widget guarda apenas o token da sessão (sem senha).</p></div>'
+            ' em popup. Guarde também o webhook no campo seguinte.</p>' +
+            '</div>'
         );
+    };
+
+    /** Kommo expõe #_custom_content apenas com campo `custom` + location `settings`. */
+    var findCustomSettingsMountNode = function() {
+        var $c = $('#_custom_content');
+        if ($c.length) {
+            return $c.first();
+        }
+        var $hidden = $('input[type="hidden"][name="coachpro_auth"]');
+        if ($hidden.length) {
+            var $row = $hidden.closest('.widget_settings_block, .widget-settings__field, .widget_settings');
+            var $div = $row.find('#_custom_content');
+            if ($div.length) {
+                return $div.first();
+            }
+        }
+        return $();
+    };
+
+    var mountCoachProSettingsAuthUi = function(self) {
+        var $node = findCustomSettingsMountNode();
+        if (!$node.length) {
+            return false;
+        }
+        $node.html(buildCoachProAuthCustomMarkup());
+        $(document)
+            .off('click' + EVT_NS, '#wt-settings-btn-kommo-auth')
+            .on('click' + EVT_NS, '#wt-settings-btn-kommo-auth', function() {
+                openCoachProAuthPopup();
+            });
+        try {
+            $('input[name="coachpro_auth"]').val('ok').trigger('change');
+        } catch (e1) {
+            /* ignore */
+        }
+        return true;
+    };
+
+    var scheduleMountCoachProSettings = function(self, maxAttempts) {
+        var cap = maxAttempts != null ? maxAttempts : 35;
+        var n = 0;
+        var tick = function() {
+            if (mountCoachProSettingsAuthUi(self)) {
+                return;
+            }
+            n += 1;
+            if (n < cap) {
+                window.setTimeout(tick, 120);
+            }
+        };
+        tick();
     };
 
     var CustomWidget = function() {
         var self = this;
         this.callbacks = {
             render: function() {
-                var settings = self.get_settings ? self.get_settings() : {};
-                var incomingBlock = buildIncomingWebhookMarkup(settings);
-                var authBlock = buildAuthPanelMarkup();
                 self.render_template(
                     {
                         caption: { class_name: 'wt-widget-caption' },
@@ -235,9 +284,8 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
                         render:
                             '<div style="padding: 15px; background: #fff; border: 1px solid #e1e1e1; border-radius: 8px; font-family: sans-serif;">' +
                             '<h4 style="color: #00aeef; margin: 0 0 10px 0; display: flex; align-items: center;">Coach Pro AI</h4>' +
-                            authBlock +
-                            incomingBlock +
-                            '<div id="wt-analysis-result" style="font-size: 13px; color: #333; line-height: 1.4; margin-top:12px;">' +
+                            '<p style="font-size:11px;color:#718096;margin:0 0 10px 0;line-height:1.35;">Webhook e login ficam em <b>Integrações → Coach Pro → Editar</b>.</p>' +
+                            '<div id="wt-analysis-result" style="font-size: 13px; color: #333; line-height: 1.4; margin-top:4px;">' +
                             'Clique para gerar a estratégia de venda para este lead.</div>' +
                             '<button id="wt-btn-analyze" type="button" style="width: 100%; margin-top: 15px; padding: 12px; background: #1a1a1a; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 12px; letter-spacing: 0.5px;">' +
                             'ANALISAR AGORA</button></div>',
@@ -250,41 +298,13 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
                 return true;
             },
             bind_actions: function() {
-                var refreshAuthPanels = function() {
-                    var html = buildAuthPanelMarkup();
-                    $('#wt-auth-panel').replaceWith(html);
-                    $(document)
-                        .off('click' + EVT_NS, '#wt-btn-kommo-auth')
-                        .on('click' + EVT_NS, '#wt-btn-kommo-auth', function() {
-                            openCoachProAuthPopup();
-                        });
-                };
+                scheduleMountCoachProSettings(self, 40);
 
-                $(document).on('coachpro:kommo-auth-updated' + EVT_NS, refreshAuthPanels);
-
-                $(document)
-                    .off('click' + EVT_NS, '#wt-btn-kommo-auth')
-                    .on('click' + EVT_NS, '#wt-btn-kommo-auth', function() {
-                        openCoachProAuthPopup();
-                    });
-
-                $(document)
-                    .off('click' + EVT_NS, '#wt-copy-incoming')
-                    .on('click' + EVT_NS, '#wt-copy-incoming', function() {
-                        var el = document.getElementById('wt-incoming-webhook');
-                        if (!el) {
-                            return;
-                        }
-                        el.focus();
-                        el.select();
-                        try {
-                            document.execCommand('copy');
-                        } catch (e1) {
-                            try {
-                                navigator.clipboard.writeText(el.value);
-                            } catch (e2) {}
-                        }
-                    });
+                $(document).on('coachpro:kommo-auth-updated' + EVT_NS, function() {
+                    if (findCustomSettingsMountNode().length) {
+                        mountCoachProSettingsAuthUi(self);
+                    }
+                });
 
                 $(document)
                     .off('click' + EVT_NS, '#wt-btn-analyze')
@@ -326,7 +346,7 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
                         var headers = buildAjaxHeaders(token);
                         if (!headers.Authorization) {
                             $resultDiv.html(
-                                '<b style="color:red;">Sessão inválida. Clique em “Entrar na Coach Pro”.</b>',
+                                '<b style="color:red;">Sessão inválida. Abra Integrações → Coach Pro → Editar e faça login.</b>',
                             );
                             $btn.text('ANALISAR AGORA').prop('disabled', false).css('opacity', '1');
                             return;
@@ -492,40 +512,7 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
                 return true;
             },
             settings: function() {
-                var auth = readAuthSession();
-                var st = self.get_settings ? self.get_settings() : {};
-                var wh = trimStr(st.kommo_instance_webhook_url);
-                var panel =
-                    '<div style="padding:12px;font-family:sans-serif;font-size:12px;color:#333;">' +
-                    '<div style="font-weight:bold;margin-bottom:8px;color:#00aeef;">Autenticação Coach Pro</div>' +
-                    formatAuthSummaryHtml(auth) +
-                    '<div style="margin:10px 0;padding:8px;background:#f7fafc;border-radius:6px;font-size:11px;border:1px solid #e2e8f0;">' +
-                    '<div style="font-weight:bold;margin-bottom:4px;color:#2d3748;">Webhook Kommo → Coach Pro (referência)</div>' +
-                    '<div style="word-break:break-all;color:#4a5568;">' +
-                    (wh ? escapeHtml(wh) : '<em>Salve o campo “Webhook Kommo CRM” abaixo para persistir.</em>') +
-                    '</div></div>' +
-                    '<button type="button" id="wt-settings-btn-kommo-auth" style="margin-top:10px;padding:8px 14px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">' +
-                    (auth ? 'Reautenticar (popup)' : 'Entrar na Coach Pro (popup)') +
-                    '</button>' +
-                    '<p style="font-size:10px;color:#718096;margin-top:10px;line-height:1.4;">Fluxo alinhado ao OAuth: login na Coach Pro em ' +
-                    escapeHtml(COACHPRO_APP_ORIGIN) +
-                    '; o widget só armazena o token da sessão. O único campo editável abaixo é o webhook de entrada.</p>' +
-                    '</div>';
-                if (self.render_template) {
-                    self.render_template(
-                        {
-                            caption: { class_name: 'wt-widget-settings-auth' },
-                            body: '',
-                            render: panel,
-                        },
-                        {},
-                    );
-                }
-                $(document)
-                    .off('click' + EVT_NS, '#wt-settings-btn-kommo-auth')
-                    .on('click' + EVT_NS, '#wt-settings-btn-kommo-auth', function() {
-                        openCoachProAuthPopup();
-                    });
+                scheduleMountCoachProSettings(self, 40);
                 return true;
             },
             onSave: function() {
@@ -533,8 +520,6 @@ define(['jquery', 'underscore', 'twigjs'], function($, _, Twig) {
             },
             destroy: function() {
                 $(document).off('click' + EVT_NS, '#wt-btn-analyze');
-                $(document).off('click' + EVT_NS, '#wt-copy-incoming');
-                $(document).off('click' + EVT_NS, '#wt-btn-kommo-auth');
                 $(document).off('click' + EVT_NS, '#wt-settings-btn-kommo-auth');
                 $(document).off('coachpro:kommo-auth-updated' + EVT_NS);
                 return true;
