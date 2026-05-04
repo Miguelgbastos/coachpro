@@ -1,10 +1,16 @@
 /**
- * Histórico de chat por lead via API Kommo v4 — eventos.
+ * Histórico de chat por lead: Chats API (Amojo) + fallback eventos v4.
+ * @see https://developers.kommo.com/reference/chat-history
  * @see https://developers.kommo.com/reference/events-list
- * @see https://developers.kommo.com/reference/events-types
+ * @see https://developers.kommo.com/reference/events-filtration
  */
 import { getKommoConfig } from "./kommo-api.js";
+import {
+  fetchAmojoChatHistoryAll,
+  getAmojoChatConfigFromEnv,
+} from "./kommo-amojo-chat.js";
 import { describeNodeFetchError } from "./kommo-network-errors.js";
+import { findKommoChatIdForLead } from "./kommo-lead-talks.js";
 import { supabaseAdmin } from "./supabase-admin.js";
 
 export type KommoParsedChatLine = {
@@ -12,6 +18,45 @@ export type KommoParsedChatLine = {
   text: string;
   rawTs: number;
   sender: "client" | "agent";
+};
+
+const isLikelyUuid = (s: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    s.trim(),
+  );
+
+/**
+ * A documentação Kommo mostra só `message.id` em value_after para chat;
+ * algumas contas podem devolver texto aninhado — percorremos a árvore.
+ */
+const collectHumanTextFromTree = (node: unknown, depth = 0): string => {
+  if (depth > 14) return "";
+  if (typeof node === "string") {
+    const t = node.trim();
+    if (t.length === 0 || isLikelyUuid(t)) return "";
+    return t;
+  }
+  if (!node || typeof node !== "object") return "";
+  if (Array.isArray(node)) {
+    for (const el of node) {
+      const t = collectHumanTextFromTree(el, depth + 1);
+      if (t) return t;
+    }
+    return "";
+  }
+  const o = node as Record<string, unknown>;
+  for (const key of ["text", "body", "caption"]) {
+    const v = o[key];
+    if (typeof v === "string") {
+      const t = v.trim();
+      if (t.length > 0 && !isLikelyUuid(t)) return t;
+    }
+  }
+  for (const v of Object.values(o)) {
+    const t = collectHumanTextFromTree(v, depth + 1);
+    if (t) return t;
+  }
+  return "";
 };
 
 const extractChatTextFromEvent = (ev: Record<string, unknown>): string => {
@@ -49,7 +94,8 @@ const extractChatTextFromEvent = (ev: Record<string, unknown>): string => {
     if (note && typeof note.text === "string" && note.text.trim()) return note.text.trim();
   }
 
-  return "";
+  const deep = collectHumanTextFromTree(va);
+  return deep || "";
 };
 
 const FETCH_TIMEOUT_MS = Math.min(
@@ -97,9 +143,9 @@ const parseKommoEventsResponseBody = (
 };
 
 /**
- * Obtém mensagens de chat associadas ao lead (eventos CRM).
+ * Eventos incoming/outgoing_chat_message (texto costuma faltar — só id da mensagem).
  */
-export const fetchKommoLeadChatMessages = async (
+const fetchKommoChatLinesFromEvents = async (
   leadId: number,
 ): Promise<{ ok: boolean; lines: KommoParsedChatLine[]; error?: string }> => {
   const config = getKommoConfig();
@@ -195,6 +241,95 @@ export const fetchKommoLeadChatMessages = async (
 
   lines.sort((a, b) => a.rawTs - b.rawTs);
   return { ok: true, lines };
+};
+
+/**
+ * Histórico real via Chats API (Amojo) quando há scope + secret; senão tenta eventos.
+ */
+export const fetchKommoLeadChatMessages = async (
+  leadId: number,
+): Promise<{ ok: boolean; lines: KommoParsedChatLine[]; error?: string }> => {
+  const config = getKommoConfig();
+  if (!config) {
+    return {
+      ok: false,
+      lines: [],
+      error:
+        "Kommo API não configurada no servidor (KOMMO_BEARER_TOKEN + KOMMO_SUBDOMAIN).",
+    };
+  }
+
+  const resolved = await findKommoChatIdForLead(leadId);
+  const amojoCfg = getAmojoChatConfigFromEnv();
+
+  if (resolved.ok) {
+    if (amojoCfg) {
+      const hist = await fetchAmojoChatHistoryAll(
+        resolved.chatId,
+        FETCH_TIMEOUT_MS,
+      );
+      if (!hist.ok) {
+        return { ok: false, lines: [], error: hist.error };
+      }
+      if (hist.rows.length > 0) {
+        return {
+          ok: true,
+          lines: hist.rows.map((r) => ({
+            eventId: r.eventId,
+            text: r.text,
+            rawTs: r.rawTs,
+            sender: r.sender,
+          })),
+        };
+      }
+    } else {
+      const earlyEv = await fetchKommoChatLinesFromEvents(leadId);
+      if (earlyEv.ok && earlyEv.lines.length > 0) {
+        return { ok: true, lines: earlyEv.lines };
+      }
+      return {
+        ok: false,
+        lines: [],
+        error:
+          "A conversa foi encontrada no Kommo (chat_id), mas faltam no servidor as variáveis " +
+          "KOMMO_CHAT_CHANNEL_SECRET e KOMMO_CHAT_SCOPE_ID — secret e scope do canal de chat na integração Kommo " +
+          "(Doc: Get chat history / Chats API). Sem isto, a API só devolve o ID da mensagem nos eventos, não o texto.",
+      };
+    }
+  }
+
+  const fromEv = await fetchKommoChatLinesFromEvents(leadId);
+  if (!fromEv.ok) {
+    const parts = [
+      fromEv.error || "Falha nos eventos.",
+      !resolved.ok ? resolved.error : null,
+    ].filter(Boolean);
+    return {
+      ok: false,
+      lines: [],
+      error: parts.join(" "),
+    };
+  }
+
+  if (fromEv.lines.length > 0) {
+    return { ok: true, lines: fromEv.lines };
+  }
+
+  const hint =
+    resolved.ok && amojoCfg
+      ? " Histórico Amojo devolveu 0 mensagens e os eventos não tinham texto."
+      : !resolved.ok
+        ? ` ${resolved.error}`
+        : "";
+
+  return {
+    ok: false,
+    lines: [],
+    error:
+      "Nenhuma mensagem com texto encontrada para este lead." +
+      hint +
+      " Configure KOMMO_CHAT_CHANNEL_SECRET + KOMMO_CHAT_SCOPE_ID (Chats API), ou confirme o WhatsApp no lead.",
+  };
 };
 
 /**
