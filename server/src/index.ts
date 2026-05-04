@@ -25,6 +25,10 @@ import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
+import {
+  fetchKommoLeadChatMessages,
+  persistKommoChatLines,
+} from "./kommo-lead-chat-events.js";
 
 /** Visível na aba Network (resposta) — sem dados sensíveis. */
 const setKommoSyncTraceHeaders = (
@@ -459,6 +463,103 @@ app.post(
         `error;reason=exception;detail=${msg.slice(0, 180)}`,
         requestId || undefined,
       );
+      return res.status(500).json({ error: msg });
+    }
+  },
+);
+
+/**
+ * Mensagens de chat do lead (API Kommo v4 events: incoming/outgoing_chat_message).
+ * Grava em `messages` no Supabase para reutilização offline.
+ */
+app.get(
+  "/api/kommo/leads/:leadId/messages",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+
+      const leadId = parseInt(String(req.params.leadId), 10);
+      if (!Number.isFinite(leadId) || leadId <= 0) {
+        return res.status(400).json({ error: "leadId inválido." });
+      }
+
+      if (!supabaseAdmin) {
+        return res.status(503).json({ error: "Supabase não configurado no servidor." });
+      }
+
+      const db = supabaseAdmin as any;
+      const { data: hook, error: hookErr } = await db
+        .from("webhooks_kommo")
+        .select("status")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (hookErr) {
+        return res.status(500).json({ error: hookErr.message });
+      }
+
+      const st = String(hook?.status || "").toLowerCase();
+      if (!hook || st !== "active") {
+        return res.status(403).json({
+          error:
+            "Ative o Kommo CRM em Ajustes (webhook) antes de carregar mensagens.",
+        });
+      }
+
+      const chat = await fetchKommoLeadChatMessages(leadId);
+      if (!chat.ok) {
+        return res.status(502).json({
+          ok: false,
+          error: chat.error ?? "Falha ao obter eventos de chat no Kommo.",
+        });
+      }
+
+      const { data: convRow } = await db
+        .from("conversations")
+        .select("contact_name")
+        .eq("user_id", userId)
+        .eq("instance_id", "kommo")
+        .eq("contact_jid", `kommo:${leadId}`)
+        .maybeSingle();
+
+      const contactName =
+        String((convRow as { contact_name?: string } | null)?.contact_name || "").trim() ||
+        `Lead ${leadId}`;
+
+      const persist = await persistKommoChatLines(
+        userId,
+        leadId,
+        chat.lines,
+        contactName,
+      );
+      if (!persist.ok) {
+        return res.status(500).json({
+          ok: false,
+          error: persist.error ?? "Erro ao gravar mensagens.",
+        });
+      }
+
+      console.log(
+        `[kommo/leads/messages] user=${userId} lead=${leadId} count=${chat.lines.length}`,
+      );
+
+      return res.json({
+        ok: true,
+        count: chat.lines.length,
+        messages: chat.lines.map((l) => ({
+          id: l.eventId,
+          sender: l.sender,
+          body: l.text,
+          timestamp: Math.round(l.rawTs),
+        })),
+      });
+    } catch (error: unknown) {
+      const msg =
+        error instanceof Error ? error.message : "Erro ao carregar mensagens Kommo.";
       return res.status(500).json({ error: msg });
     }
   },

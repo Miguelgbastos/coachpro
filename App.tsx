@@ -39,6 +39,7 @@ import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { syncKommoLeads } from "./src/services/kommo-sync-api";
+import { fetchKommoLeadMessagesForLead } from "./src/services/kommo-lead-messages-api";
 import {
   isKommoWebhookRowActive,
   isKommoWebhookStatusActive,
@@ -433,6 +434,8 @@ const App: React.FC = () => {
   const kommoWebhookSyncGenerationRef = useRef(0);
   /** Evita spam de avisos quando o sync automático falha repetidamente. */
   const lastKommoSyncFailureNoticeAtRef = useRef(0);
+  /** Uma carga de histórico Kommo (API eventos) por sessão, por montagem. */
+  const kommoChatFetchedRef = useRef<Set<string>>(new Set());
 
   /** Busca fotos de perfil em lote para sessões que têm contactJid mas não têm profilePicture (ex.: carregadas do Supabase ou do histórico). */
   const fillMissingProfilePictures = (sessionsToFill: ChatSession[]) => {
@@ -1605,6 +1608,7 @@ const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    kommoChatFetchedRef.current.clear();
     setSessions([]);
     setInstanceCriteria(new Map());
     setConnections([]);
@@ -2367,6 +2371,75 @@ const App: React.FC = () => {
     activeSessionId && displayedSessions.some((s) => s.id === activeSessionId)
       ? displayedSessions.find((s) => s.id === activeSessionId) || null
       : null;
+
+  // Kommo: histórico de chat vem da API v4 (eventos), não do WhatsApp nem do cache inicial.
+  useEffect(() => {
+    if (!user?.id || !activeSessionId || !activeDisplayedSession) return;
+    const jid = activeDisplayedSession.contactJid;
+    if (!jid?.startsWith("kommo:")) return;
+    if (kommoChatFetchedRef.current.has(activeSessionId)) return;
+    if (activeDisplayedSession.messages.length > 0) {
+      kommoChatFetchedRef.current.add(activeSessionId);
+      return;
+    }
+
+    const leadId = parseInt(jid.replace(/^kommo:/, ""), 10);
+    if (!Number.isFinite(leadId) || leadId <= 0) return;
+
+    kommoChatFetchedRef.current.add(activeSessionId);
+
+    let cancelled = false;
+    setMessagesLoadingSessionId(activeSessionId);
+    void (async () => {
+      try {
+        const rows = await fetchKommoLeadMessagesForLead(leadId);
+        if (cancelled) return;
+        const contactName = activeDisplayedSession.contactName || "";
+        const messages: Message[] = rows.map((m) => ({
+          id: m.id,
+          sender: m.sender,
+          text: m.text,
+          timestamp: new Date(m.rawTimestamp).toLocaleTimeString("pt-BR", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          contactName,
+          rawTimestamp: m.rawTimestamp,
+        }));
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === activeSessionId
+              ? { ...s, messages, messagesHasMore: false }
+              : s,
+          ),
+        );
+      } catch (e) {
+        if (!cancelled) {
+          publishNotice({
+            title: "Kommo CRM",
+            message:
+              e instanceof Error
+                ? e.message
+                : "Não foi possível carregar o histórico de mensagens do Kommo.",
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          setMessagesLoadingSessionId(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    user?.id,
+    activeSessionId,
+    activeDisplayedSession?.id,
+    activeDisplayedSession?.contactJid,
+    activeDisplayedSession?.contactName,
+    activeDisplayedSession?.messages.length,
+  ]);
 
   const isHistoryLoading = Object.values(historyLoadingByInstance).some(Boolean);
 
