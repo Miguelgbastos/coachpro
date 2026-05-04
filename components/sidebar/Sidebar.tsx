@@ -79,14 +79,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
       };
     }
 
-    const term = searchFilter.toLowerCase();
-    const filtered = limitedSessions.filter(
-      (session) =>
-        session.contactName.toLowerCase().includes(term) ||
-        getDisplayContactName(session.contactName).toLowerCase().includes(term) ||
-        session.lastMessage.toLowerCase().includes(term) ||
-        session.messages.some((m) => m.text.toLowerCase().includes(term)),
-    );
+    const term = searchFilter.trim().toLowerCase();
+    const termDigitsOnly = /^\d+$/.test(term);
+
+    const filtered = limitedSessions.filter((session) => {
+      if (session.contactName.toLowerCase().includes(term)) return true;
+      if (getDisplayContactName(session.contactName).toLowerCase().includes(term))
+        return true;
+      if (session.lastMessage.toLowerCase().includes(term)) return true;
+      if (session.messages.some((m) => m.text.toLowerCase().includes(term))) return true;
+      if (session.id.toLowerCase().includes(term)) return true;
+      if (session.contactJid?.toLowerCase().includes(term)) return true;
+      const jid = session.contactJid;
+      if (jid && /^kommo:\d+$/i.test(jid)) {
+        const leadDigits = jid.replace(/^kommo:/i, "");
+        if (termDigitsOnly && leadDigits.includes(term)) return true;
+      }
+      return false;
+    });
 
     return {
       filteredSessions: filtered,

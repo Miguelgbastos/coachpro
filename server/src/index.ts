@@ -504,6 +504,10 @@ app.get(
 
       const st = String(hook?.status || "").toLowerCase();
       if (!hook || st !== "active") {
+        res.setHeader(
+          "X-CoachPro-Kommo-Messages",
+          `lead=${leadId};error=webhook_inactive`,
+        );
         return res.status(403).json({
           error:
             "Ative o Kommo CRM em Ajustes (webhook) antes de carregar mensagens.",
@@ -512,6 +516,10 @@ app.get(
 
       const chat = await fetchKommoLeadChatMessages(leadId);
       if (!chat.ok) {
+        res.setHeader(
+          "X-CoachPro-Kommo-Messages",
+          `lead=${leadId};error=kommo_events`,
+        );
         return res.status(502).json({
           ok: false,
           error: chat.error ?? "Falha ao obter eventos de chat no Kommo.",
@@ -537,6 +545,10 @@ app.get(
         contactName,
       );
       if (!persist.ok) {
+        res.setHeader(
+          "X-CoachPro-Kommo-Messages",
+          `lead=${leadId};error=persist`,
+        );
         return res.status(500).json({
           ok: false,
           error: persist.error ?? "Erro ao gravar mensagens.",
@@ -545,6 +557,11 @@ app.get(
 
       console.log(
         `[kommo/leads/messages] user=${userId} lead=${leadId} count=${chat.lines.length}`,
+      );
+
+      res.setHeader(
+        "X-CoachPro-Kommo-Messages",
+        `count=${chat.lines.length};lead=${leadId};persist=${persist.ok ? "ok" : "err"}`,
       );
 
       return res.json({
