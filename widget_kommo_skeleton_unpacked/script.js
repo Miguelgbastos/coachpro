@@ -15,6 +15,7 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
     connected: false,
     status: "missing",
     subdomain: "",
+    error: "",
   };
 
   var escapeHtml = function (value) {
@@ -134,14 +135,30 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
         kommoOauthState.connected = !!(res && res.connected);
         kommoOauthState.status = trimStr(res && res.status) || "missing";
         kommoOauthState.subdomain = trimStr(res && res.subdomain) || subdomain;
+        kommoOauthState.error = "";
         if (done) done();
       },
       error: function () {
         kommoOauthState.connected = false;
         kommoOauthState.status = "missing";
         kommoOauthState.subdomain = subdomain;
+        kommoOauthState.error = "Falha ao consultar status OAuth Kommo.";
         if (done) done();
       },
+    });
+  };
+
+  var refreshKommoOAuthStatusWithRetry = function (attempt, maxAttempts) {
+    var nextAttempt = Number(attempt || 1);
+    var cap = Number(maxAttempts || 8);
+    fetchKommoOAuthStatus(function () {
+      scheduleMountSettings();
+      if (kommoOauthState.connected) return;
+      if (nextAttempt >= cap) return;
+      if (kommoOauthState.status === "linked_to_other_user") return;
+      window.setTimeout(function () {
+        refreshKommoOAuthStatusWithRetry(nextAttempt + 1, cap);
+      }, 900);
     });
   };
 
@@ -166,6 +183,20 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
       return '<div style="margin-top:8px;padding:8px;border:1px solid #9ae6b4;background:#f0fff4;border-radius:6px;font-size:11px;color:#276749;"><b>Kommo OAuth:</b> conectado (' +
         escapeHtml(kommoOauthState.subdomain || "conta atual") +
         ")</div>";
+    }
+    if (kommoOauthState.status === "linked_to_other_user") {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #f6ad55;background:#fffaf0;border-radius:6px;font-size:11px;color:#9c4221;"><b>Kommo OAuth:</b> conectado em outro usuário Coach Pro. Faça login na conta correta e reconecte.</div>';
+    }
+    if (kommoOauthState.status === "expired") {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #f6ad55;background:#fffaf0;border-radius:6px;font-size:11px;color:#9c4221;"><b>Kommo OAuth:</b> expirado. Clique em "Conectar Kommo OAuth".</div>';
+    }
+    if (kommoOauthState.status === "processing") {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #90cdf4;background:#ebf8ff;border-radius:6px;font-size:11px;color:#2a4365;"><b>Kommo OAuth:</b> processando retorno de autenticação...</div>';
+    }
+    if (kommoOauthState.error) {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #feb2b2;background:#fff5f5;border-radius:6px;font-size:11px;color:#c53030;"><b>Kommo OAuth:</b> ' +
+        escapeHtml(kommoOauthState.error) +
+        "</div>";
     }
     return '<div style="margin-top:8px;padding:8px;border:1px solid #feb2b2;background:#fff5f5;border-radius:6px;font-size:11px;color:#c53030;"><b>Kommo OAuth:</b> não conectado.</div>';
   };
@@ -269,8 +300,15 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
         }
         if (data.type === KOMMO_OAUTH_MSG_TYPE && data.payload) {
           if (data.payload.ok) {
-            kommoOauthState.connected = true;
-            kommoOauthState.status = "active";
+            kommoOauthState.connected = false;
+            kommoOauthState.status = "processing";
+            kommoOauthState.error = "";
+            refreshKommoOAuthStatusWithRetry(1, 10);
+          } else {
+            kommoOauthState.connected = false;
+            kommoOauthState.status = "missing";
+            kommoOauthState.error = trimStr(data.payload.error) || "Falha ao concluir OAuth Kommo.";
+            scheduleMountSettings();
           }
           $(document).trigger("coachpro:kommo-oauth-updated");
         }

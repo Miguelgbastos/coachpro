@@ -285,6 +285,33 @@ export const getKommoOAuthStatus = async (params: {
     throw new Error(`Falha ao consultar status OAuth Kommo: ${error.message}`);
   }
   if (!data) {
+    if (subdomain && coachProUserId) {
+      const { data: bySubdomain, error: bySubErr } = await db()
+        .from("kommo_oauth_installations")
+        .select("status, expires_at, kommo_subdomain, kommo_account_id")
+        .eq("kommo_subdomain", subdomain)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (bySubErr) {
+        throw new Error(
+          `Falha ao consultar status OAuth Kommo (subdomínio): ${bySubErr.message}`,
+        );
+      }
+      if (bySubdomain) {
+        const subExp = String(bySubdomain.expires_at || "").trim() || null;
+        const subExpired =
+          !!subExp && new Date(subExp).getTime() <= Date.now() + 60_000;
+        const subStatus = String(bySubdomain.status || "inactive");
+        return {
+          connected: false,
+          status: subExpired ? "expired" : "linked_to_other_user",
+          subdomain: String(bySubdomain.kommo_subdomain || "") || subdomain || null,
+          accountId: Number(bySubdomain.kommo_account_id || 0) || null,
+          expiresAt: subExp,
+        };
+      }
+    }
     return {
       connected: false,
       status: "missing",
