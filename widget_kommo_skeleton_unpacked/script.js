@@ -1,0 +1,431 @@
+define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
+  var EVT_NS = ".coachprowidget";
+  var SESSION_KEY = "coachpro_kommo_auth_v4";
+  var INJECT_MARKER_ID = "wt-coachpro-auth-injected";
+  var BRIDGE_MSG_TYPE = "COACHPRO_KOMMO_WIDGET_AUTH";
+  var KOMMO_OAUTH_MSG_TYPE = "COACHPRO_KOMMO_OAUTH_DONE";
+
+  var COACHPRO_APP_ORIGIN = "https://app.coachpro.ia.br";
+  var ANALYZE_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/analyze";
+  var BRIDGE_PATH = "/kommo-widget-bridge";
+  var KOMMO_OAUTH_START_PATH = "/integrations/kommo/oauth/start";
+  var KOMMO_OAUTH_STATUS_PATH = "/integrations/kommo/oauth/status";
+
+  var kommoOauthState = {
+    connected: false,
+    status: "missing",
+    subdomain: "",
+  };
+
+  var escapeHtml = function (value) {
+    if (value == null) return "";
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  };
+
+  var trimStr = function (v) {
+    return v == null ? "" : String(v).trim();
+  };
+
+  var detectKommoSubdomain = function () {
+    try {
+      var host = trimStr(window.location.hostname).toLowerCase();
+      if (host.endsWith(".kommo.com")) return host.replace(/\.kommo\.com$/, "");
+      return host;
+    } catch (e) {
+      return "";
+    }
+  };
+
+  var readAuthSession = function () {
+    try {
+      var raw = localStorage.getItem(SESSION_KEY);
+      if (!raw) return null;
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.access_token) return null;
+      var exp = Number(parsed.expires_at) || 0;
+      if (exp && Date.now() / 1000 > exp - 60) return null;
+      return parsed;
+    } catch (e) {
+      return null;
+    }
+  };
+
+  var saveAuthSession = function (payload) {
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        access_token: payload.access_token,
+        refresh_token: payload.refresh_token || "",
+        expires_at: Number(payload.expires_at) || 0,
+        user_id: trimStr(payload.user_id),
+        user_email: trimStr(payload.user_email),
+        captured_at: new Date().toISOString(),
+      }),
+    );
+  };
+
+  var openCoachProAuthPopup = function () {
+    var origin = trimStr((window.location && window.location.origin) || "");
+    var url =
+      COACHPRO_APP_ORIGIN +
+      BRIDGE_PATH +
+      "?origin=" +
+      encodeURIComponent(origin || "*");
+    var w = 520;
+    var h = 640;
+    var left = window.screenX + (window.outerWidth - w) / 2;
+    var top = window.screenY + (window.outerHeight - h) / 2;
+    window.open(
+      url,
+      "coachpro_kommo_oauth",
+      "scrollbars=yes,resizable=yes,width=" +
+        w +
+        ",height=" +
+        h +
+        ",left=" +
+        left +
+        ",top=" +
+        top,
+    );
+  };
+
+  var openKommoOAuthPopup = function () {
+    var auth = readAuthSession();
+    var subdomain = detectKommoSubdomain();
+    if (!auth || !auth.user_id) {
+      alert("Faça login na Coach Pro antes de conectar o OAuth da Kommo.");
+      return;
+    }
+    if (!subdomain) {
+      alert("Subdomínio Kommo não detectado.");
+      return;
+    }
+    var url =
+      COACHPRO_APP_ORIGIN +
+      KOMMO_OAUTH_START_PATH +
+      "?coachpro_user_id=" +
+      encodeURIComponent(auth.user_id) +
+      "&subdomain=" +
+      encodeURIComponent(subdomain);
+    window.open(
+      url,
+      "coachpro_kommo_marketplace_oauth",
+      "scrollbars=yes,resizable=yes,width=860,height=700",
+    );
+  };
+
+  var fetchKommoOAuthStatus = function (done) {
+    var auth = readAuthSession();
+    var subdomain = detectKommoSubdomain();
+    $.ajax({
+      url: COACHPRO_APP_ORIGIN + KOMMO_OAUTH_STATUS_PATH,
+      method: "GET",
+      dataType: "json",
+      data: {
+        subdomain: subdomain,
+        coachpro_user_id: auth && auth.user_id,
+      },
+      success: function (res) {
+        kommoOauthState.connected = !!(res && res.connected);
+        kommoOauthState.status = trimStr(res && res.status) || "missing";
+        kommoOauthState.subdomain = trimStr(res && res.subdomain) || subdomain;
+        if (done) done();
+      },
+      error: function () {
+        kommoOauthState.connected = false;
+        kommoOauthState.status = "missing";
+        kommoOauthState.subdomain = subdomain;
+        if (done) done();
+      },
+    });
+  };
+
+  var formatCoachProSummary = function (auth) {
+    if (!auth) {
+      return '<div style="padding:10px;border:1px dashed #ccc;border-radius:6px;background:#fafafa;font-size:11px;color:#555;"><b>Coach Pro:</b> não autenticado.</div>';
+    }
+    return (
+      '<div style="padding:10px;border:1px solid #c6f6d5;border-radius:6px;background:#f0fff4;font-size:11px;color:#22543d;line-height:1.45;">' +
+      "<div><b>E-mail:</b> " +
+      escapeHtml(auth.user_email || "—") +
+      "</div>" +
+      "<div><b>User ID:</b> " +
+      escapeHtml(auth.user_id || "—") +
+      "</div>" +
+      "</div>"
+    );
+  };
+
+  var formatKommoOAuthSummary = function () {
+    if (kommoOauthState.connected) {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #9ae6b4;background:#f0fff4;border-radius:6px;font-size:11px;color:#276749;"><b>Kommo OAuth:</b> conectado (' +
+        escapeHtml(kommoOauthState.subdomain || "conta atual") +
+        ")</div>";
+    }
+    return '<div style="margin-top:8px;padding:8px;border:1px solid #feb2b2;background:#fff5f5;border-radius:6px;font-size:11px;color:#c53030;"><b>Kommo OAuth:</b> não conectado.</div>';
+  };
+
+  var buildSettingsMarkup = function () {
+    var auth = readAuthSession();
+    return (
+      '<div class="wt-coachpro-custom-settings" style="padding:12px;font-family:sans-serif;font-size:12px;color:#333;margin-bottom:12px;border:1px solid #e2e8f0;border-radius:8px;background:#fafafa;">' +
+      '<div style="font-weight:bold;margin-bottom:10px;color:#00aeef;">Coach Pro — autenticação dupla</div>' +
+      formatCoachProSummary(auth) +
+      formatKommoOAuthSummary() +
+      '<button type="button" id="wt-settings-btn-coachpro-auth" style="margin-top:10px;width:100%;padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">' +
+      (auth ? "Reautenticar na Coach Pro" : "Entrar na Coach Pro") +
+      "</button>" +
+      '<button type="button" id="wt-settings-btn-kommo-oauth" style="margin-top:8px;width:100%;padding:10px;background:#0f62fe;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">Conectar Kommo OAuth (Marketplace)</button>' +
+      '<p style="font-size:10px;color:#718096;margin-top:8px;line-height:1.35;">1) Login Coach Pro 2) Conectar OAuth Kommo 3) Salvar webhook no campo acima.</p>' +
+      "</div>"
+    );
+  };
+
+  var mountSettingsPanel = function () {
+    var $custom = $("#_custom_content").first();
+    var $input = $('input[name="kommo_instance_webhook_url"]').first();
+    var $row = $input
+      .closest(".widget_settings_block__item,.widget-settings__field,.widget_settings__field,.widget-settings__row,.integration-settings__field,.settings-widget__row,.fields__row,.form-group,tr")
+      .first();
+    if (!$row.length) $row = $input.parent();
+    if ($custom.length) {
+      $("#" + INJECT_MARKER_ID).remove();
+      $custom.html(buildSettingsMarkup());
+      return true;
+    }
+    if (!$input.length) return false;
+    var $marker = $("#" + INJECT_MARKER_ID);
+    if (!$marker.length) {
+      $row.after('<div id="' + INJECT_MARKER_ID + '" style="margin-top:12px;"></div>');
+      $marker = $("#" + INJECT_MARKER_ID);
+    }
+    $marker.html(buildSettingsMarkup()).insertAfter($row);
+    return true;
+  };
+
+  var validateAuthConfigured = function (settings) {
+    if (!trimStr(settings.kommo_instance_webhook_url)) {
+      return "Configure o webhook no campo Webhook Kommo CRM.";
+    }
+    var auth = readAuthSession();
+    if (!auth || !auth.access_token) {
+      return "Faça login na Coach Pro nas configurações do widget.";
+    }
+    if (!kommoOauthState.connected) {
+      return "Conecte o OAuth da Kommo (botão azul) antes de analisar.";
+    }
+    return null;
+  };
+
+  var parseLeadName = function () {
+    try {
+      var card = AMOCRM.data.current_card;
+      if (card && card.name) return trimStr(card.name);
+    } catch (e) {}
+    return "";
+  };
+
+  var bindSettingsButtons = function () {
+    $(document)
+      .off("click" + EVT_NS, "#wt-settings-btn-coachpro-auth")
+      .on("click" + EVT_NS, "#wt-settings-btn-coachpro-auth", function () {
+        openCoachProAuthPopup();
+      });
+    $(document)
+      .off("click" + EVT_NS, "#wt-settings-btn-kommo-oauth")
+      .on("click" + EVT_NS, "#wt-settings-btn-kommo-oauth", function () {
+        openKommoOAuthPopup();
+      });
+  };
+
+  var scheduleMountSettings = function () {
+    var tries = 0;
+    var tick = function () {
+      if (mountSettingsPanel()) {
+        bindSettingsButtons();
+        return;
+      }
+      tries += 1;
+      if (tries < 80) window.setTimeout(tick, 120);
+    };
+    tick();
+  };
+
+  var bindBridgeMessages = function () {
+    if (window.__coachproKommoBridgeBound) return;
+    window.__coachproKommoBridgeBound = true;
+    window.addEventListener("message", function (ev) {
+      try {
+        var data = ev.data || {};
+        if (data.type === BRIDGE_MSG_TYPE && data.payload && ev.origin === COACHPRO_APP_ORIGIN) {
+          saveAuthSession(data.payload);
+          $(document).trigger("coachpro:kommo-auth-updated");
+          return;
+        }
+        if (data.type === KOMMO_OAUTH_MSG_TYPE && data.payload) {
+          if (data.payload.ok) {
+            kommoOauthState.connected = true;
+            kommoOauthState.status = "active";
+          }
+          $(document).trigger("coachpro:kommo-oauth-updated");
+        }
+      } catch (e) {}
+    });
+  };
+
+  var CustomWidget = function () {
+    var self = this;
+    this.callbacks = {
+      render: function () {
+        bindBridgeMessages();
+        self.render_template(
+          {
+            caption: { class_name: "wt-widget-caption" },
+            body: "",
+            render:
+              '<div style="padding:15px;background:#fff;border:1px solid #e1e1e1;border-radius:8px;font-family:sans-serif;">' +
+              '<h4 style="color:#00aeef;margin:0 0 10px 0;">Coach Pro AI</h4>' +
+              '<div id="wt-analysis-result" style="font-size:13px;color:#333;line-height:1.4;">Clique para gerar a estratégia de venda para este lead.</div>' +
+              '<button id="wt-btn-analyze" type="button" style="width:100%;margin-top:15px;padding:12px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">ANALISAR AGORA</button>' +
+              "</div>",
+          },
+          {},
+        );
+        return true;
+      },
+      init: function () {
+        return true;
+      },
+      bind_actions: function () {
+        fetchKommoOAuthStatus(function () {
+          scheduleMountSettings();
+        });
+        $(document).on("coachpro:kommo-auth-updated" + EVT_NS, function () {
+          fetchKommoOAuthStatus(scheduleMountSettings);
+        });
+        $(document).on("coachpro:kommo-oauth-updated" + EVT_NS, function () {
+          fetchKommoOAuthStatus(scheduleMountSettings);
+        });
+
+        $(document)
+          .off("click" + EVT_NS, "#wt-btn-analyze")
+          .on("click" + EVT_NS, "#wt-btn-analyze", function () {
+            var $btn = $(this);
+            var $result = $("#wt-analysis-result");
+            var settings = self.get_settings();
+            var authErr = validateAuthConfigured(settings);
+            if (authErr) {
+              $result.html('<b style="color:red;">' + escapeHtml(authErr) + "</b>");
+              return;
+            }
+            var session = readAuthSession();
+            var feedEl = document.querySelector(
+              ".js-card-feed, .feed__list, .js-feed-container, .card-main-feed, #feed-container",
+            );
+            var historico = feedEl ? String(feedEl.innerText || "").replace(/\u0000/g, "").trim() : "";
+            if (!historico || historico.length < 10) {
+              $result.html('<b style="color:orange;">Role o feed do lead e tente novamente.</b>');
+              return;
+            }
+
+            var leadId = AMOCRM.data.current_card.id;
+            var subdomain = detectKommoSubdomain();
+            var idempotencyKey = "kommo:" + leadId + ":" + new Date().toISOString();
+            $btn.prop("disabled", true).text("ESCANEANDO...");
+            $result.html("<div>Lendo conversa visível e processando...</div>");
+
+            $.ajax({
+              url: ANALYZE_URL,
+              method: "POST",
+              timeout: 45000,
+              headers: { Authorization: "Bearer " + session.access_token },
+              contentType: "application/json",
+              data: JSON.stringify({
+                lead_id: leadId,
+                lead_name: parseLeadName(),
+                historico_bruto: historico,
+                idempotency_key: idempotencyKey,
+                user_id: session.user_id,
+                kommo_subdomain: subdomain,
+                kommo_referer: window.location.hostname,
+              }),
+              success: function (res) {
+                var data = typeof res === "string" ? JSON.parse(res) : res;
+                if (data && data.output) {
+                  var output = data.output;
+                  $result.html(
+                    '<div><b>Perfil DISC:</b> ' +
+                      escapeHtml(output.perfil_disc || "N/A") +
+                      "</div>" +
+                      '<div style="margin-top:6px;"><b>Próxima ação:</b> ' +
+                      escapeHtml(output.proxima_acao || "N/A") +
+                      "</div>",
+                  );
+                } else {
+                  $result.html(
+                    '<div style="white-space:pre-wrap;">' +
+                      escapeHtml(JSON.stringify(data)) +
+                      "</div>",
+                  );
+                }
+              },
+              error: function (xhr, status) {
+                if (status === "timeout") {
+                  $result.html(
+                    '<b style="color:orange;">A análise demorou além do limite do widget.</b>',
+                  );
+                } else {
+                  var msg = "Erro ao analisar lead.";
+                  if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
+                    msg = xhr.responseJSON.error;
+                  }
+                  $result.html('<b style="color:red;">' + escapeHtml(msg) + "</b>");
+                }
+              },
+              complete: function () {
+                $btn.prop("disabled", false).text("REANALISAR");
+              },
+            });
+          });
+        return true;
+      },
+      settings: function () {
+        fetchKommoOAuthStatus(scheduleMountSettings);
+        return true;
+      },
+      advancedSettings: function () {
+        self.render_template(
+          {
+            caption: { class_name: "wt-coachpro-advanced-caption" },
+            body: "",
+            render:
+              '<div class="wt-coachpro-advanced-settings" style="padding:8px 4px 28px;max-width:640px;font-family:sans-serif;">' +
+              '<p style="font-size:12px;color:#4a5568;">Conecte Coach Pro e Kommo OAuth aqui se necessário.</p>' +
+              buildSettingsMarkup() +
+              "</div>",
+          },
+          {},
+        );
+        bindSettingsButtons();
+        return true;
+      },
+      onSave: function () {
+        return true;
+      },
+      destroy: function () {
+        $(document).off("click" + EVT_NS);
+        $(document).off("coachpro:kommo-auth-updated" + EVT_NS);
+        $(document).off("coachpro:kommo-oauth-updated" + EVT_NS);
+        return true;
+      },
+    };
+    return this;
+  };
+
+  return CustomWidget;
+});

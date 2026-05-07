@@ -20,12 +20,19 @@ import {
   analyzeKommoWidgetPayload,
   buildKommoWidgetNoteText,
 } from "./kommo-widget-analysis-service.js";
-import { incrementAnalysisUsage } from "./usage-service.js";
+import { getPlanAndUsage, incrementAnalysisUsage } from "./usage-service.js";
 import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
 import { fetchKommoLeadChatMessages } from "./kommo-lead-chat-events.js";
+import {
+  buildKommoOAuthStartUrl,
+  completeKommoOAuthCode,
+  getKommoApiCredentials,
+  getKommoOAuthStatus,
+  revokeKommoOAuthInstallation,
+} from "./kommo-oauth-service.js";
 
 /** Visível na aba Network (resposta) — sem dados sensíveis. */
 const setKommoSyncTraceHeaders = (
@@ -94,6 +101,19 @@ const extractBearerToken = (req: express.Request): string => {
 const extractWidgetApiKeyHeader = (req: express.Request): string =>
   String(req.headers["x-coachpro-key"] || "").trim();
 
+const normalizeKommoSubdomain = (value: string): string => {
+  const raw = String(value || "").trim().toLowerCase();
+  if (!raw) return "";
+  const host = raw
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/:\d+$/, "");
+  if (host.endsWith(".kommo.com")) {
+    return host.slice(0, -".kommo.com".length);
+  }
+  return host;
+};
+
 app.use(cors());
 
 app.post(
@@ -105,6 +125,176 @@ app.post(
 );
 
 app.use(express.json());
+
+app.get("/integrations/kommo/oauth/start", async (req, res) => {
+  try {
+    const coachProUserId = String(
+      req.query.coachpro_user_id || req.query.user_id || "",
+    ).trim();
+    const subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
+    const returnUrl = String(req.query.return_url || "").trim();
+    const url = buildKommoOAuthStartUrl({
+      coachProUserId: coachProUserId || null,
+      subdomain: subdomain || null,
+      returnUrl: returnUrl || null,
+    });
+    return res.redirect(url);
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao iniciar OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.get("/integrations/kommo/oauth/callback", async (req, res) => {
+  const error = String(req.query.error || "").trim();
+  const state = String(req.query.state || "").trim();
+  const code = String(req.query.code || "").trim();
+  const referer = String(req.query.referer || "").trim();
+  const clientIdFromCallback = String(req.query.client_id || "").trim();
+
+  const sendHtmlPostMessage = (
+    status: "ok" | "error",
+    payload: Record<string, unknown>,
+  ) => {
+    const payloadJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.status(status === "ok" ? 200 : 400).send(`<!doctype html>
+<html lang="pt-BR">
+  <head><meta charset="utf-8"><title>Coach Pro OAuth</title></head>
+  <body style="font-family:Arial,sans-serif;padding:14px;">
+    <p>${status === "ok" ? "Conexão Kommo concluída." : "Falha na conexão Kommo."}</p>
+    <script>
+      (function(){
+        var data = ${payloadJson};
+        try {
+          if (window.opener) {
+            window.opener.postMessage({
+              type: "COACHPRO_KOMMO_OAUTH_DONE",
+              payload: data
+            }, "*");
+          }
+        } catch (e) {}
+        setTimeout(function(){ window.close(); }, 250);
+      })();
+    </script>
+  </body>
+</html>`);
+  };
+
+  try {
+    if (error) {
+      return sendHtmlPostMessage("error", {
+        ok: false,
+        error,
+      });
+    }
+    if (!state || !code) {
+      return sendHtmlPostMessage("error", {
+        ok: false,
+        error: "Parâmetros OAuth ausentes no callback.",
+      });
+    }
+
+    const installed = await completeKommoOAuthCode({
+      code,
+      state,
+      referer: referer || null,
+      clientIdFromCallback: clientIdFromCallback || null,
+    });
+
+    return sendHtmlPostMessage("ok", {
+      ok: true,
+      installation_id: installed.installationId,
+      subdomain: installed.subdomain,
+      account_id: installed.accountId,
+      coachpro_user_id: installed.coachProUserId,
+    });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Erro ao concluir OAuth Kommo.";
+    return sendHtmlPostMessage("error", {
+      ok: false,
+      error: message,
+    });
+  }
+});
+
+app.get("/integrations/kommo/oauth/status", async (req, res) => {
+  try {
+    const status = await getKommoOAuthStatus({
+      subdomain: String(req.query.subdomain || "").trim() || null,
+      accountId: Number(String(req.query.account_id || "").trim() || 0) || null,
+      coachProUserId: String(
+        req.query.coachpro_user_id || req.query.user_id || "",
+      ).trim(),
+    });
+    return res.status(200).json(status);
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao consultar status OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.post(
+  "/integrations/kommo/oauth/refresh",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+  try {
+    const userId = req.userId;
+    if (!userId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const subdomain = normalizeKommoSubdomain(String(req.body?.subdomain || ""));
+    if (!subdomain) {
+      return res.status(400).json({ error: "subdomain é obrigatório." });
+    }
+    const credentials = await getKommoApiCredentials({
+      subdomain,
+      coachProUserId: userId,
+    });
+    return res.status(200).json({
+      ok: true,
+      subdomain,
+      account_id: credentials.accountId,
+      refreshed: true,
+    });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao atualizar token OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+  },
+);
+
+app.get("/integrations/kommo/webhook/revoke", async (req, res) => {
+  try {
+    await revokeKommoOAuthInstallation({
+      accountId: Number(String(req.query.account_id || "").trim() || 0) || null,
+      subdomain: String(req.query.referer || req.query.subdomain || "").trim() || null,
+    });
+    return res.status(200).json({ ok: true, revoked: true });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao processar revoke OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.post("/integrations/kommo/webhook/revoke", async (req, res) => {
+  try {
+    await revokeKommoOAuthInstallation({
+      accountId: Number(String(req.body?.account_id || "").trim() || 0) || null,
+      subdomain: String(req.body?.referer || req.body?.subdomain || "").trim() || null,
+    });
+    return res.status(200).json({ ok: true, revoked: true });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao processar revoke OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
 
 /**
  * Endpoint síncrono para o Widget do Kommo CRM.
@@ -150,10 +340,54 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
     }
 
     const leadName = String(req.body?.lead_name ?? "").trim();
+    const kommoSubdomain = normalizeKommoSubdomain(
+      String(req.body?.kommo_subdomain ?? req.body?.kommo_referer ?? ""),
+    );
     const idempotencyKey = String(
       req.body?.idempotency_key ||
         `kommo_widget:${jwtUserId || "legacy"}:${leadId}:${new Date().toISOString()}`,
     ).trim();
+
+    const widgetUserId =
+      jwtUserId ||
+      String(req.body?.user_id ?? req.body?.workspace_id ?? "").trim();
+    if (!widgetUserId) {
+      return res.status(401).json({
+        error:
+          "Usuário Coach Pro não identificado no widget. Faça login novamente.",
+      });
+    }
+    if (!kommoSubdomain) {
+      return res.status(400).json({
+        error:
+          "Subdomínio Kommo ausente. Reabra o widget e refaça a conexão OAuth.",
+      });
+    }
+
+    const kommoOauthStatus = await getKommoOAuthStatus({
+      subdomain: kommoSubdomain,
+      coachProUserId: widgetUserId,
+    });
+    if (!kommoOauthStatus.connected) {
+      return res.status(403).json({
+        error:
+          "Conta Kommo sem OAuth ativo para este usuário. Conecte em Configurações do widget.",
+        kommo_oauth_status: kommoOauthStatus.status,
+      });
+    }
+
+    const plan = await getPlanAndUsage(widgetUserId);
+    if (!plan.hasPlan || plan.currentUsages <= 0) {
+      return res.status(402).json({
+        error:
+          "Assinatura Coach Pro sem créditos para análise. Atualize seu plano para continuar.",
+      });
+    }
+
+    const kommoApiCredentials = await getKommoApiCredentials({
+      subdomain: kommoSubdomain,
+      coachProUserId: widgetUserId,
+    });
 
     const analysis = await analyzeKommoWidgetPayload(leadId, historicoBruto);
     const noteText = buildKommoWidgetNoteText(
@@ -162,11 +396,14 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       analysis.usedFallback,
     );
 
-    const noteResult = await createKommoLeadNote({ leadId, noteText });
-
-    const widgetUserId =
-      jwtUserId ||
-      String(req.body?.user_id ?? req.body?.workspace_id ?? "").trim();
+    const noteResult = await createKommoLeadNote({
+      leadId,
+      noteText,
+      overrideConfig: {
+        baseUrl: kommoApiCredentials.baseUrl,
+        bearerToken: kommoApiCredentials.bearerToken,
+      },
+    });
 
     let analysesUsedThisMonth: number | null = null;
     let usageTrackingError: string | null = null;
@@ -217,6 +454,8 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       note_details: noteResult.data,
       fallback_used: analysis.usedFallback,
       fallback_reason: analysis.fallbackReason ?? null,
+      kommo_subdomain: kommoSubdomain,
+      kommo_oauth_status: "active",
       analyses_used_this_month: analysesUsedThisMonth,
       usage_tracking_error: usageTrackingError,
       conversation_id: conversationId,

@@ -47,11 +47,16 @@ export const getKommoConfig = (): {
 export const createKommoLeadNote = async ({
   leadId,
   noteText,
+  overrideConfig,
 }: {
   leadId: number;
   noteText: string;
+  overrideConfig?: {
+    baseUrl: string;
+    bearerToken: string;
+  } | null;
 }): Promise<KommoCallResult> => {
-  const config = getKommoConfig();
+  const config = overrideConfig || getKommoConfig();
   if (!config) {
     return {
       ok: false,
