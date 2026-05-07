@@ -126,14 +126,174 @@ app.post(
 
 app.use(express.json());
 
-/**
- * Compatibilidade para ambientes em que o proxy só encaminha `/api/*` ao backend.
- * Reescreve `/api/integrations/kommo/*` para `/integrations/kommo/*`.
- */
-app.use("/api/integrations/kommo", (req, _res, next) => {
-  const suffix = req.url || "/";
-  req.url = `/integrations/kommo${suffix}`;
-  next();
+app.get("/api/integrations/kommo/oauth/start", async (req, res) => {
+  try {
+    const coachProUserId = String(
+      req.query.coachpro_user_id || req.query.user_id || "",
+    ).trim();
+    const subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
+    const returnUrl = String(req.query.return_url || "").trim();
+    const url = buildKommoOAuthStartUrl({
+      coachProUserId: coachProUserId || null,
+      subdomain: subdomain || null,
+      returnUrl: returnUrl || null,
+    });
+    return res.redirect(url);
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao iniciar OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.get("/api/integrations/kommo/oauth/callback", async (req, res) => {
+  const error = String(req.query.error || "").trim();
+  const state = String(req.query.state || "").trim();
+  const code = String(req.query.code || "").trim();
+  const referer = String(req.query.referer || "").trim();
+  const clientIdFromCallback = String(req.query.client_id || "").trim();
+
+  const sendHtmlPostMessage = (
+    status: "ok" | "error",
+    payload: Record<string, unknown>,
+  ) => {
+    const payloadJson = JSON.stringify(payload).replace(/</g, "\\u003c");
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    return res.status(status === "ok" ? 200 : 400).send(`<!doctype html>
+<html lang="pt-BR">
+  <head><meta charset="utf-8"><title>Coach Pro OAuth</title></head>
+  <body style="font-family:Arial,sans-serif;padding:14px;">
+    <p>${status === "ok" ? "Conexão Kommo concluída." : "Falha na conexão Kommo."}</p>
+    <script>
+      (function(){
+        var data = ${payloadJson};
+        try {
+          if (window.opener) {
+            window.opener.postMessage({
+              type: "COACHPRO_KOMMO_OAUTH_DONE",
+              payload: data
+            }, "*");
+          }
+        } catch (e) {}
+        setTimeout(function(){ window.close(); }, 250);
+      })();
+    </script>
+  </body>
+</html>`);
+  };
+
+  try {
+    if (error) {
+      return sendHtmlPostMessage("error", {
+        ok: false,
+        error,
+      });
+    }
+    if (!state || !code) {
+      return sendHtmlPostMessage("error", {
+        ok: false,
+        error: "Parâmetros OAuth ausentes no callback.",
+      });
+    }
+
+    const installed = await completeKommoOAuthCode({
+      code,
+      state,
+      referer: referer || null,
+      clientIdFromCallback: clientIdFromCallback || null,
+    });
+
+    return sendHtmlPostMessage("ok", {
+      ok: true,
+      installation_id: installed.installationId,
+      subdomain: installed.subdomain,
+      account_id: installed.accountId,
+      coachpro_user_id: installed.coachProUserId,
+    });
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error ? err.message : "Erro ao concluir OAuth Kommo.";
+    return sendHtmlPostMessage("error", {
+      ok: false,
+      error: message,
+    });
+  }
+});
+
+app.get("/api/integrations/kommo/oauth/status", async (req, res) => {
+  try {
+    const status = await getKommoOAuthStatus({
+      subdomain: String(req.query.subdomain || "").trim() || null,
+      accountId: Number(String(req.query.account_id || "").trim() || 0) || null,
+      coachProUserId: String(
+        req.query.coachpro_user_id || req.query.user_id || "",
+      ).trim(),
+    });
+    return res.status(200).json(status);
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao consultar status OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.post(
+  "/api/integrations/kommo/oauth/refresh",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+      const subdomain = normalizeKommoSubdomain(String(req.body?.subdomain || ""));
+      if (!subdomain) {
+        return res.status(400).json({ error: "subdomain é obrigatório." });
+      }
+      const credentials = await getKommoApiCredentials({
+        subdomain,
+        coachProUserId: userId,
+      });
+      return res.status(200).json({
+        ok: true,
+        subdomain,
+        account_id: credentials.accountId,
+        refreshed: true,
+      });
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error ? error.message : "Erro ao atualizar token OAuth Kommo.";
+      return res.status(500).json({ error: message });
+    }
+  },
+);
+
+app.get("/api/integrations/kommo/webhook/revoke", async (req, res) => {
+  try {
+    await revokeKommoOAuthInstallation({
+      accountId: Number(String(req.query.account_id || "").trim() || 0) || null,
+      subdomain: String(req.query.referer || req.query.subdomain || "").trim() || null,
+    });
+    return res.status(200).json({ ok: true, revoked: true });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao processar revoke OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/integrations/kommo/webhook/revoke", async (req, res) => {
+  try {
+    await revokeKommoOAuthInstallation({
+      accountId: Number(String(req.body?.account_id || "").trim() || 0) || null,
+      subdomain: String(req.body?.referer || req.body?.subdomain || "").trim() || null,
+    });
+    return res.status(200).json({ ok: true, revoked: true });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao processar revoke OAuth Kommo.";
+    return res.status(500).json({ error: message });
+  }
 });
 
 app.get("/integrations/kommo/oauth/start", async (req, res) => {

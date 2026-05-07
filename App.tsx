@@ -380,6 +380,20 @@ const mergeDbSessionsIntoState = (
 };
 
 const App: React.FC = () => {
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const path = window.location.pathname || "";
+    const search = window.location.search || "";
+    // Compat: instalações antigas do widget podem abrir /integrations/* (sem /api).
+    if (path === "/integrations/kommo/oauth/start") {
+      window.location.replace(`/api/integrations/kommo/oauth/start${search}`);
+      return;
+    }
+    if (path === "/integrations/kommo/oauth/callback") {
+      window.location.replace(`/api/integrations/kommo/oauth/callback${search}`);
+    }
+  }, []);
+
   const {
     user,
     loading: authLoading,
