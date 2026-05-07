@@ -8,8 +8,8 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
   var COACHPRO_APP_ORIGIN = "https://app.coachpro.ia.br";
   var ANALYZE_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/analyze";
   var BRIDGE_PATH = "/kommo-widget-bridge";
-  var KOMMO_OAUTH_START_PATH = "/integrations/kommo/oauth/start";
-  var KOMMO_OAUTH_STATUS_PATH = "/integrations/kommo/oauth/status";
+  var KOMMO_OAUTH_START_PATH = "/api/integrations/kommo/oauth/start";
+  var KOMMO_OAUTH_STATUS_PATH = "/api/integrations/kommo/oauth/status";
 
   var kommoOauthState = {
     connected: false,

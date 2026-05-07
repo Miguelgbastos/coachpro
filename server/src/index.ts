@@ -126,6 +126,16 @@ app.post(
 
 app.use(express.json());
 
+/**
+ * Compatibilidade para ambientes em que o proxy só encaminha `/api/*` ao backend.
+ * Reescreve `/api/integrations/kommo/*` para `/integrations/kommo/*`.
+ */
+app.use("/api/integrations/kommo", (req, _res, next) => {
+  const suffix = req.url || "/";
+  req.url = `/integrations/kommo${suffix}`;
+  next();
+});
+
 app.get("/integrations/kommo/oauth/start", async (req, res) => {
   try {
     const coachProUserId = String(
