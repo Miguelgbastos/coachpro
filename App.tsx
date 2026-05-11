@@ -329,6 +329,11 @@ const canonicalKommoSessionId = (session: ChatSession): string => {
   return session.id;
 };
 
+const isKommoSession = (session: ChatSession): boolean => {
+  const key = canonicalKommoSessionId(session);
+  return key.startsWith("kommo-");
+};
+
 const mergeDbSessionsIntoState = (
   prev: ChatSession[],
   dbSessions: ChatSession[],
@@ -464,6 +469,7 @@ const App: React.FC = () => {
 
   const [historyLoadingByInstance, setHistoryLoadingByInstance] = useState<Record<string, boolean>>({});
   const [instanceIdsWithSessions, setInstanceIdsWithSessions] = useState<Set<string>>(new Set());
+  const [persistedKommoSessionIds, setPersistedKommoSessionIds] = useState<Set<string>>(new Set());
   /** ID da sessão cujas mensagens estão sendo carregadas (paginação sob demanda) */
   const [messagesLoadingSessionId, setMessagesLoadingSessionId] = useState<string | null>(null);
 
@@ -664,6 +670,16 @@ const App: React.FC = () => {
         if (cancelled || dbSessions.length === 0) return;
 
         setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+        setPersistedKommoSessionIds(() => {
+          const next = new Set<string>();
+          for (const s of dbSessions) {
+            const canonical = canonicalKommoSessionId(s);
+            if (canonical.startsWith("kommo-")) {
+              next.add(canonical);
+            }
+          }
+          return next;
+        });
 
         setInstanceIdsWithSessions((prev) => {
           const next = new Set(prev);
@@ -2396,6 +2412,17 @@ const App: React.FC = () => {
       ? displayedSessions.find((s) => s.id === activeSessionId) || null
       : null;
 
+  // Dashboard: para Kommo, usar apenas sessões confirmadas no Supabase
+  // (evita divergência com o embed causada por sessões transitórias em memória).
+  const dashboardSessions = React.useMemo(
+    () =>
+      displayedSessions.filter((s) => {
+        if (!isKommoSession(s)) return true;
+        return persistedKommoSessionIds.has(canonicalKommoSessionId(s));
+      }),
+    [displayedSessions, persistedKommoSessionIds],
+  );
+
   // Kommo: GET /api/kommo/leads/:id/messages desativado.
   // O histórico permanece vindo pelos eventos já salvos no sistema.
 
@@ -2694,7 +2721,7 @@ const App: React.FC = () => {
         <Dashboard
           userId={user?.id}
           userName={user?.name}
-          sessions={displayedSessions}
+          sessions={dashboardSessions}
           connections={connections}
           hasKommoWebhook={hasKommoWebhook}
           onRenameConnection={handleRenameConnection}
