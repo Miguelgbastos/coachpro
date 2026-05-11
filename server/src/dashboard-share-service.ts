@@ -139,6 +139,21 @@ type EmbedInstanceRow = {
   phone_number: string | null;
 };
 
+type EmbedSessionPayload = {
+  id: string;
+  contactName: string;
+  lastMessage: string;
+  timestamp: string;
+  lastMessageTimestamp: number;
+  messages: Array<Record<string, unknown>>;
+  analysisHistory: Array<Record<string, unknown>>;
+  heatmapHistory: Array<Record<string, unknown>>;
+  contactJid: string;
+  profilePicture?: string;
+  markedAsSale: boolean;
+  customPrompt?: string;
+};
+
 const PAGE_SIZE = 1000;
 
 const fetchAllRows = async <T>(
@@ -180,6 +195,86 @@ const normalizeConnectionStatus = (
   if (value === "connecting") return "connecting";
   if (value === "connected" || value === "active") return "active";
   return "inactive";
+};
+
+const canonicalSessionId = (session: {
+  id?: string;
+  contactJid?: string;
+}): string => {
+  const match = /^kommo:(\d+)$/.exec(String(session.contactJid || ""));
+  if (match) return `kommo-kommo:${match[1]}`;
+  return String(session.id || "");
+};
+
+const mergeSessionsLikeApp = (
+  sessions: EmbedSessionPayload[],
+): EmbedSessionPayload[] => {
+  const map = new Map<string, EmbedSessionPayload>();
+
+  const upsert = (row: EmbedSessionPayload) => {
+    const key = canonicalSessionId({
+      id: String(row.id || ""),
+      contactJid: String(row.contactJid || ""),
+    });
+    if (!key) return;
+
+    const normalized = { ...row, id: key };
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, normalized);
+      return;
+    }
+
+    const existingAnalyses = Array.isArray(existing.analysisHistory) ? existing.analysisHistory : [];
+    const incomingAnalyses = Array.isArray(normalized.analysisHistory) ? normalized.analysisHistory : [];
+    const mergedAnalyses: Array<Record<string, unknown>> = [];
+    const seenA = new Set<string>();
+    for (const a of [...existingAnalyses, ...incomingAnalyses]) {
+      const id = String(a.id || "");
+      if (!id || seenA.has(id)) continue;
+      seenA.add(id);
+      mergedAnalyses.push(a);
+    }
+
+    const existingHeatmaps = Array.isArray(existing.heatmapHistory) ? existing.heatmapHistory : [];
+    const incomingHeatmaps = Array.isArray(normalized.heatmapHistory) ? normalized.heatmapHistory : [];
+    const mergedHeatmaps: Array<Record<string, unknown>> = [];
+    const seenH = new Set<string>();
+    for (const h of [...existingHeatmaps, ...incomingHeatmaps]) {
+      const id = String(h.id || "");
+      if (!id || seenH.has(id)) continue;
+      seenH.add(id);
+      mergedHeatmaps.push(h);
+    }
+
+    const existingTs = Number(existing.lastMessageTimestamp || 0) || 0;
+    const incomingTs = Number(normalized.lastMessageTimestamp || 0) || 0;
+    const newer = incomingTs >= existingTs;
+
+    map.set(key, {
+      ...existing,
+      ...normalized,
+      id: key,
+      analysisHistory: mergedAnalyses.slice(0, 50),
+      heatmapHistory: mergedHeatmaps.slice(0, 20),
+      lastMessageTimestamp: Math.max(existingTs, incomingTs),
+      contactName: String(normalized.contactName || existing.contactName || ""),
+      lastMessage: newer
+        ? String(normalized.lastMessage || "")
+        : String(existing.lastMessage || ""),
+      timestamp: newer
+        ? String(normalized.timestamp || "")
+        : String(existing.timestamp || ""),
+    });
+  };
+
+  for (const s of sessions) upsert(s);
+
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      (Number(b.lastMessageTimestamp || 0) || 0) -
+      (Number(a.lastMessageTimestamp || 0) || 0),
+  );
 };
 
 export async function getEmbedDashboardDataByToken(token: string): Promise<{
@@ -305,7 +400,7 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
       .map(({ created_at, ...rest }) => rest);
   }
 
-  const sessions = conversations.map((conv) => {
+  const rawSessions: EmbedSessionPayload[] = conversations.map((conv) => {
     const timestampMs = Number(conv.last_message_timestamp || 0) || 0;
     return {
       id: `${conv.instance_id}-${conv.contact_jid}`,
@@ -322,6 +417,7 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
       customPrompt: conv.custom_prompt || undefined,
     };
   });
+  const sessions = mergeSessionsLikeApp(rawSessions);
 
   let instances: EmbedInstanceRow[] = [];
   try {
