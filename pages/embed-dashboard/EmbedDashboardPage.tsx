@@ -20,7 +20,11 @@ export const EmbedDashboardPage: React.FC<EmbedDashboardPageProps> = ({ token })
     const validateToken = async () => {
       try {
         setLoading(true);
-        const apiBase = import.meta.env.VITE_API_URL || window.location.origin;
+        const apiBase =
+          (import.meta.env.VITE_API_URL as string | undefined)?.trim() ||
+          (window.location.hostname.includes("coachpro.ia.br")
+            ? window.location.origin
+            : "https://app.coachpro.ia.br");
         const res = await fetch(`${apiBase}/api/embed/dashboard/${token}`);
         
         if (!res.ok) {

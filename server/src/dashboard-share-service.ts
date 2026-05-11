@@ -188,8 +188,8 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
   let heatmaps: EmbedHeatmapRow[] = [];
   let analyses: EmbedAnalysisRow[] = [];
   if (convIds.length > 0) {
-    const [{ data: heatmapData, error: heatmapError }, { data: analysisData, error: analysisError }] =
-      await Promise.all([
+    try {
+      const [{ data: heatmapData }, { data: analysisData }] = await Promise.all([
         supabaseAdmin
           .from("conversation_heatmaps")
           .select("id, conversation_id, payload, created_at")
@@ -201,10 +201,13 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
           .in("conversation_id", convIds)
           .order("created_at", { ascending: false }),
       ]);
-    if (heatmapError) throw heatmapError;
-    if (analysisError) throw analysisError;
-    heatmaps = (heatmapData || []) as EmbedHeatmapRow[];
-    analyses = (analysisData || []) as EmbedAnalysisRow[];
+      heatmaps = (heatmapData || []) as EmbedHeatmapRow[];
+      analyses = (analysisData || []) as EmbedAnalysisRow[];
+    } catch (err) {
+      console.warn(
+        "[dashboard-embed] Falha ao ler heatmaps/analyses; continuando com listas vazias.",
+      );
+    }
   }
 
   const heatmapsByConversation: Record<string, Array<Record<string, unknown>>> = {};
@@ -288,13 +291,18 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
     };
   });
 
-  const { data: instanceData, error: instanceError } = await supabaseAdmin
-    .from("instances")
-    .select("instance_id, name, status, connected_at, phone_number")
-    .eq("user_id", userId);
-  if (instanceError) throw instanceError;
-
-  const instances = (instanceData || []) as EmbedInstanceRow[];
+  let instances: EmbedInstanceRow[] = [];
+  try {
+    const { data: instanceData } = await supabaseAdmin
+      .from("instances")
+      .select("instance_id, name, status, connected_at, phone_number")
+      .eq("user_id", userId);
+    instances = (instanceData || []) as EmbedInstanceRow[];
+  } catch (err) {
+    console.warn(
+      "[dashboard-embed] Falha ao ler instances; continuando com lista vazia.",
+    );
+  }
   const connections = instances.map((instance) => ({
     id: String(instance.instance_id || ""),
     name: String(instance.name || instance.instance_id || "Instância"),
@@ -303,18 +311,24 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
     phoneNumber: instance.phone_number || undefined,
   }));
 
-  const { data: webhookData, error: webhookError } = await supabaseAdmin
-    .from("webhooks_kommo")
-    .select("status, webhook_url")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (webhookError) throw webhookError;
-
-  const hasKommoWebhook = Boolean(
-    webhookData &&
-      String(webhookData.webhook_url || "").trim() &&
-      String(webhookData.status || "").trim().toLowerCase() === "active",
-  );
+  let hasKommoWebhook = false;
+  try {
+    const { data: webhookRows } = await supabaseAdmin
+      .from("webhooks_kommo")
+      .select("status, webhook_url")
+      .eq("user_id", userId)
+      .limit(5);
+    const list = Array.isArray(webhookRows) ? webhookRows : [];
+    hasKommoWebhook = list.some(
+      (row) =>
+        String(row?.webhook_url || "").trim().length > 0 &&
+        String(row?.status || "").trim().toLowerCase() === "active",
+    );
+  } catch (err) {
+    console.warn(
+      "[dashboard-embed] Falha ao ler webhooks_kommo; assumindo webhook inativo.",
+    );
+  }
 
   return {
     userId,
