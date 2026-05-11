@@ -348,8 +348,9 @@ export async function getEmbedDashboardDataByTokenWithUserMatch(
   if (!tokenUserId) {
     throw new Error("Link expirado ou inválido");
   }
-  const preferredUserId = await resolvePreferredUserId(options);
-  const userId = preferredUserId || tokenUserId;
+  // Fonte única para embed: sempre o dono do token compartilhado.
+  // Isso mantém o total de sessões coerente com o dashboard da conta que gerou o link.
+  const userId = tokenUserId;
 
   const conversations = await fetchAllRows<EmbedConversationRow>(
     async (from, to) =>
