@@ -34,6 +34,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   session,
   rightPanel,
   userId,
+  userEmail,
   onUpdateSessionPrompt,
   onUpdateSessionCriteria,
   onSaveAnalysis,
@@ -82,6 +83,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   >([]);
   const [isCoachChatSending, setIsCoachChatSending] = useState(false);
   const coachChatEndRef = useRef<HTMLDivElement>(null);
+  const [isLoadingCoachChatHistory, setIsLoadingCoachChatHistory] = useState(false);
   const [heatmapAnalysisScope, setHeatmapAnalysisScope] =
     useState<HeatmapAnalysisScope | null>(null);
 
@@ -98,11 +100,81 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     prevMessagesLengthRef.current = n;
   }, [session?.id]);
 
+  const resolveLeadIdForInteraction = (currentSession: typeof session): number => {
+    if (!currentSession) return 0;
+    const fromJid = /^kommo:(\d+)$/i.exec(String(currentSession.contactJid || "").trim());
+    if (fromJid) return Number(fromJid[1]) || 0;
+    const fromId = /^kommo-(\d+)$/i.exec(String(currentSession.id || "").trim());
+    if (fromId) return Number(fromId[1]) || 0;
+    const digits = String(currentSession.id || "").replace(/\D/g, "");
+    if (digits.length > 0) {
+      // fallback determinístico para sessões sem lead numérico explícito
+      return Number(digits.slice(-12)) || 0;
+    }
+    return 0;
+  };
+
+  const resolveInstanceIdForInteraction = (currentSession: typeof session): string => {
+    if (!currentSession) return "";
+    const dash = currentSession.id.lastIndexOf("-");
+    return dash > 0 ? currentSession.id.substring(0, dash) : currentSession.id;
+  };
+
+  const resolveProviderForInteraction = (currentSession: typeof session): "kommo" | "whatsapp" | "other" => {
+    if (!currentSession) return "other";
+    if (
+      currentSession.contactJid?.startsWith("kommo:") ||
+      currentSession.id.startsWith("kommo-") ||
+      currentSession.id.startsWith("kommo-kommo:")
+    ) {
+      return "kommo";
+    }
+    if (currentSession.contactJid?.includes("@s.whatsapp.net")) return "whatsapp";
+    return "other";
+  };
+
   useEffect(() => {
     setShowCoachChatDrawer(false);
     setCoachChatInput("");
     setCoachChatMessages([]);
-  }, [session?.id]);
+    if (!userId || !session?.id) return;
+    let cancelled = false;
+    setIsLoadingCoachChatHistory(true);
+    void (async () => {
+      const rows = await supabasePersistence.getCoachChatInteractionsBySession(
+        userId,
+        session.id,
+        { limit: 30 },
+      );
+      if (cancelled || rows.length === 0) {
+        setIsLoadingCoachChatHistory(false);
+        return;
+      }
+      const thread = rows.flatMap((row) => {
+        const list: { id: string; role: "user" | "assistant"; text: string }[] = [];
+        if (row.question_text?.trim()) {
+          list.push({
+            id: `u-${row.id}`,
+            role: "user",
+            text: row.question_text,
+          });
+        }
+        if (row.answer_text?.trim()) {
+          list.push({
+            id: `a-${row.id}`,
+            role: "assistant",
+            text: row.answer_text,
+          });
+        }
+        return list;
+      });
+      setCoachChatMessages(thread);
+      setIsLoadingCoachChatHistory(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.id, userId]);
 
   useEffect(() => {
     if (!userId || !session?.id) {
@@ -476,6 +548,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         ...prev,
         { id: `a-${Date.now()}`, role: "assistant", text: reply },
       ]);
+      if (userId && session.id) {
+        const leadId = resolveLeadIdForInteraction(session);
+        const instanceId = resolveInstanceIdForInteraction(session);
+        const provider = resolveProviderForInteraction(session);
+        await supabasePersistence.saveCoachChatInteraction({
+          userId,
+          userEmail: String(userEmail || ""),
+          sessionId: session.id,
+          leadId,
+          leadJid: session.contactJid || null,
+          instanceId,
+          provider,
+          questionText: q,
+          answerText: reply,
+          idempotencyKey: `coach_chat:${session.id}:${Date.now()}`,
+          payload: {
+            source: "chat_with_coach",
+          },
+        });
+      }
     } catch (error) {
       showErrorToUser(error, "Erro no Chat com o Coach");
     } finally {
@@ -1207,6 +1299,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     como devo abordar um follow-up com esse cliente?
                   </span>{" "}
                   A IA usa o histórico do chat e, se existir, os critérios que você configurou em Ajustes.
+                </p>
+              )}
+              {isLoadingCoachChatHistory && coachChatMessages.length === 0 && (
+                <p className="text-xs text-slate-400 flex items-center gap-2">
+                  <span className="inline-block w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                  Carregando última interação…
                 </p>
               )}
               {coachChatMessages.map((m) => (

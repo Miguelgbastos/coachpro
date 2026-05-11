@@ -31,8 +31,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [searchFilter, setSearchFilter] = useState("");
   const displayUserName = formatDisplayName(userName) || "Usuário";
 
-  // Limite de conversas para exibir (aumentado para histórico mais completo)
-  const MAX_DISPLAYED_CONVERSATIONS = 500;
+  // Exibir todas as conversas sincronizadas (sem corte artificial no Kommo).
+  const MAX_DISPLAYED_CONVERSATIONS = Number.MAX_SAFE_INTEGER;
 
   // Filtra sessões baseado no termo de busca
   const { filteredSessions, totalSessions, hasMoreSessions } = useMemo(() => {

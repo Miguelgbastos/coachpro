@@ -2810,6 +2810,7 @@ const App: React.FC = () => {
         <ChatWindow
           session={activeDisplayedSession}
           userId={user?.id}
+          userEmail={user?.email}
           rightPanel={
             currentView === "settings" && settingsSubView === "credits" ? (
               <CreditsPage

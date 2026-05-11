@@ -141,6 +141,22 @@ export type AnalysisEntryPayload = {
   result: { score: number; strengths: string[]; improvements: string[]; coachingTips: string };
 };
 
+export type CoachChatInteractionRow = {
+  id: string;
+  user_id: string;
+  user_email: string;
+  conversation_id: string | null;
+  lead_id: number;
+  lead_jid: string | null;
+  instance_id: string;
+  provider: string;
+  kommo_subdomain: string | null;
+  question_text: string;
+  answer_text: string;
+  payload: Record<string, unknown> | null;
+  created_at: string;
+};
+
 export type KommoWebhookRow = {
   id: string;
   user_id: string;
@@ -660,6 +676,60 @@ export const supabasePersistence = {
       user_id: userId,
       payload: entry as unknown as Record<string, unknown>,
     });
+  },
+
+  // ==================== CHAT COM O COACH ====================
+
+  async saveCoachChatInteraction(params: {
+    userId: string;
+    userEmail: string;
+    sessionId: string;
+    leadId: number;
+    leadJid?: string | null;
+    instanceId: string;
+    provider?: 'kommo' | 'whatsapp' | 'other';
+    kommoSubdomain?: string | null;
+    questionText: string;
+    answerText: string;
+    idempotencyKey?: string;
+    payload?: Record<string, unknown>;
+  }): Promise<void> {
+    if (!supabase) return;
+    const conversationId = await this.getConversationId(params.userId, params.sessionId);
+    await supabase.from('coach_chat_interactions').insert({
+      user_id: params.userId,
+      user_email: params.userEmail || '',
+      conversation_id: conversationId,
+      lead_id: params.leadId,
+      lead_jid: params.leadJid || null,
+      instance_id: params.instanceId,
+      provider: params.provider || 'kommo',
+      kommo_subdomain: params.kommoSubdomain || null,
+      question_text: params.questionText,
+      answer_text: params.answerText,
+      idempotency_key: params.idempotencyKey || null,
+      payload: params.payload || {},
+    });
+  },
+
+  async getCoachChatInteractionsBySession(
+    userId: string,
+    sessionId: string,
+    options?: { limit?: number },
+  ): Promise<CoachChatInteractionRow[]> {
+    if (!supabase) return [];
+    const limit = Math.max(1, Math.min(options?.limit ?? 20, 200));
+    const conversationId = await this.getConversationId(userId, sessionId);
+    if (!conversationId) return [];
+    const { data, error } = await supabase
+      .from('coach_chat_interactions')
+      .select('id, user_id, user_email, conversation_id, lead_id, lead_jid, instance_id, provider, kommo_subdomain, question_text, answer_text, payload, created_at')
+      .eq('user_id', userId)
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) return [];
+    return (data as unknown as CoachChatInteractionRow[]).reverse();
   },
 
   // ==================== BULK SAVE (debounced from App) ====================

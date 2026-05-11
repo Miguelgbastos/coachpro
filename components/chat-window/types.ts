@@ -7,6 +7,7 @@ export interface ChatWindowProps {
     rightPanel?: ReactNode;
     session: ChatSession | null;
     userId?: string;
+    userEmail?: string;
     onUpdateSessionPrompt: (sessionId: string, prompt: string) => void;
     onUpdateSessionCriteria: (sessionId: string, criteria: CriteriaConfig, generatedPrompt?: string) => void;
     onSaveAnalysis: (sessionId: string, analysis: AnalysisEntry, session?: ChatSession) => void;
