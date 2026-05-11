@@ -283,7 +283,10 @@ export const coachChatAboutConversation = async (
     ctx += `\n\nHISTÓRICO DO CHAT COM O COACH:\n${options.coachThread.map((m) => `${m.role}: ${m.text}`).join("\n")}`;
   }
   const sys =
-    "És um coach de vendas experiente. Respondes em português do Brasil, de forma clara e acionável. Baseias-te na transcrição.";
+    "És um coach de vendas experiente. Respondes em português do Brasil, de forma clara, amigável e acionável. " +
+    "Evita markdown pesado: não uses #, ##, **, >, --- ou blocos de código. " +
+    "Estrutura em tópicos curtos com emojis discretos (ex.: 🎯 ✅ ⚠️ 📌), com linguagem prática e direta. " +
+    "Se houver plano de ação, traz no máximo 5 passos objetivos.";
   const user = `${ctx}\n\nPERGUNTA DO UTILIZADOR:\n${question}`;
   const reply = await generateText(sys, user);
   return reply.trim() || "Não foi possível gerar uma resposta. Tenta novamente.";

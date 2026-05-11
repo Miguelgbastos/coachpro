@@ -100,18 +100,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     prevMessagesLengthRef.current = n;
   }, [session?.id]);
 
-  const resolveLeadIdForInteraction = (currentSession: typeof session): number => {
-    if (!currentSession) return 0;
+  const resolveLeadIdForInteraction = (currentSession: typeof session): number | null => {
+    if (!currentSession) return null;
     const fromJid = /^kommo:(\d+)$/i.exec(String(currentSession.contactJid || "").trim());
-    if (fromJid) return Number(fromJid[1]) || 0;
-    const fromId = /^kommo-(\d+)$/i.exec(String(currentSession.id || "").trim());
-    if (fromId) return Number(fromId[1]) || 0;
-    const digits = String(currentSession.id || "").replace(/\D/g, "");
-    if (digits.length > 0) {
-      // fallback determinístico para sessões sem lead numérico explícito
-      return Number(digits.slice(-12)) || 0;
+    if (fromJid) {
+      const n = Number(fromJid[1]);
+      return Number.isFinite(n) && n > 0 ? n : null;
     }
-    return 0;
+    const fromId = /^kommo-(\d+)$/i.exec(String(currentSession.id || "").trim());
+    if (fromId) {
+      const n = Number(fromId[1]);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    const fromName = /lead\s+(\d+)/i.exec(String(currentSession.contactName || ""));
+    if (fromName) {
+      const n = Number(fromName[1]);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    return null;
   };
 
   const resolveInstanceIdForInteraction = (currentSession: typeof session): string => {
@@ -129,8 +135,25 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     ) {
       return "kommo";
     }
-    if (currentSession.contactJid?.includes("@s.whatsapp.net")) return "whatsapp";
+    if (
+      currentSession.contactJid?.includes("@s.whatsapp.net") ||
+      currentSession.contactJid?.includes("@c.us")
+    ) {
+      return "whatsapp";
+    }
     return "other";
+  };
+
+  const normalizeCoachChatText = (text: string): string => {
+    return String(text || "")
+      .replace(/\r\n/g, "\n")
+      .replace(/^#{1,6}\s*/gm, "")
+      .replace(/\*\*(.*?)\*\*/g, "$1")
+      .replace(/\*(.*?)\*/g, "$1")
+      .replace(/^>\s*/gm, "")
+      .replace(/^---+$/gm, "")
+      .replace(/`{1,3}/g, "")
+      .trim();
   };
 
   useEffect(() => {
@@ -144,7 +167,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const rows = await supabasePersistence.getCoachChatInteractionsBySession(
         userId,
         session.id,
-        { limit: 30 },
+        {
+          limit: 30,
+          provider: resolveProviderForInteraction(session),
+          leadId: resolveLeadIdForInteraction(session),
+          instanceId: resolveInstanceIdForInteraction(session),
+          contactJid: session.contactJid || null,
+          leadJid: session.contactJid || null,
+        },
       );
       if (cancelled || rows.length === 0) {
         setIsLoadingCoachChatHistory(false);
@@ -156,14 +186,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           list.push({
             id: `u-${row.id}`,
             role: "user",
-            text: row.question_text,
+            text: normalizeCoachChatText(row.question_text),
           });
         }
         if (row.answer_text?.trim()) {
           list.push({
             id: `a-${row.id}`,
             role: "assistant",
-            text: row.answer_text,
+            text: normalizeCoachChatText(row.answer_text),
           });
         }
         return list;
@@ -537,13 +567,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const criteriaTextOverride = saved
         ? buildCriteriaFromAnswers(saved.answers)
         : null;
-      const reply = await coachChatAboutConversation(session.messages, q, {
+      const replyRaw = await coachChatAboutConversation(session.messages, q, {
         criteriaContext:
           criteriaTextOverride && criteriaTextOverride.trim()
             ? criteriaTextOverride
             : null,
         coachThread: priorThread.length > 0 ? priorThread : undefined,
       });
+      const reply = normalizeCoachChatText(replyRaw);
       setCoachChatMessages((prev) => [
         ...prev,
         { id: `a-${Date.now()}`, role: "assistant", text: reply },
@@ -551,13 +582,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       if (userId && session.id) {
         const leadId = resolveLeadIdForInteraction(session);
         const instanceId = resolveInstanceIdForInteraction(session);
-        const provider = resolveProviderForInteraction(session);
+        let provider = resolveProviderForInteraction(session);
+        const contactJid = session.contactJid || null;
+        if (provider === "kommo" && !leadId) provider = "other";
+        if (provider === "whatsapp" && !contactJid) provider = "other";
         await supabasePersistence.saveCoachChatInteraction({
           userId,
           userEmail: String(userEmail || ""),
           sessionId: session.id,
           leadId,
           leadJid: session.contactJid || null,
+          contactJid,
           instanceId,
           provider,
           questionText: q,
@@ -1319,7 +1354,30 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">
                     {m.role === "user" ? "Você" : "Coach"}
                   </p>
-                  <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                  <div className="space-y-1">
+                    {m.text
+                      .split("\n")
+                      .map((line) => line.trim())
+                      .filter((line) => line.length > 0)
+                      .map((line, index) => {
+                        const isBullet = /^[-•]\s+/.test(line);
+                        const cleaned = line.replace(/^[-•]\s+/, "");
+                        const startsWithEmoji =
+                          /^[🎯✅⚠️📌💡📊🟢🧠🤝]/u.test(cleaned);
+                        return (
+                          <p
+                            key={`${m.id}-${index}`}
+                            className={`whitespace-pre-wrap break-words ${
+                              m.role === "assistant" && (isBullet || startsWithEmoji)
+                                ? "text-emerald-700"
+                                : ""
+                            }`}
+                          >
+                            {cleaned}
+                          </p>
+                        );
+                      })}
+                  </div>
                 </div>
               ))}
               {isCoachChatSending && (

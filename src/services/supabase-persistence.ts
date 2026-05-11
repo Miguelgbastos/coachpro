@@ -146,8 +146,9 @@ export type CoachChatInteractionRow = {
   user_id: string;
   user_email: string;
   conversation_id: string | null;
-  lead_id: number;
+  lead_id: number | null;
   lead_jid: string | null;
+  contact_jid: string | null;
   instance_id: string;
   provider: string;
   kommo_subdomain: string | null;
@@ -684,8 +685,9 @@ export const supabasePersistence = {
     userId: string;
     userEmail: string;
     sessionId: string;
-    leadId: number;
+    leadId?: number | null;
     leadJid?: string | null;
+    contactJid?: string | null;
     instanceId: string;
     provider?: 'kommo' | 'whatsapp' | 'other';
     kommoSubdomain?: string | null;
@@ -700,10 +702,11 @@ export const supabasePersistence = {
       user_id: params.userId,
       user_email: params.userEmail || '',
       conversation_id: conversationId,
-      lead_id: params.leadId,
+      lead_id: params.leadId ?? null,
       lead_jid: params.leadJid || null,
+      contact_jid: params.contactJid || null,
       instance_id: params.instanceId,
-      provider: params.provider || 'kommo',
+      provider: params.provider || 'other',
       kommo_subdomain: params.kommoSubdomain || null,
       question_text: params.questionText,
       answer_text: params.answerText,
@@ -715,21 +718,63 @@ export const supabasePersistence = {
   async getCoachChatInteractionsBySession(
     userId: string,
     sessionId: string,
-    options?: { limit?: number },
+    options?: {
+      limit?: number;
+      provider?: 'kommo' | 'whatsapp' | 'other';
+      leadId?: number | null;
+      instanceId?: string | null;
+      contactJid?: string | null;
+      leadJid?: string | null;
+    },
   ): Promise<CoachChatInteractionRow[]> {
     if (!supabase) return [];
     const limit = Math.max(1, Math.min(options?.limit ?? 20, 200));
     const conversationId = await this.getConversationId(userId, sessionId);
-    if (!conversationId) return [];
-    const { data, error } = await supabase
-      .from('coach_chat_interactions')
-      .select('id, user_id, user_email, conversation_id, lead_id, lead_jid, instance_id, provider, kommo_subdomain, question_text, answer_text, payload, created_at')
-      .eq('user_id', userId)
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: false })
-      .limit(limit);
-    if (error || !data) return [];
-    return (data as unknown as CoachChatInteractionRow[]).reverse();
+    const baseSelect =
+      'id, user_id, user_email, conversation_id, lead_id, lead_jid, contact_jid, instance_id, provider, kommo_subdomain, question_text, answer_text, payload, created_at';
+
+    if (conversationId) {
+      const { data, error } = await supabase
+        .from('coach_chat_interactions')
+        .select(baseSelect)
+        .eq('user_id', userId)
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (!error && data && data.length > 0) {
+        return (data as unknown as CoachChatInteractionRow[]).reverse();
+      }
+    }
+
+    const provider = options?.provider || 'other';
+    if (provider === 'kommo' && options?.leadId) {
+      const { data, error } = await supabase
+        .from('coach_chat_interactions')
+        .select(baseSelect)
+        .eq('user_id', userId)
+        .eq('provider', 'kommo')
+        .eq('lead_id', options.leadId)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error || !data) return [];
+      return (data as unknown as CoachChatInteractionRow[]).reverse();
+    }
+
+    if (provider === 'whatsapp' && options?.instanceId && options?.contactJid) {
+      const { data, error } = await supabase
+        .from('coach_chat_interactions')
+        .select(baseSelect)
+        .eq('user_id', userId)
+        .eq('provider', 'whatsapp')
+        .eq('instance_id', options.instanceId)
+        .eq('contact_jid', options.contactJid)
+        .order('created_at', { ascending: false })
+        .limit(limit);
+      if (error || !data) return [];
+      return (data as unknown as CoachChatInteractionRow[]).reverse();
+    }
+
+    return [];
   },
 
   // ==================== BULK SAVE (debounced from App) ====================
