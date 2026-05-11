@@ -23,8 +23,9 @@ type ResolutionRow = {
 
 const BLOCO_IDS: BlocoId[] = ['contexto', 'qualificacao', 'diagnostico', 'postura', 'sucesso'];
 
-/** Máximo de conversas a carregar para a lista CHATS (ordenadas por última actividade). */
-const CONVERSATIONS_LIST_QUERY_LIMIT = 500;
+/** Paginação de conversas/agrupados para evitar corte artificial no dashboard. */
+const CONVERSATIONS_PAGE_SIZE = 1000;
+const AGGREGATES_PAGE_SIZE = 1000;
 
 const loadResolutionPool = async (): Promise<ResolutionRow[]> => {
   if (!supabase) return [];
@@ -388,38 +389,75 @@ export const supabasePersistence = {
    */
   async getConversations(userId: string): Promise<ChatSession[]> {
     if (!supabase) return [];
-    const { data: convs } = await supabase
-      .from('conversations')
-      .select('*')
-      .eq('user_id', userId)
-      .order('last_message_timestamp', { ascending: false })
-      .limit(CONVERSATIONS_LIST_QUERY_LIMIT);
+    const fetchAllRows = async <T>(
+      fetchPage: (
+        from: number,
+        to: number,
+      ) => Promise<{ data: T[] | null; error: unknown }>,
+      pageSize: number,
+    ): Promise<T[]> => {
+      const rows: T[] = [];
+      let from = 0;
+      while (true) {
+        const to = from + pageSize - 1;
+        const { data, error } = await fetchPage(from, to);
+        if (error) throw error;
+        const page = Array.isArray(data) ? data : [];
+        if (page.length === 0) break;
+        rows.push(...page);
+        if (page.length < pageSize) break;
+        from += pageSize;
+      }
+      return rows;
+    };
+
+    const convs = await fetchAllRows<any>(
+      async (from, to) =>
+        await supabase
+          .from('conversations')
+          .select('*')
+          .eq('user_id', userId)
+          .order('last_message_timestamp', { ascending: false })
+          .range(from, to),
+      CONVERSATIONS_PAGE_SIZE,
+    );
 
     if (!convs || convs.length === 0) return [];
 
     const convIds = convs.map((c: { id: string }) => c.id);
+    const convIdSet = new Set(convIds);
 
-    // Carregar apenas heatmaps e análises em massa (mensagens não vêm mais aqui)
-    const [heatmapsRes, analysesRes] = await Promise.all([
-      supabase
-        .from('conversation_heatmaps')
-        .select('id, conversation_id, payload, created_at')
-        .in('conversation_id', convIds)
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('conversation_analyses')
-        .select('id, conversation_id, payload, created_at')
-        .in('conversation_id', convIds)
-        .order('created_at', { ascending: false }),
+    // Carregar heatmaps/análises por user_id paginados para evitar limite de .in(...)
+    const [allHeatmaps, allAnalyses] = await Promise.all([
+      fetchAllRows<{ id: string; conversation_id: string; payload: HeatmapAnalysis; created_at: string }>(
+        async (from, to) =>
+          await supabase
+            .from('conversation_heatmaps')
+            .select('id, conversation_id, payload, created_at')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .range(from, to),
+        AGGREGATES_PAGE_SIZE,
+      ),
+      fetchAllRows<{ id: string; conversation_id: string; payload: any; created_at: string }>(
+        async (from, to) =>
+          await supabase
+            .from('conversation_analyses')
+            .select('id, conversation_id, payload, created_at')
+            .eq('user_id', userId)
+            .order('created_at', { ascending: false })
+            .range(from, to),
+        AGGREGATES_PAGE_SIZE,
+      ),
     ]);
 
-    const allHeatmaps = (heatmapsRes.data || []) as Array<{ id: string; conversation_id: string; payload: HeatmapAnalysis; created_at: string }>;
-    const allAnalyses = (analysesRes.data || []) as Array<{ id: string; conversation_id: string; payload: any; created_at: string }>;
+    const filteredHeatmaps = allHeatmaps.filter((h) => convIdSet.has(h.conversation_id));
+    const filteredAnalyses = allAnalyses.filter((a) => convIdSet.has(a.conversation_id));
 
     const heatmapsByConv: Record<string, Array<{ id: string; timestamp: string; analysis: HeatmapAnalysis; created_at?: string }>> = {};
     const analysesByConv: Record<string, Array<{ id: string; timestamp: string; promptUsed: string; result: any; created_at?: string }>> = {};
 
-    for (const h of allHeatmaps) {
+    for (const h of filteredHeatmaps) {
       if (!heatmapsByConv[h.conversation_id]) heatmapsByConv[h.conversation_id] = [];
       heatmapsByConv[h.conversation_id].push({
         id: h.id,
@@ -433,7 +471,7 @@ export const supabasePersistence = {
       heatmapsByConv[cid] = heatmapsByConv[cid].slice(0, 20).map(({ created_at: _, ...rest }) => rest);
     }
 
-    for (const a of allAnalyses) {
+    for (const a of filteredAnalyses) {
       if (!analysesByConv[a.conversation_id]) analysesByConv[a.conversation_id] = [];
       analysesByConv[a.conversation_id].push({
         id: a.payload?.id ?? a.id,
@@ -474,7 +512,7 @@ export const supabasePersistence = {
         userShort: `${(userId || '').slice(0, 8)}…`,
         rowCount: sessions.length,
         kommoSessionRows: kommoChats,
-        limit: CONVERSATIONS_LIST_QUERY_LIMIT,
+        pageSize: CONVERSATIONS_PAGE_SIZE,
       });
     }
 
