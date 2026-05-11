@@ -133,9 +133,32 @@ const findUserIdByEmail = async (email: string): Promise<string | null> => {
 const resolvePreferredUserId = async (options?: {
   preferredEmail?: string | null;
   preferredUserId?: string | null;
+  preferredKommoSubdomain?: string | null;
 }): Promise<string | null> => {
   const preferredEmail = normalizeEmail(options?.preferredEmail);
   const preferredUserId = String(options?.preferredUserId || "").trim();
+  const preferredKommoSubdomain = String(
+    options?.preferredKommoSubdomain || "",
+  )
+    .trim()
+    .toLowerCase();
+
+  const findUserIdByKommoSubdomain = async (
+    subdomain: string,
+  ): Promise<string | null> => {
+    if (!supabaseAdmin || !subdomain) return null;
+    const { data, error } = await supabaseAdmin
+      .from("kommo_oauth_installations")
+      .select("coachpro_user_id")
+      .eq("kommo_subdomain", subdomain)
+      .eq("status", "active")
+      .not("coachpro_user_id", "is", null)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    return String(data?.coachpro_user_id || "").trim() || null;
+  };
 
   if (preferredEmail) {
     const byEmail = await findUserIdByEmail(preferredEmail);
@@ -144,6 +167,11 @@ const resolvePreferredUserId = async (options?: {
 
   if (preferredUserId) {
     return preferredUserId;
+  }
+
+  if (preferredKommoSubdomain) {
+    const bySubdomain = await findUserIdByKommoSubdomain(preferredKommoSubdomain);
+    if (bySubdomain) return bySubdomain;
   }
 
   return null;
@@ -335,6 +363,7 @@ export async function getEmbedDashboardDataByTokenWithUserMatch(
   options?: {
     preferredEmail?: string | null;
     preferredUserId?: string | null;
+    preferredKommoSubdomain?: string | null;
   },
 ): Promise<{
   userId: string;
@@ -348,9 +377,8 @@ export async function getEmbedDashboardDataByTokenWithUserMatch(
   if (!tokenUserId) {
     throw new Error("Link expirado ou inválido");
   }
-  // Fonte única para embed: sempre o dono do token compartilhado.
-  // Isso mantém o total de sessões coerente com o dashboard da conta que gerou o link.
-  const userId = tokenUserId;
+  const preferredUserId = await resolvePreferredUserId(options);
+  const userId = preferredUserId || tokenUserId;
 
   const conversations = await fetchAllRows<EmbedConversationRow>(
     async (from, to) =>

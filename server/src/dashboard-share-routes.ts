@@ -101,10 +101,14 @@ router.get(
 
       const preferredEmail = String(req.query.coachpro_email || "").trim() || null;
       const preferredUserId = String(req.query.coachpro_user_id || req.query.user_id || "").trim() || null;
+      const referer = String(req.headers.referer || req.headers.origin || "").trim().toLowerCase();
+      const kommoMatch = referer.match(/https?:\/\/([a-z0-9-]+)\.kommo\.com/);
+      const preferredKommoSubdomain = kommoMatch?.[1] || null;
 
       const payload = await getEmbedDashboardDataByTokenWithUserMatch(token, {
         preferredEmail,
         preferredUserId,
+        preferredKommoSubdomain,
       });
       res.status(200).json({ valid: true, ...payload });
     } catch (err: any) {
