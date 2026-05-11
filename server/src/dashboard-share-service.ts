@@ -105,6 +105,50 @@ export async function validateEmbedToken(token: string) {
   return data?.user_id || null;
 }
 
+const normalizeEmail = (value: string | null | undefined): string =>
+  String(value || "").trim().toLowerCase();
+
+const findUserIdByEmail = async (email: string): Promise<string | null> => {
+  if (!supabaseAdmin) throw new Error("Supabase não configurado");
+  const target = normalizeEmail(email);
+  if (!target) return null;
+
+  let page = 1;
+  const perPage = 500;
+  while (page <= 50) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({
+      page,
+      perPage,
+    });
+    if (error) throw error;
+    const users = data?.users || [];
+    const hit = users.find((u) => normalizeEmail(u.email) === target);
+    if (hit?.id) return hit.id;
+    if (users.length < perPage) break;
+    page += 1;
+  }
+  return null;
+};
+
+const resolvePreferredUserId = async (options?: {
+  preferredEmail?: string | null;
+  preferredUserId?: string | null;
+}): Promise<string | null> => {
+  const preferredEmail = normalizeEmail(options?.preferredEmail);
+  const preferredUserId = String(options?.preferredUserId || "").trim();
+
+  if (preferredEmail) {
+    const byEmail = await findUserIdByEmail(preferredEmail);
+    if (byEmail) return byEmail;
+  }
+
+  if (preferredUserId) {
+    return preferredUserId;
+  }
+
+  return null;
+};
+
 type EmbedConversationRow = {
   id: string;
   instance_id: string;
@@ -283,12 +327,29 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
   connections: Array<Record<string, unknown>>;
   hasKommoWebhook: boolean;
 }> {
+  return getEmbedDashboardDataByTokenWithUserMatch(token, {});
+}
+
+export async function getEmbedDashboardDataByTokenWithUserMatch(
+  token: string,
+  options?: {
+    preferredEmail?: string | null;
+    preferredUserId?: string | null;
+  },
+): Promise<{
+  userId: string;
+  sessions: Array<Record<string, unknown>>;
+  connections: Array<Record<string, unknown>>;
+  hasKommoWebhook: boolean;
+}> {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
 
-  const userId = await validateEmbedToken(token);
-  if (!userId) {
+  const tokenUserId = await validateEmbedToken(token);
+  if (!tokenUserId) {
     throw new Error("Link expirado ou inválido");
   }
+  const preferredUserId = await resolvePreferredUserId(options);
+  const userId = preferredUserId || tokenUserId;
 
   const conversations = await fetchAllRows<EmbedConversationRow>(
     async (from, to) =>

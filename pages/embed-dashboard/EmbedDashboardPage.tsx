@@ -3,6 +3,7 @@ import { Dashboard } from "@/components/dashboard/Dashboard";
 import { LoadingScreen } from "@/components/loading";
 import type { ChatSession } from "@/types";
 import type { ConnectionInstance } from "@/components/sidebar/types";
+import { supabase } from "@/src/lib/supabase";
 
 interface EmbedDashboardPageProps {
   token: string;
@@ -25,7 +26,18 @@ export const EmbedDashboardPage: React.FC<EmbedDashboardPageProps> = ({ token })
           (window.location.hostname.includes("coachpro.ia.br")
             ? window.location.origin
             : "https://app.coachpro.ia.br");
-        const res = await fetch(`${apiBase}/api/embed/dashboard/${token}`);
+        const { data: authData } = supabase
+          ? await supabase.auth.getSession()
+          : { data: { session: null } };
+        const coachproEmail = authData.session?.user?.email || "";
+        const coachproUserId = authData.session?.user?.id || "";
+        const query = new URLSearchParams();
+        if (coachproEmail) query.set("coachpro_email", coachproEmail);
+        if (coachproUserId) query.set("coachpro_user_id", coachproUserId);
+        const qs = query.toString();
+        const endpoint =
+          `${apiBase}/api/embed/dashboard/${token}` + (qs ? `?${qs}` : "");
+        const res = await fetch(endpoint);
         
         if (!res.ok) {
           if (res.status === 404) {

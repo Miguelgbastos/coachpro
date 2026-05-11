@@ -4,7 +4,7 @@ import {
   generateEmbedLink,
   getEmbedLink,
   revokeEmbedLink,
-  getEmbedDashboardDataByToken,
+  getEmbedDashboardDataByTokenWithUserMatch,
 } from "./dashboard-share-service.js";
 
 const router = Router();
@@ -99,7 +99,13 @@ router.get(
         return res.status(400).json({ error: "Token inválido" });
       }
 
-      const payload = await getEmbedDashboardDataByToken(token);
+      const preferredEmail = String(req.query.coachpro_email || "").trim() || null;
+      const preferredUserId = String(req.query.coachpro_user_id || req.query.user_id || "").trim() || null;
+
+      const payload = await getEmbedDashboardDataByTokenWithUserMatch(token, {
+        preferredEmail,
+        preferredUserId,
+      });
       res.status(200).json({ valid: true, ...payload });
     } catch (err: any) {
       if (String(err?.message || "").includes("Link expirado ou inválido")) {
