@@ -139,6 +139,29 @@ type EmbedInstanceRow = {
   phone_number: string | null;
 };
 
+const PAGE_SIZE = 1000;
+
+const fetchAllRows = async <T>(
+  fetchPage: (
+    from: number,
+    to: number,
+  ) => Promise<{ data: T[] | null; error: unknown }>,
+): Promise<T[]> => {
+  const rows: T[] = [];
+  let from = 0;
+  while (true) {
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) throw error;
+    const page = Array.isArray(data) ? data : [];
+    if (page.length === 0) break;
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return rows;
+};
+
 const toPtTime = (timestampMs: number): string => {
   try {
     return new Date(timestampMs).toLocaleTimeString("pt-BR", {
@@ -172,37 +195,46 @@ export async function getEmbedDashboardDataByToken(token: string): Promise<{
     throw new Error("Link expirado ou inválido");
   }
 
-  const { data: convData, error: convError } = await supabaseAdmin
-    .from("conversations")
-    .select(
-      "id, instance_id, contact_jid, contact_name, last_message, last_message_timestamp, profile_picture, marked_as_sale, custom_prompt",
-    )
-    .eq("user_id", userId)
-    .order("last_message_timestamp", { ascending: false })
-    .limit(500);
-  if (convError) throw convError;
-
-  const conversations = (convData || []) as EmbedConversationRow[];
+  const conversations = await fetchAllRows<EmbedConversationRow>(
+    async (from, to) =>
+      await supabaseAdmin
+        .from("conversations")
+        .select(
+          "id, instance_id, contact_jid, contact_name, last_message, last_message_timestamp, profile_picture, marked_as_sale, custom_prompt",
+        )
+        .eq("user_id", userId)
+        .order("last_message_timestamp", { ascending: false })
+        .range(from, to),
+  );
   const convIds = conversations.map((c) => c.id);
+  const convIdSet = new Set(convIds);
 
   let heatmaps: EmbedHeatmapRow[] = [];
   let analyses: EmbedAnalysisRow[] = [];
   if (convIds.length > 0) {
     try {
-      const [{ data: heatmapData }, { data: analysisData }] = await Promise.all([
-        supabaseAdmin
-          .from("conversation_heatmaps")
-          .select("id, conversation_id, payload, created_at")
-          .in("conversation_id", convIds)
-          .order("created_at", { ascending: false }),
-        supabaseAdmin
-          .from("conversation_analyses")
-          .select("id, conversation_id, payload, created_at")
-          .in("conversation_id", convIds)
-          .order("created_at", { ascending: false }),
+      const [allHeatmaps, allAnalyses] = await Promise.all([
+        fetchAllRows<EmbedHeatmapRow>(
+          async (from, to) =>
+            await supabaseAdmin
+              .from("conversation_heatmaps")
+              .select("id, conversation_id, payload, created_at")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .range(from, to),
+        ),
+        fetchAllRows<EmbedAnalysisRow>(
+          async (from, to) =>
+            await supabaseAdmin
+              .from("conversation_analyses")
+              .select("id, conversation_id, payload, created_at")
+              .eq("user_id", userId)
+              .order("created_at", { ascending: false })
+              .range(from, to),
+        ),
       ]);
-      heatmaps = (heatmapData || []) as EmbedHeatmapRow[];
-      analyses = (analysisData || []) as EmbedAnalysisRow[];
+      heatmaps = allHeatmaps.filter((row) => convIdSet.has(row.conversation_id));
+      analyses = allAnalyses.filter((row) => convIdSet.has(row.conversation_id));
     } catch (err) {
       console.warn(
         "[dashboard-embed] Falha ao ler heatmaps/analyses; continuando com listas vazias.",
