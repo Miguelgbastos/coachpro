@@ -40,7 +40,6 @@ import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { syncKommoLeads } from "./src/services/kommo-sync-api";
-import { fetchKommoLeadMessagesForLead } from "./src/services/kommo-lead-messages-api";
 import {
   isKommoWebhookRowActive,
   isKommoWebhookStatusActive,
@@ -440,7 +439,6 @@ const App: React.FC = () => {
   const [historyLoadingByInstance, setHistoryLoadingByInstance] = useState<Record<string, boolean>>({});
   const [instanceIdsWithSessions, setInstanceIdsWithSessions] = useState<Set<string>>(new Set());
   /** ID da sessão cujas mensagens estão sendo carregadas (paginação sob demanda) */
-  const [messagesLoadingSessionId, setMessagesLoadingSessionId] = useState<string | null>(null);
 
   // Estado para controlar carregamento inicial das conexões
   const [loadingConnections, setLoadingConnections] = useState(true);
@@ -2320,78 +2318,8 @@ const App: React.FC = () => {
       ? displayedSessions.find((s) => s.id === activeSessionId) || null
       : null;
 
-  // Kommo: histórico de chat vem da API v4 (eventos), não do WhatsApp nem do cache inicial.
-  useEffect(() => {
-    if (!user?.id || !activeSessionId || !activeDisplayedSession) return;
-    const jid = activeDisplayedSession.contactJid;
-    if (!jid?.startsWith("kommo:")) return;
-    if (kommoChatFetchedRef.current.has(activeSessionId)) return;
-    if (activeDisplayedSession.messages.length > 0) {
-      kommoChatFetchedRef.current.add(activeSessionId);
-      return;
-    }
-
-    const leadId = parseInt(jid.replace(/^kommo:/, ""), 10);
-    if (!Number.isFinite(leadId) || leadId <= 0) return;
-
-    if (isKommoMetadataOnlyListPreview(activeDisplayedSession)) {
-      return;
-    }
-
-    let cancelled = false;
-    setMessagesLoadingSessionId(activeSessionId);
-    void (async () => {
-      try {
-        const rows = await fetchKommoLeadMessagesForLead(leadId);
-        if (cancelled) return;
-        kommoChatFetchedRef.current.add(activeSessionId);
-        const contactName = activeDisplayedSession.contactName || "";
-        const messages: Message[] = rows.map((m) => ({
-          id: m.id,
-          sender: m.sender,
-          text: m.text,
-          timestamp: new Date(m.rawTimestamp).toLocaleTimeString("pt-BR", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          contactName,
-          rawTimestamp: m.rawTimestamp,
-        }));
-        setSessions((prev) =>
-          prev.map((s) =>
-            s.id === activeSessionId
-              ? { ...s, messages, messagesHasMore: false }
-              : s,
-          ),
-        );
-      } catch (e) {
-        if (!cancelled) {
-          publishNotice({
-            title: "Kommo CRM",
-            message:
-              e instanceof Error
-                ? e.message
-                : "Não foi possível carregar o histórico de mensagens do Kommo.",
-          });
-        }
-      } finally {
-        if (!cancelled) {
-          setMessagesLoadingSessionId(null);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    user?.id,
-    activeSessionId,
-    activeDisplayedSession?.id,
-    activeDisplayedSession?.contactJid,
-    activeDisplayedSession?.contactName,
-    activeDisplayedSession?.lastMessage,
-    activeDisplayedSession?.messages.length,
-  ]);
+  // Kommo: GET /api/kommo/leads/:id/messages desativado.
+  // O histórico permanece vindo pelos eventos já salvos no sistema.
 
   const isHistoryLoading = Object.values(historyLoadingByInstance).some(Boolean);
 
@@ -2799,7 +2727,7 @@ const App: React.FC = () => {
             await whatsappAPI.fetchHistory(instanceId);
           }}
           onProfilePictureError={handleProfilePictureError}
-          messagesLoading={messagesLoadingSessionId === activeDisplayedSession?.id}
+          messagesLoading={false}
           onLoadMoreMessages={loadMoreMessages}
         />
       )}
