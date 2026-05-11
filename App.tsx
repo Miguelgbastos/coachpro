@@ -145,17 +145,36 @@ const loadSessionsFromStorage = (): ChatSession[] => {
           return true;
         });
 
+        // Para sessões Kommo, o dashboard deve ser sempre autoritativo do Supabase
+        // (evita inflar heatmaps/análises com cache local antigo).
+        const normalizedForKommo = filtered.map((session: ChatSession) => {
+          const isKommo =
+            session.contactJid?.startsWith("kommo:") ||
+            session.id?.startsWith("kommo-");
+          if (!isKommo) return session;
+          return {
+            ...session,
+            analysisHistory: [],
+            heatmapHistory: [],
+          } as ChatSession;
+        });
+
         // Se grupos ou status foram removidos, salvar de volta imediatamente
         if (filtered.length !== parsed.length) {
-          localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(filtered));
+          localStorage.setItem(
+            STORAGE_KEY_SESSIONS,
+            JSON.stringify(normalizedForKommo),
+          );
           const removedCount = parsed.length - filtered.length;
           console.log(
             `🧹 ${removedCount} sessão(ões) inválida(s) removida(s) do localStorage (grupos e status)`,
           );
         }
 
-        console.log(`📦 ${filtered.length} sessões carregadas do localStorage`);
-        return filtered;
+        console.log(
+          `📦 ${normalizedForKommo.length} sessões carregadas do localStorage`,
+        );
+        return normalizedForKommo;
       }
     }
   } catch (error) {
@@ -182,8 +201,9 @@ const trimSessionsForLocalStorage = (
       return {
         ...session,
         messages: [],
-        analysisHistory: (session.analysisHistory || []).slice(0, 5),
-        heatmapHistory: (session.heatmapHistory || []).slice(0, 3),
+        // Kommo deve usar histórico do Supabase como fonte única para o dashboard.
+        analysisHistory: [],
+        heatmapHistory: [],
         salesScriptHistory: (session.salesScriptHistory || []).slice(0, 2),
       };
     }
@@ -349,6 +369,7 @@ const mergeDbSessionsIntoState = (
       existing.lastMessageTimestamp || 0,
       normalized.lastMessageTimestamp || 0,
     );
+    const isKommo = key.startsWith("kommo-");
     const newerFirst =
       (normalized.lastMessageTimestamp || 0) >=
       (existing.lastMessageTimestamp || 0);
@@ -361,8 +382,13 @@ const mergeDbSessionsIntoState = (
         (existing.messages?.length || 0) >= (normalized.messages?.length || 0)
           ? existing.messages
           : normalized.messages,
-      analysisHistory: aHist.slice(0, 50),
-      heatmapHistory: hHist.slice(0, 20),
+      // Para Kommo, o Supabase é fonte de verdade (evita acumular cache local).
+      analysisHistory: isKommo
+        ? (normalized.analysisHistory || []).slice(0, 50)
+        : aHist.slice(0, 50),
+      heatmapHistory: isKommo
+        ? (normalized.heatmapHistory || []).slice(0, 20)
+        : hHist.slice(0, 20),
       lastMessageTimestamp: ts,
       contactName: normalized.contactName || existing.contactName,
       lastMessage: newerFirst ? normalized.lastMessage : existing.lastMessage,
