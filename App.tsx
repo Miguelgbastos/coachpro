@@ -334,6 +334,19 @@ const isKommoSession = (session: ChatSession): boolean => {
   return key.startsWith("kommo-");
 };
 
+const extractKommoLeadKey = (session: ChatSession): string | null => {
+  const fromContact = /^kommo:(\d+)$/.exec(session.contactJid || "");
+  if (fromContact) return fromContact[1];
+
+  const fromCanonical = /^kommo-kommo:(\d+)$/.exec(canonicalKommoSessionId(session));
+  if (fromCanonical) return fromCanonical[1];
+
+  const fromId = /^kommo-(\d+)$/.exec(session.id || "");
+  if (fromId) return fromId[1];
+
+  return null;
+};
+
 const mergeDbSessionsIntoState = (
   prev: ChatSession[],
   dbSessions: ChatSession[],
@@ -2415,11 +2428,33 @@ const App: React.FC = () => {
   // Dashboard: para Kommo, usar apenas sessões confirmadas no Supabase
   // (evita divergência com o embed causada por sessões transitórias em memória).
   const dashboardSessions = React.useMemo(
-    () =>
-      displayedSessions.filter((s) => {
+    () => {
+      const base = displayedSessions.filter((s) => {
         if (!isKommoSession(s)) return true;
         return persistedKommoSessionIds.has(canonicalKommoSessionId(s));
-      }),
+      });
+
+      // Deduplicação defensiva para Kommo no dashboard:
+      // algumas contas podem manter variações antigas de id para o mesmo lead.
+      const deduped = new Map<string, ChatSession>();
+      for (const session of base) {
+        if (!isKommoSession(session)) {
+          deduped.set(session.id, session);
+          continue;
+        }
+        const leadKey = extractKommoLeadKey(session);
+        const key = leadKey ? `kommo-lead:${leadKey}` : canonicalKommoSessionId(session);
+        const existing = deduped.get(key);
+        if (!existing) {
+          deduped.set(key, session);
+          continue;
+        }
+        if ((session.lastMessageTimestamp || 0) >= (existing.lastMessageTimestamp || 0)) {
+          deduped.set(key, session);
+        }
+      }
+      return Array.from(deduped.values());
+    },
     [displayedSessions, persistedKommoSessionIds],
   );
 
