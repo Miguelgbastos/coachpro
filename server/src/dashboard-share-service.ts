@@ -104,3 +104,222 @@ export async function validateEmbedToken(token: string) {
   if (error && error.code !== "PGRST116") throw error;
   return data?.user_id || null;
 }
+
+type EmbedConversationRow = {
+  id: string;
+  instance_id: string;
+  contact_jid: string;
+  contact_name: string | null;
+  last_message: string | null;
+  last_message_timestamp: number | null;
+  profile_picture: string | null;
+  marked_as_sale: boolean | null;
+  custom_prompt: string | null;
+};
+
+type EmbedHeatmapRow = {
+  id: string;
+  conversation_id: string;
+  payload: Record<string, unknown>;
+  created_at: string | null;
+};
+
+type EmbedAnalysisRow = {
+  id: string;
+  conversation_id: string;
+  payload: Record<string, unknown>;
+  created_at: string | null;
+};
+
+type EmbedInstanceRow = {
+  instance_id: string;
+  name: string | null;
+  status: string | null;
+  connected_at: string | null;
+  phone_number: string | null;
+};
+
+const toPtTime = (timestampMs: number): string => {
+  try {
+    return new Date(timestampMs).toLocaleTimeString("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+};
+
+const normalizeConnectionStatus = (
+  status: string | null | undefined,
+): "active" | "inactive" | "connecting" => {
+  const value = String(status || "").trim().toLowerCase();
+  if (value === "connecting") return "connecting";
+  if (value === "connected" || value === "active") return "active";
+  return "inactive";
+};
+
+export async function getEmbedDashboardDataByToken(token: string): Promise<{
+  userId: string;
+  sessions: Array<Record<string, unknown>>;
+  connections: Array<Record<string, unknown>>;
+  hasKommoWebhook: boolean;
+}> {
+  if (!supabaseAdmin) throw new Error("Supabase não configurado");
+
+  const userId = await validateEmbedToken(token);
+  if (!userId) {
+    throw new Error("Link expirado ou inválido");
+  }
+
+  const { data: convData, error: convError } = await supabaseAdmin
+    .from("conversations")
+    .select(
+      "id, instance_id, contact_jid, contact_name, last_message, last_message_timestamp, profile_picture, marked_as_sale, custom_prompt",
+    )
+    .eq("user_id", userId)
+    .order("last_message_timestamp", { ascending: false })
+    .limit(500);
+  if (convError) throw convError;
+
+  const conversations = (convData || []) as EmbedConversationRow[];
+  const convIds = conversations.map((c) => c.id);
+
+  let heatmaps: EmbedHeatmapRow[] = [];
+  let analyses: EmbedAnalysisRow[] = [];
+  if (convIds.length > 0) {
+    const [{ data: heatmapData, error: heatmapError }, { data: analysisData, error: analysisError }] =
+      await Promise.all([
+        supabaseAdmin
+          .from("conversation_heatmaps")
+          .select("id, conversation_id, payload, created_at")
+          .in("conversation_id", convIds)
+          .order("created_at", { ascending: false }),
+        supabaseAdmin
+          .from("conversation_analyses")
+          .select("id, conversation_id, payload, created_at")
+          .in("conversation_id", convIds)
+          .order("created_at", { ascending: false }),
+      ]);
+    if (heatmapError) throw heatmapError;
+    if (analysisError) throw analysisError;
+    heatmaps = (heatmapData || []) as EmbedHeatmapRow[];
+    analyses = (analysisData || []) as EmbedAnalysisRow[];
+  }
+
+  const heatmapsByConversation: Record<string, Array<Record<string, unknown>>> = {};
+  for (const h of heatmaps) {
+    if (!heatmapsByConversation[h.conversation_id]) {
+      heatmapsByConversation[h.conversation_id] = [];
+    }
+    heatmapsByConversation[h.conversation_id].push({
+      id: h.id,
+      timestamp: h.created_at
+        ? new Date(h.created_at).toLocaleString("pt-BR")
+        : "",
+      analysis: h.payload || {},
+      created_at: h.created_at || "",
+    });
+  }
+  for (const conversationId of Object.keys(heatmapsByConversation)) {
+    heatmapsByConversation[conversationId].sort((a, b) =>
+      String((b.created_at as string) || "").localeCompare(
+        String((a.created_at as string) || ""),
+      ),
+    );
+    heatmapsByConversation[conversationId] = heatmapsByConversation[
+      conversationId
+    ]
+      .slice(0, 20)
+      .map(({ created_at, ...rest }) => rest);
+  }
+
+  const analysesByConversation: Record<string, Array<Record<string, unknown>>> = {};
+  for (const a of analyses) {
+    if (!analysesByConversation[a.conversation_id]) {
+      analysesByConversation[a.conversation_id] = [];
+    }
+    const payload = (a.payload || {}) as Record<string, unknown>;
+    const fallbackTimestamp = a.created_at
+      ? new Date(a.created_at).toLocaleString("pt-BR")
+      : "";
+    analysesByConversation[a.conversation_id].push({
+      id: String(payload.id || a.id),
+      timestamp: String(payload.timestamp || fallbackTimestamp),
+      promptUsed: String(payload.promptUsed || ""),
+      result:
+        (payload.result as Record<string, unknown> | undefined) || {
+          score: 0,
+          strengths: [],
+          improvements: [],
+          coachingTips: "",
+        },
+      created_at: a.created_at || "",
+    });
+  }
+  for (const conversationId of Object.keys(analysesByConversation)) {
+    analysesByConversation[conversationId].sort((a, b) =>
+      String((b.created_at as string) || "").localeCompare(
+        String((a.created_at as string) || ""),
+      ),
+    );
+    analysesByConversation[conversationId] = analysesByConversation[
+      conversationId
+    ]
+      .slice(0, 50)
+      .map(({ created_at, ...rest }) => rest);
+  }
+
+  const sessions = conversations.map((conv) => {
+    const timestampMs = Number(conv.last_message_timestamp || 0) || 0;
+    return {
+      id: `${conv.instance_id}-${conv.contact_jid}`,
+      contactName: conv.contact_name || "",
+      lastMessage: conv.last_message || "",
+      timestamp: timestampMs ? toPtTime(timestampMs) : "",
+      lastMessageTimestamp: timestampMs,
+      messages: [],
+      analysisHistory: analysesByConversation[conv.id] || [],
+      heatmapHistory: heatmapsByConversation[conv.id] || [],
+      contactJid: conv.contact_jid || "",
+      profilePicture: conv.profile_picture || undefined,
+      markedAsSale: Boolean(conv.marked_as_sale),
+      customPrompt: conv.custom_prompt || undefined,
+    };
+  });
+
+  const { data: instanceData, error: instanceError } = await supabaseAdmin
+    .from("instances")
+    .select("instance_id, name, status, connected_at, phone_number")
+    .eq("user_id", userId);
+  if (instanceError) throw instanceError;
+
+  const instances = (instanceData || []) as EmbedInstanceRow[];
+  const connections = instances.map((instance) => ({
+    id: String(instance.instance_id || ""),
+    name: String(instance.name || instance.instance_id || "Instância"),
+    status: normalizeConnectionStatus(instance.status),
+    connectedAt: instance.connected_at || undefined,
+    phoneNumber: instance.phone_number || undefined,
+  }));
+
+  const { data: webhookData, error: webhookError } = await supabaseAdmin
+    .from("webhooks_kommo")
+    .select("status, webhook_url")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (webhookError) throw webhookError;
+
+  const hasKommoWebhook = Boolean(
+    webhookData &&
+      String(webhookData.webhook_url || "").trim() &&
+      String(webhookData.status || "").trim().toLowerCase() === "active",
+  );
+
+  return {
+    userId,
+    sessions,
+    connections,
+    hasKommoWebhook,
+  };
+}

@@ -4,7 +4,7 @@ import {
   generateEmbedLink,
   getEmbedLink,
   revokeEmbedLink,
-  validateEmbedToken,
+  getEmbedDashboardDataByToken,
 } from "./dashboard-share-service.js";
 
 const router = Router();
@@ -99,13 +99,12 @@ router.get(
         return res.status(400).json({ error: "Token inválido" });
       }
 
-      const userId = await validateEmbedToken(token);
-      if (!userId) {
+      const payload = await getEmbedDashboardDataByToken(token);
+      res.status(200).json({ valid: true, ...payload });
+    } catch (err: any) {
+      if (String(err?.message || "").includes("Link expirado ou inválido")) {
         return res.status(404).json({ error: "Link expirado ou inválido" });
       }
-
-      res.status(200).json({ userId, valid: true });
-    } catch (err: any) {
       console.error("[dashboard-routes] Erro ao validar token:", err);
       res.status(500).json({ error: "Erro ao validar token" });
     }

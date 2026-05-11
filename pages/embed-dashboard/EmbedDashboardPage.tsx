@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { Dashboard } from "@/components/dashboard/Dashboard";
 import { LoadingScreen } from "@/components/loading";
+import type { ChatSession } from "@/types";
+import type { ConnectionInstance } from "@/components/sidebar/types";
 
 interface EmbedDashboardPageProps {
   token: string;
@@ -10,10 +12,9 @@ export const EmbedDashboardPage: React.FC<EmbedDashboardPageProps> = ({ token })
   const [userId, setUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-
-  // Dados mock para o dashboard embed
-  const [sessions, setSessions] = useState([]);
-  const [connections, setConnections] = useState([]);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [connections, setConnections] = useState<ConnectionInstance[]>([]);
+  const [hasKommoWebhook, setHasKommoWebhook] = useState(false);
 
   useEffect(() => {
     const validateToken = async () => {
@@ -34,10 +35,9 @@ export const EmbedDashboardPage: React.FC<EmbedDashboardPageProps> = ({ token })
         const data = await res.json();
         if (data.valid && data.userId) {
           setUserId(data.userId);
-          // Aqui você pode carregar os dados do dashboard para o usuário
-          // Por enquanto, usaremos dados vazios
-          setSessions([]);
-          setConnections([]);
+          setSessions(Array.isArray(data.sessions) ? data.sessions : []);
+          setConnections(Array.isArray(data.connections) ? data.connections : []);
+          setHasKommoWebhook(Boolean(data.hasKommoWebhook));
         } else {
           setError("Link inválido");
         }
@@ -104,6 +104,7 @@ export const EmbedDashboardPage: React.FC<EmbedDashboardPageProps> = ({ token })
         userName="Usuário"
         sessions={sessions}
         connections={connections}
+        hasKommoWebhook={hasKommoWebhook}
         onRenameConnection={() => {}}
       />
     </div>
