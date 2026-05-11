@@ -255,7 +255,9 @@ export const extractObjectionsFromConversation = async (
   messages: Message[],
 ): Promise<ObjectionExtractionResult> => {
   const transcript = formatConversationTranscript(messages);
-  const sys = `Identifica objeções ou hesitações do cliente na conversa.
+  const sys = `Identifica objeções ou hesitações apresentadas pelo cliente na conversa.
+Considere toda a transcrição fornecida.
+Retorne somente itens com saidBy = "cliente" e não inclua mensagens do atendente como objeção.
 Responde APENAS JSON: {"objeções": [ { "texto": string, "tipo": string, "saidBy": "cliente"|"atendente", "foiTratada": boolean, "respostaOuContexto"?: string } ]}`;
   const raw = await generateJsonText(sys, `Conversa:\n${transcript}`);
   const parsed = safeParseJson<ObjectionExtractionResult>(raw, { objeções: [] });

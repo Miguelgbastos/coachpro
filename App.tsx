@@ -439,6 +439,7 @@ const App: React.FC = () => {
   const [historyLoadingByInstance, setHistoryLoadingByInstance] = useState<Record<string, boolean>>({});
   const [instanceIdsWithSessions, setInstanceIdsWithSessions] = useState<Set<string>>(new Set());
   /** ID da sessão cujas mensagens estão sendo carregadas (paginação sob demanda) */
+  const [messagesLoadingSessionId, setMessagesLoadingSessionId] = useState<string | null>(null);
 
   // Estado para controlar carregamento inicial das conexões
   const [loadingConnections, setLoadingConnections] = useState(true);
@@ -2277,6 +2278,57 @@ const App: React.FC = () => {
     }
   };
 
+  /** Carrega TODO o histórico da sessão para análises de IA que exigem contexto completo. */
+  const loadCompleteSessionMessages = useCallback(
+    async (sessionId: string): Promise<Message[]> => {
+      if (!user?.id) {
+        const current = sessions.find((s) => s.id === sessionId);
+        return current?.messages || [];
+      }
+
+      const pageSize = supabasePersistence.MESSAGES_PAGE_SIZE;
+      let before: number | undefined;
+      let hasMore = true;
+      let guard = 0;
+      let fullHistory: Message[] = [];
+
+      while (hasMore && guard < 200) {
+        const { messages, hasMore: nextHasMore } =
+          await supabasePersistence.getMessagesForConversation(user.id, sessionId, {
+            before,
+            limit: pageSize,
+          });
+        if (!messages.length) break;
+
+        if (!before) {
+          fullHistory = messages;
+        } else {
+          fullHistory = [...messages, ...fullHistory];
+        }
+
+        const oldest = messages[0]?.rawTimestamp;
+        if (!oldest || !Number.isFinite(oldest)) break;
+
+        before = oldest;
+        hasMore = nextHasMore;
+        guard += 1;
+      }
+
+      const current = sessions.find((s) => s.id === sessionId);
+      const merged = [...(current?.messages || []), ...fullHistory];
+      const dedup = new Map<string, Message>();
+      for (const m of merged) {
+        const key = `${m.sender}|${m.rawTimestamp || 0}|${m.text}`;
+        dedup.set(key, m);
+      }
+
+      return Array.from(dedup.values()).sort(
+        (a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0),
+      );
+    },
+    [user?.id, sessions],
+  );
+
   const handleSaveSalesScript = (sessionId: string, script: SalesScript) => {
     setSessions((prev) =>
       prev.map((s) => {
@@ -2727,8 +2779,9 @@ const App: React.FC = () => {
             await whatsappAPI.fetchHistory(instanceId);
           }}
           onProfilePictureError={handleProfilePictureError}
-          messagesLoading={false}
+          messagesLoading={messagesLoadingSessionId === activeDisplayedSession?.id}
           onLoadMoreMessages={loadMoreMessages}
+          onGetCompleteSessionMessages={loadCompleteSessionMessages}
         />
       )}
     </MainLayout>

@@ -49,6 +49,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onProfilePictureError,
   messagesLoading = false,
   onLoadMoreMessages,
+  onGetCompleteSessionMessages,
 }) => {
   const MESSAGES_PAGE_SIZE = 500;
 
@@ -314,6 +315,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
     setIsAnalyzingHeatmap(true);
     try {
+      const messagesForAnalysis = onGetCompleteSessionMessages
+        ? await onGetCompleteSessionMessages(session.id)
+        : session.messages;
+      if (!messagesForAnalysis || messagesForAnalysis.length === 0) {
+        publishNotice({
+          title: "Heatmap Score",
+          message: "Não há mensagens suficientes para analisar esta conversa.",
+        });
+        return;
+      }
+
       const criteriaTextOverride = saved
         ? buildCriteriaFromAnswers(saved.answers)
         : null;
@@ -334,7 +346,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setHeatmapAnalysisScope(analysisScope);
 
       const result = await analyzeConversationWithHeatmap(
-        session.messages,
+        messagesForAnalysis,
         criteriaToUse ?? {
           estrutura: "",
           spiced: "",
@@ -348,12 +360,31 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
       // Extrair objeções para o Radar de Objeções (não bloqueia se falhar)
       try {
-        const extraction = await extractObjectionsFromConversation(session.messages);
-        if (extraction.objeções?.length) {
-          (result as HeatmapAnalysis).objeções_identificadas = extraction.objeções;
-        }
+        const extraction =
+          await extractObjectionsFromConversation(messagesForAnalysis);
+        const customerOnly = Array.isArray(extraction.objeções)
+          ? extraction.objeções.filter(
+              (o) =>
+                String(o?.saidBy || "").toLowerCase() === "cliente" &&
+                String(o?.texto || "").trim().length > 0,
+            )
+          : [];
+        const deduped = Array.from(
+          new Map(
+            customerOnly.map((o) => [
+              `${String(o.texto || "").trim().toLowerCase()}|${String(o.tipo || "").trim().toLowerCase()}`,
+              {
+                ...o,
+                texto: String(o.texto || "").trim(),
+                tipo: String(o.tipo || "").trim() || "Outra",
+                saidBy: "cliente" as const,
+              },
+            ]),
+          ).values(),
+        );
+        (result as HeatmapAnalysis).objeções_identificadas = deduped;
       } catch (_e) {
-        // segue sem objeções no heatmap
+        (result as HeatmapAnalysis).objeções_identificadas = [];
       }
 
       // Salvar heatmap

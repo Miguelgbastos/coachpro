@@ -33,4 +33,6 @@ export interface ChatWindowProps {
     messagesLoading?: boolean;
     /** Carrega mais 500 mensagens (mais antigas). beforeTimestamp = rawTimestamp da mensagem mais antiga visível. */
     onLoadMoreMessages?: (sessionId: string, beforeTimestamp: number) => Promise<void>;
+    /** Carrega o histórico completo da sessão (todas as páginas) para análises que exigem contexto integral. */
+    onGetCompleteSessionMessages?: (sessionId: string) => Promise<Message[]>;
   }
