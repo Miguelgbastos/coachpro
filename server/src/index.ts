@@ -21,7 +21,11 @@ import {
   buildKommoWidgetNoteText,
 } from "./kommo-widget-analysis-service.js";
 import { getPlanAndUsage, incrementAnalysisUsage } from "./usage-service.js";
-import { looksLikeJwt, resolveJwtUserId } from "./kommo-widget-auth.js";
+import {
+  looksLikeJwt,
+  refreshWidgetSession,
+  resolveJwtUserId,
+} from "./kommo-widget-auth.js";
 import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
@@ -100,6 +104,10 @@ const extractBearerToken = (req: express.Request): string => {
 
 const extractWidgetApiKeyHeader = (req: express.Request): string =>
   String(req.headers["x-coachpro-key"] || "").trim();
+
+const extractWidgetRefreshToken = (req: express.Request): string =>
+  String(req.headers["x-coachpro-refresh-token"] || req.body?.refresh_token || "")
+    .trim();
 
 const normalizeKommoSubdomain = (value: string): string => {
   const raw = String(value || "").trim().toLowerCase();
@@ -478,17 +486,43 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
     const xApiKey = extractWidgetApiKeyHeader(req);
 
     let jwtUserId: string | null = null;
+    let refreshedSession:
+      | {
+          access_token: string;
+          refresh_token: string;
+          expires_at: number;
+          user_id: string;
+          user_email: string;
+        }
+      | null = null;
 
     if (bearer && looksLikeJwt(bearer)) {
       const jwtResult = await resolveJwtUserId(bearer);
       if (!jwtResult.userId) {
-        return res.status(401).json({
-          error:
-            jwtResult.error ||
-            "JWT inválido ou expirado. Faça login novamente no widget.",
-        });
+        const refreshToken = extractWidgetRefreshToken(req);
+        if (refreshToken) {
+          const refreshed = await refreshWidgetSession(refreshToken);
+          if (refreshed.ok && refreshed.session) {
+            refreshedSession = refreshed.session;
+            jwtUserId = refreshed.session.user_id;
+          } else {
+            return res.status(401).json({
+              error:
+                refreshed.error ||
+                jwtResult.error ||
+                "JWT inválido ou expirado. Faça login novamente no widget.",
+            });
+          }
+        } else {
+          return res.status(401).json({
+            error:
+              jwtResult.error ||
+              "JWT inválido ou expirado. Faça login novamente no widget.",
+          });
+        }
+      } else {
+        jwtUserId = jwtResult.userId;
       }
-      jwtUserId = jwtResult.userId;
     } else if (requiredToken) {
       const incoming =
         (bearer && bearer === requiredToken) ||
@@ -632,11 +666,37 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       analysis_id: analysisId,
       analysis_saved: analysisSaved,
       persistence_error: persistenceError,
+      refreshed_session: refreshedSession,
     });
   } catch (error: any) {
     return res.status(500).json({
       error: error?.message || "Erro inesperado ao processar análise do widget.",
     });
+  }
+});
+
+app.post("/api/kommo/widget/session/refresh", async (req, res) => {
+  try {
+    const refreshToken = extractWidgetRefreshToken(req);
+    if (!refreshToken) {
+      return res.status(400).json({ error: "refresh_token é obrigatório." });
+    }
+    const refreshed = await refreshWidgetSession(refreshToken);
+    if (!refreshed.ok || !refreshed.session) {
+      return res
+        .status(401)
+        .json({ error: refreshed.error || "Não foi possível renovar a sessão." });
+    }
+    return res.status(200).json({
+      ok: true,
+      session: refreshed.session,
+    });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : "Erro ao renovar sessão do widget.";
+    return res.status(500).json({ error: message });
   }
 });
 
