@@ -28,6 +28,11 @@ import { showErrorToUser } from "@/src/utils/error-handler";
 import { publishNotice } from "@/src/utils/notice-bus";
 import { getDisplayContactName } from "@/src/utils/contact-display";
 import { getMediaUrl } from "@/src/services/whatsapp-api";
+import {
+  isKommoNoteMessageId,
+  normalizeKommoNoteText,
+  parseKommoNoteDisplayParts,
+} from "@/src/utils/kommo-note-display";
 import { syncKommoWidgetNoteByLead } from "@/src/services/kommo-widget-note-api";
 import type { Message } from "@/types";
 
@@ -817,7 +822,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 {getDisplayContactName(session.contactName)}
               </h3>
               <p className="text-xs text-emerald-500 font-medium">
-                Conexão Ativa • {session.messages.length} mensagens
+                {(() => {
+                  const kommoNotes = session.messages.filter((x) =>
+                    isKommoNoteMessageId(x.id),
+                  );
+                  const onlyKommoNotes =
+                    session.messages.length > 0 &&
+                    kommoNotes.length === session.messages.length;
+                  if (onlyKommoNotes) {
+                    const n = kommoNotes.length;
+                    return `Conexão Ativa • ${n} nota${n === 1 ? "" : "s"} do CRM`;
+                  }
+                  return `Conexão Ativa • ${session.messages.length} mensagens`;
+                })()}
               </p>
             </div>
           </div>
@@ -1056,9 +1073,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 return digits + "@s.whatsapp.net";
               return rawContactJid;
             })();
+            const isKommoCrmNote = isKommoNoteMessageId(m.id);
+            const noteDisplayText = isKommoCrmNote
+              ? normalizeKommoNoteText(m.text)
+              : m.text;
+            const noteParts = isKommoCrmNote
+              ? parseKommoNoteDisplayParts(noteDisplayText)
+              : [];
+
             const isAudio =
-              m.mediaType === "audio" ||
-              /[♫🎵]?\s*Áudio\s*\(\d+s\)/.test(m.text.trim());
+              !isKommoCrmNote &&
+              (m.mediaType === "audio" ||
+              /[♫🎵]?\s*Áudio\s*\(\d+s\)/.test(m.text.trim()));
             const audioSrc =
               isAudio && contactJid
                 ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
@@ -1077,9 +1103,60 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 className={`flex ${m.sender === "agent" ? "justify-end" : "justify-start"} animate-fade-in`}
               >
                 <div
-                  className={`max-w-[70%] p-3 rounded-xl shadow-sm ${m.sender === "agent" ? "bg-[#dcf8c6]" : "bg-white"}`}
+                  className={`${
+                    isKommoCrmNote
+                      ? "max-w-[min(94vw,36rem)] w-full min-w-0"
+                      : "max-w-[70%]"
+                  } p-3 rounded-xl shadow-sm ${
+                    m.sender === "agent" ? "bg-[#dcf8c6]" : "bg-white"
+                  } ${isKommoCrmNote ? "border border-emerald-200/70" : ""}`}
                 >
-                  {audioSrc ? (
+                  {isKommoCrmNote ? (
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 mb-2">
+                        Nota Kommo CRM
+                      </p>
+                      <div className="text-sm text-slate-800 leading-relaxed space-y-2 min-w-0">
+                        {noteParts.map((part) => {
+                          if (!part.label && !part.value) {
+                            return (
+                              <div
+                                key={part.key}
+                                className="h-1"
+                                aria-hidden
+                              />
+                            );
+                          }
+                          if (part.label) {
+                            return (
+                              <div
+                                key={part.key}
+                                className="min-w-0 break-words [overflow-wrap:anywhere]"
+                              >
+                                <span className="font-semibold text-emerald-900">
+                                  {part.label}:
+                                </span>{" "}
+                                <span className="font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                  {part.value}
+                                </span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              key={part.key}
+                              className="min-w-0 font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                            >
+                              {part.value}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-2 text-right">
+                        {m.timestamp}
+                      </p>
+                    </div>
+                  ) : audioSrc ? (
                     <div className="audio-message-wrap space-y-2">
                       <audio
                         controls
