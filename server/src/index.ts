@@ -15,10 +15,11 @@ import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
 import { supabaseAdmin } from "./supabase-admin.js";
-import { createKommoLeadNote } from "./kommo-api.js";
+import { createKommoLeadNote, listKommoLeadNotes } from "./kommo-api.js";
 import {
   analyzeKommoWidgetPayload,
   buildKommoWidgetNoteText,
+  parseKommoWidgetNoteText,
 } from "./kommo-widget-analysis-service.js";
 import { getPlanAndUsage, incrementAnalysisUsage } from "./usage-service.js";
 import {
@@ -26,7 +27,10 @@ import {
   refreshWidgetSession,
   resolveJwtUserId,
 } from "./kommo-widget-auth.js";
-import { persistKommoWidgetAnalysis } from "./kommo-widget-persistence.js";
+import {
+  buildKommoAnalysisPayload,
+  persistKommoWidgetAnalysis,
+} from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
 import { fetchKommoLeadChatMessages } from "./kommo-lead-chat-events.js";
@@ -735,6 +739,180 @@ app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
     });
   }
 });
+
+app.get(
+  "/api/kommo/leads/:leadId/widget-analysis-note",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = String(req.userId || "").trim();
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+      const leadId = Number(String(req.params.leadId || "").trim());
+      if (!Number.isFinite(leadId) || leadId <= 0) {
+        return res.status(400).json({ error: "leadId inválido." });
+      }
+
+      let subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
+      if (!subdomain && supabaseAdmin) {
+        const { data: install } = await supabaseAdmin
+          .from("kommo_oauth_installations")
+          .select("kommo_subdomain")
+          .eq("coachpro_user_id", userId)
+          .eq("status", "active")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        subdomain = normalizeKommoSubdomain(String((install as any)?.kommo_subdomain || ""));
+      }
+      if (!subdomain) {
+        return res.status(400).json({
+          error:
+            "Subdomínio Kommo não encontrado para este usuário. Refaça a conexão OAuth.",
+        });
+      }
+
+      const credentials = await getKommoApiCredentials({
+        subdomain,
+        coachProUserId: userId,
+      });
+      const notesResult = await listKommoLeadNotes({
+        leadId,
+        limit: 100,
+        overrideConfig: {
+          baseUrl: credentials.baseUrl,
+          bearerToken: credentials.bearerToken,
+        },
+      });
+      if (!notesResult.ok) {
+        return res.status(notesResult.status || 500).json({
+          error: "Falha ao buscar notas do lead no Kommo.",
+          details: notesResult.data,
+        });
+      }
+
+      const notes = Array.isArray(notesResult.notes) ? notesResult.notes : [];
+      const target = notes.find((n) =>
+        String(n.text || "").includes("Coach Pro - Analise via Widget Kommo"),
+      );
+      if (!target) {
+        return res.status(200).json({
+          ok: true,
+          found: false,
+          lead_id: leadId,
+          subdomain,
+        });
+      }
+
+      const parsed = parseKommoWidgetNoteText(target.text);
+      if (!parsed) {
+        return res.status(200).json({
+          ok: true,
+          found: false,
+          lead_id: leadId,
+          subdomain,
+        });
+      }
+
+      if (!supabaseAdmin) {
+        return res.status(503).json({ error: "Supabase não configurado." });
+      }
+      const db = supabaseAdmin as any;
+      const contactJid = `kommo:${leadId}`;
+      const { data: convRows, error: convErr } = await db
+        .from("conversations")
+        .upsert(
+          {
+            user_id: userId,
+            instance_id: "kommo",
+            contact_jid: contactJid,
+            contact_name: `Lead ${leadId}`,
+            last_message: "Análise sincronizada da nota do widget Kommo",
+            last_message_timestamp: Date.now(),
+          },
+          { onConflict: "user_id,instance_id,contact_jid" },
+        )
+        .select("id")
+        .limit(1);
+      if (convErr || !convRows?.[0]?.id) {
+        return res
+          .status(500)
+          .json({ error: convErr?.message || "Falha ao preparar conversa Kommo." });
+      }
+      const conversationId = String(convRows[0].id);
+      const noteStamp = target.createdAt || parsed.generatedAt || new Date().toISOString();
+      const idempotencyKey = `kommo_widget_note:${leadId}:${target.id || noteStamp}`;
+      const payload = buildKommoAnalysisPayload(parsed.output, idempotencyKey, {
+        timestamp: new Date(noteStamp).toLocaleString("pt-BR"),
+        promptUsed: "Análise Kommo Widget (nota CRM)",
+      });
+
+      const { data: existingRows } = await db
+        .from("conversation_analyses")
+        .select("id,payload")
+        .eq("user_id", userId)
+        .eq("conversation_id", conversationId)
+        .order("created_at", { ascending: false })
+        .limit(100);
+      const exists = Array.isArray(existingRows)
+        ? existingRows.some(
+            (row: any) =>
+              String((row?.payload || {})?.id || "").trim() === idempotencyKey,
+          )
+        : false;
+
+      let analysisId: string | null = null;
+      if (!exists) {
+        const { data: inserted, error: insertErr } = await db
+          .from("conversation_analyses")
+          .insert({
+            conversation_id: conversationId,
+            user_id: userId,
+            payload,
+          })
+          .select("id")
+          .limit(1);
+        if (insertErr) {
+          return res
+            .status(500)
+            .json({ error: insertErr.message || "Falha ao salvar análise no banco." });
+        }
+        analysisId = String(inserted?.[0]?.id || "");
+      }
+
+      const payloadObj = payload as Record<string, any>;
+      return res.status(200).json({
+        ok: true,
+        found: true,
+        lead_id: leadId,
+        subdomain,
+        note_id: target.id,
+        note_created_at: noteStamp,
+        conversation_id: conversationId,
+        analysis_id: analysisId,
+        already_saved: exists,
+        analysis_entry: {
+          id: String(payloadObj.id || idempotencyKey),
+          timestamp: String(payloadObj.timestamp || ""),
+          promptUsed: String(payloadObj.promptUsed || "Análise Kommo Widget (nota CRM)"),
+          result: payloadObj.result || {
+            score: 0,
+            strengths: [],
+            improvements: [],
+            coachingTips: "",
+          },
+        },
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        error:
+          error?.message ||
+          "Erro inesperado ao sincronizar nota de análise do widget no lead.",
+      });
+    }
+  },
+);
 
 /**
  * Webhook Kommo/CRM (sem auth JWT).

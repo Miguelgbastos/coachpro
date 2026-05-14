@@ -4,8 +4,12 @@ import type { KommoWidgetOutput } from "./kommo-widget-analysis-service.js";
 const mapOutputToAppPayload = (
   output: KommoWidgetOutput,
   idempotencyKey: string,
+  options?: {
+    timestamp?: string;
+    promptUsed?: string;
+  },
 ): Record<string, unknown> => {
-  const timestamp = new Date().toLocaleString("pt-BR");
+  const timestamp = options?.timestamp || new Date().toLocaleString("pt-BR");
   const coachingTips = [
     output.proxima_acao,
     output.dor_real ? `Dor: ${output.dor_real}` : "",
@@ -17,7 +21,7 @@ const mapOutputToAppPayload = (
   return {
     id: idempotencyKey,
     timestamp,
-    promptUsed: "Análise Kommo Widget",
+    promptUsed: options?.promptUsed || "Análise Kommo Widget",
     result: {
       score: 0,
       strengths: output.perfil_disc
@@ -29,6 +33,16 @@ const mapOutputToAppPayload = (
     kommo_analysis: output,
   };
 };
+
+export const buildKommoAnalysisPayload = (
+  output: KommoWidgetOutput,
+  idempotencyKey: string,
+  options?: {
+    timestamp?: string;
+    promptUsed?: string;
+  },
+): Record<string, unknown> =>
+  mapOutputToAppPayload(output, idempotencyKey, options);
 
 export const persistKommoWidgetAnalysis = async (params: {
   userId: string;

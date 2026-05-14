@@ -220,3 +220,57 @@ export const buildKommoWidgetNoteText = (
     output.proxima_acao,
   ].join("\n");
 };
+
+export const parseKommoWidgetNoteText = (
+  noteText: string,
+): { output: KommoWidgetOutput; generatedAt: string | null } | null => {
+  const text = String(noteText || "").replace(/\r\n/g, "\n");
+  if (!text) return null;
+  if (text.indexOf("Coach Pro - Analise via Widget Kommo") < 0) return null;
+
+  const section = (startLabel: string, endLabel?: string): string => {
+    const start = text.indexOf(startLabel);
+    if (start < 0) return "";
+    const from = start + startLabel.length;
+    const to = endLabel ? text.indexOf(endLabel, from) : -1;
+    const chunk = to >= 0 ? text.slice(from, to) : text.slice(from);
+    return chunk.trim();
+  };
+
+  const generatedRaw = section("Gerado em:", "\n");
+  const perfilDisc = section("Perfil DISC:\n", "\n\nBANT:");
+  const bantBlock = section("BANT:\n", "\n\nDor real:");
+  const dorReal = section("Dor real:\n", "\n\nErros de conversao:");
+  const errosConversao = section("Erros de conversao:\n", "\n\nProxima acao:");
+  const proximaAcao = section("Proxima acao:\n");
+
+  const getBant = (label: string): string => {
+    const regex = new RegExp(`-\\s*${label}:\\s*(.+)`, "i");
+    const match = bantBlock.match(regex);
+    return match?.[1]?.trim() || "Não identificado";
+  };
+
+  const parsed = parseWidgetOutput({
+    perfil_disc: perfilDisc || "Não identificado",
+    bant: {
+      budget: getBant("Budget"),
+      authority: getBant("Authority"),
+      need: getBant("Need"),
+      timeline: getBant("Timeline"),
+    },
+    dor_real: dorReal || "Não identificado",
+    erros_conversao: errosConversao || "Não identificado",
+    proxima_acao: proximaAcao || "Não identificado",
+  });
+
+  let generatedAtIso: string | null = null;
+  if (generatedRaw) {
+    const parts = generatedRaw.trim();
+    const parsedMs = Date.parse(parts);
+    if (Number.isFinite(parsedMs) && parsedMs > 0) {
+      generatedAtIso = new Date(parsedMs).toISOString();
+    }
+  }
+
+  return { output: parsed, generatedAt: generatedAtIso };
+};

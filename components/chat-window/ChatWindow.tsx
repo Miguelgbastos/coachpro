@@ -28,6 +28,7 @@ import { showErrorToUser } from "@/src/utils/error-handler";
 import { publishNotice } from "@/src/utils/notice-bus";
 import { getDisplayContactName } from "@/src/utils/contact-display";
 import { getMediaUrl } from "@/src/services/whatsapp-api";
+import { syncKommoWidgetNoteByLead } from "@/src/services/kommo-widget-note-api";
 import type { Message } from "@/types";
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -110,6 +111,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     const fromId = /^kommo-(\d+)$/i.exec(String(currentSession.id || "").trim());
     if (fromId) {
       const n = Number(fromId[1]);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    }
+    const fromCanonical = /^kommo-kommo:(\d+)$/i.exec(
+      String(currentSession.id || "").trim(),
+    );
+    if (fromCanonical) {
+      const n = Number(fromCanonical[1]);
       return Number.isFinite(n) && n > 0 ? n : null;
     }
     const fromName = /lead\s+(\d+)/i.exec(String(currentSession.contactName || ""));
@@ -205,6 +213,31 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       cancelled = true;
     };
   }, [session?.id, userId]);
+
+  useEffect(() => {
+    if (!session?.id || !onSaveAnalysis) return;
+    if (resolveProviderForInteraction(session) !== "kommo") return;
+    const leadId = resolveLeadIdForInteraction(session);
+    if (!leadId) return;
+
+    let cancelled = false;
+    void (async () => {
+      const result = await syncKommoWidgetNoteByLead(leadId);
+      if (cancelled || !result.ok || !result.found || !result.analysisEntry) return;
+      const alreadyInSession = (session.analysisHistory || []).some(
+        (entry) => entry.id === result.analysisEntry?.id,
+      );
+      if (alreadyInSession) return;
+      onSaveAnalysis(session.id, result.analysisEntry, session);
+      if (analysisMode === "heatmap" && (session.heatmapHistory || []).length === 0) {
+        setAnalysisMode("classic");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.id, onSaveAnalysis, analysisMode]);
 
   useEffect(() => {
     if (!userId || !session?.id) {

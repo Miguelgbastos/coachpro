@@ -2230,7 +2230,12 @@ const App: React.FC = () => {
     setSessions((prev) =>
       prev.map((s) =>
         s.id === sessionId
-          ? { ...s, analysisHistory: [analysis, ...s.analysisHistory] }
+          ? {
+              ...s,
+              analysisHistory: s.analysisHistory.some((h) => h.id === analysis.id)
+                ? s.analysisHistory
+                : [analysis, ...s.analysisHistory],
+            }
           : s,
       ),
     );
@@ -2249,7 +2254,10 @@ const App: React.FC = () => {
 
     // O fluxo de Heatmap já publica webhook próprio (com payload completo),
     // evitando envio duplicado aqui.
-    if (analysis.promptUsed === "Análise Heatmap Score") {
+    if (
+      analysis.promptUsed === "Análise Heatmap Score" ||
+      analysis.promptUsed === "Análise Kommo Widget (nota CRM)"
+    ) {
       return;
     }
     if (targetSession) {
