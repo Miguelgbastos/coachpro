@@ -35,7 +35,6 @@ import {
   incrementAnalysisUsage,
 } from "./src/services/plan-api";
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
-import { buildKommoSessionsFromEvents } from "./src/utils/kommo-events";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
@@ -727,88 +726,8 @@ const App: React.FC = () => {
     };
   }, [user?.id, hasLoadedFromStorage]);
 
-  // Kommo CRM: carregar eventos já recebidos em `webhooks_events` e projetar em sessões no Chat.
-  useEffect(() => {
-    if (!user?.id || !hasKommoWebhook) return;
-    let cancelled = false;
-
-    const mergeKommoSessions = (prev: ChatSession[], incoming: ChatSession[]) => {
-      const byId = new Map<string, ChatSession>();
-
-      for (const s of prev) {
-        const key = canonicalKommoSessionId(s);
-        byId.set(key, { ...s, id: key, messages: [...s.messages] });
-      }
-
-      const keyFor = (m: Message) => `${m.sender}|${m.rawTimestamp || 0}|${m.text}`;
-
-      for (const session of incoming) {
-        const canonId = canonicalKommoSessionId(session);
-        const normalized = { ...session, id: canonId };
-        const existing = byId.get(canonId);
-        if (!existing) {
-          byId.set(canonId, normalized);
-          continue;
-        }
-
-        const messageMap = new Map<string, Message>();
-        for (const msg of [...existing.messages, ...normalized.messages]) {
-          messageMap.set(keyFor(msg), msg);
-        }
-        const mergedMessages = Array.from(messageMap.values()).sort(
-          (a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0),
-        );
-        const last = mergedMessages[mergedMessages.length - 1];
-
-        byId.set(canonId, {
-          ...existing,
-          contactName: normalized.contactName || existing.contactName,
-          messages: mergedMessages,
-          lastMessage: last?.text ?? existing.lastMessage,
-          timestamp: last
-            ? new Date(last.rawTimestamp || Date.now()).toLocaleTimeString("pt-BR", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : existing.timestamp,
-          lastMessageTimestamp: last?.rawTimestamp ?? existing.lastMessageTimestamp,
-        });
-      }
-
-      return Array.from(byId.values()).sort(
-        (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
-      );
-    };
-
-    const loadKommoSessions = async () => {
-      const events = await supabasePersistence.getKommoWebhookEvents(user.id, 200);
-      if (cancelled || events.length === 0) return;
-
-      const kommoSessions = buildKommoSessionsFromEvents(events);
-      if (kommoSessions.length === 0) return;
-
-      setInstanceIdsWithSessions((prev) => {
-        const next = new Set(prev);
-        next.add("kommo");
-        return next;
-      });
-
-      setSessions((prev) => mergeKommoSessions(prev, kommoSessions));
-    };
-
-    void loadKommoSessions();
-    const timer = window.setInterval(() => {
-      void loadKommoSessions();
-    }, 30000);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [user?.id, hasKommoWebhook]);
-
-  // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket);
-  // para Kommo usamos eventos persistidos em `webhooks_events`.
+  // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket).
+  // Kommo não projeta histórico de conversa no app.
 
   // Ao abrir Ajustes, recarregar critérios do Supabase para exibir o que está salvo (evita tela vazia após refresh)
   useEffect(() => {

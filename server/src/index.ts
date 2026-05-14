@@ -126,6 +126,59 @@ const normalizeKommoSubdomain = (value: string): string => {
   return host;
 };
 
+const firstNumericMatch = (value: string): number | null => {
+  const m = value.match(/\d{3,}/);
+  if (!m) return null;
+  const n = Number(m[0]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+const extractLeadIdFromUnknown = (value: unknown, depth = 0): number | null => {
+  if (depth > 4 || value == null) return null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === "string") {
+    return firstNumericMatch(value);
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = extractLeadIdFromUnknown(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isRecord(value)) return null;
+  for (const key of ["lead_id", "leadId", "entity_id", "entityId"]) {
+    if (key in value) {
+      const found = extractLeadIdFromUnknown(value[key], depth + 1);
+      if (found) return found;
+    }
+  }
+  for (const nested of Object.values(value)) {
+    const found = extractLeadIdFromUnknown(nested, depth + 1);
+    if (found) return found;
+  }
+  return null;
+};
+
+const buildSafeKommoWebhookBody = (raw: unknown): Record<string, unknown> => {
+  const leadId = extractLeadIdFromUnknown(raw);
+  if (!isRecord(raw)) {
+    return {
+      redacted: true,
+      lead_id: leadId,
+      body_type: Array.isArray(raw) ? "array" : typeof raw,
+    };
+  }
+  return {
+    redacted: true,
+    lead_id: leadId,
+    body_type: "object",
+    top_level_keys: Object.keys(raw).slice(0, 40),
+  };
+};
+
 app.use(cors());
 
 app.post(
@@ -966,6 +1019,7 @@ app.post("/api/webhooks/kommo/:secret", async (req, res) => {
       Object.prototype.hasOwnProperty.call(envelopeObj, "body")
         ? envelopeObj.body
         : req.body;
+    const safeBodyPayload = buildSafeKommoWebhookBody(bodyPayload);
 
     const xfwd = req.headers["x-forwarded-for"];
     const sourceIp =
@@ -982,7 +1036,7 @@ app.post("/api/webhooks/kommo/:secret", async (req, res) => {
       headers: headersPayload,
       params: paramsPayload,
       query: queryPayload,
-      body: bodyPayload,
+      body: safeBodyPayload,
       source_ip: sourceIp,
       user_agent: userAgent,
       status: "processed",
