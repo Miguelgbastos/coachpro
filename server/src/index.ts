@@ -179,6 +179,33 @@ const buildSafeKommoWebhookBody = (raw: unknown): Record<string, unknown> => {
   };
 };
 
+const resolveLatestKommoSubdomainForUser = async (
+  userId: string,
+): Promise<string> => {
+  if (!supabaseAdmin) {
+    throw new Error("Supabase não configurado no servidor.");
+  }
+  const db = supabaseAdmin as any;
+  const { data, error } = await db
+    .from("kommo_oauth_installations")
+    .select("kommo_subdomain")
+    .eq("coachpro_user_id", userId)
+    .eq("status", "active")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`Falha ao obter subdomínio Kommo: ${error.message}`);
+  }
+  const subdomain = normalizeKommoSubdomain(String((data as any)?.kommo_subdomain || ""));
+  if (!subdomain) {
+    throw new Error(
+      "Subdomínio Kommo não encontrado para este usuário. Refaça a conexão OAuth.",
+    );
+  }
+  return subdomain;
+};
+
 app.use(cors());
 
 app.post(
@@ -758,11 +785,14 @@ app.post("/api/kommo/widget/session/refresh", async (req, res) => {
 });
 
 /**
- * Cria nota no lead diretamente na API do Kommo.
- * Usa credenciais de `server/.env` (KOMMO_BEARER_TOKEN + KOMMO_SUBDOMAIN/KOMMO_BASE_URL).
+ * Cria nota no lead diretamente na API do Kommo usando OAuth ativo do utilizador.
  */
-app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
+app.post("/api/kommo/leads/:leadId/notes", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const userId = String(req.userId || "").trim();
+    if (!userId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
     const leadId = Number(String(req.params.leadId || "").trim());
     if (!Number.isFinite(leadId) || leadId <= 0) {
       return res.status(400).json({ error: "leadId invalido." });
@@ -773,7 +803,24 @@ app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
       return res.status(400).json({ error: "note_text e obrigatorio." });
     }
 
-    const result = await createKommoLeadNote({ leadId, noteText });
+    let subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
+    if (!subdomain) {
+      subdomain = await resolveLatestKommoSubdomainForUser(userId);
+    }
+
+    const credentials = await getKommoApiCredentials({
+      subdomain,
+      coachProUserId: userId,
+    });
+
+    const result = await createKommoLeadNote({
+      leadId,
+      noteText,
+      overrideConfig: {
+        baseUrl: credentials.baseUrl,
+        bearerToken: credentials.bearerToken,
+      },
+    });
     if (!result.ok) {
       return res.status(result.status).json({
         error: "Falha ao criar nota no Kommo.",
@@ -784,6 +831,7 @@ app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
     res.status(200).json({
       success: true,
       lead_id: leadId,
+      subdomain,
       kommo: result.data,
     });
   } catch (error: any) {
@@ -792,6 +840,66 @@ app.post("/api/kommo/leads/:leadId/notes", async (req, res) => {
     });
   }
 });
+
+/**
+ * Lista notas do lead no Kommo (para exibir no histórico do chat sem guardar conversas).
+ */
+app.get(
+  "/api/kommo/leads/:leadId/notes",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = String(req.userId || "").trim();
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+      const leadId = Number(String(req.params.leadId || "").trim());
+      if (!Number.isFinite(leadId) || leadId <= 0) {
+        return res.status(400).json({ error: "leadId inválido." });
+      }
+
+      let subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
+      if (!subdomain) {
+        subdomain = await resolveLatestKommoSubdomainForUser(userId);
+      }
+      const credentials = await getKommoApiCredentials({
+        subdomain,
+        coachProUserId: userId,
+      });
+      const notesResult = await listKommoLeadNotes({
+        leadId,
+        limit: 200,
+        overrideConfig: {
+          baseUrl: credentials.baseUrl,
+          bearerToken: credentials.bearerToken,
+        },
+      });
+      if (!notesResult.ok) {
+        return res.status(notesResult.status || 500).json({
+          error: "Falha ao listar notas do lead no Kommo.",
+          details: notesResult.data,
+        });
+      }
+
+      const notes = Array.isArray(notesResult.notes) ? notesResult.notes : [];
+      return res.status(200).json({
+        ok: true,
+        lead_id: leadId,
+        subdomain,
+        count: notes.length,
+        notes: notes.map((n) => ({
+          id: n.id,
+          created_at: n.createdAt,
+          text: n.text,
+        })),
+      });
+    } catch (error: any) {
+      return res.status(500).json({
+        error: error?.message || "Erro inesperado ao listar notas no Kommo.",
+      });
+    }
+  },
+);
 
 app.get(
   "/api/kommo/leads/:leadId/widget-analysis-note",

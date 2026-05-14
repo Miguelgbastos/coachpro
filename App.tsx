@@ -38,6 +38,7 @@ import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
+import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
 import { syncKommoLeads } from "./src/services/kommo-sync-api";
 import {
   isKommoWebhookRowActive,
@@ -2334,6 +2335,50 @@ const App: React.FC = () => {
   };
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
+
+  // Kommo: mostrar no histórico central apenas notas do CRM (sem mensagens de conversa).
+  useEffect(() => {
+    if (!user?.id || !activeSession || !isKommoSession(activeSession)) return;
+    const leadKey = extractKommoLeadKey(activeSession);
+    if (!leadKey) return;
+
+    const leadId = Number(leadKey);
+    if (!Number.isFinite(leadId) || leadId <= 0) return;
+
+    const canonicalId = canonicalKommoSessionId(activeSession);
+    let cancelled = false;
+
+    void (async () => {
+      const noteMessages = await fetchKommoLeadNotesAsMessages(
+        leadId,
+        activeSession.contactName,
+      );
+      if (cancelled) return;
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (canonicalKommoSessionId(s) !== canonicalId) return s;
+          const last = noteMessages[noteMessages.length - 1];
+          return {
+            ...s,
+            messages: noteMessages,
+            messagesHasMore: false,
+            lastMessage: last?.text ?? s.lastMessage,
+            lastMessageTimestamp: last?.rawTimestamp ?? s.lastMessageTimestamp,
+            timestamp: last
+              ? new Date(last.rawTimestamp || Date.now()).toLocaleTimeString("pt-BR", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : s.timestamp,
+          };
+        }),
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId, user?.id, activeSession?.id, activeSession?.contactName]);
 
   // Exibir apenas conversas das conexões atuais; incluir instanceIds que já receberam historyBatch
   const displayedSessions = React.useMemo(() => {

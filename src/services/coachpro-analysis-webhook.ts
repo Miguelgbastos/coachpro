@@ -1,4 +1,5 @@
 import type { AnalysisEntry, ChatSession, HeatmapAnalysis } from "@/types";
+import { supabase } from "../lib/supabase";
 
 const BACKEND_PORT = 3000;
 const REQUEST_TIMEOUT_MS = 10000;
@@ -128,11 +129,22 @@ export const publishAnalysisToKommoNote = async ({
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) {
+      if (import.meta.env.DEV) {
+        console.warn("[coachpro-kommo] Sessão ausente para publicar nota.");
+      }
+      return;
+    }
     const response = await fetch(
       `${apiBase}/api/kommo/leads/${encodeURIComponent(String(leadId))}/notes`,
       {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify(payload),
       signal: controller.signal,
       },
