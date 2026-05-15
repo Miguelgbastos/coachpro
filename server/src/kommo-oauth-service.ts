@@ -272,7 +272,7 @@ export const getKommoOAuthStatus = async (params: {
 
   let query = db()
     .from("kommo_oauth_installations")
-    .select("status, expires_at, kommo_subdomain, kommo_account_id")
+    .select("status, expires_at, kommo_subdomain, kommo_account_id, coachpro_user_id")
     .order("updated_at", { ascending: false })
     .limit(1);
 
@@ -288,7 +288,7 @@ export const getKommoOAuthStatus = async (params: {
     if (subdomain && coachProUserId) {
       const { data: bySubdomain, error: bySubErr } = await db()
         .from("kommo_oauth_installations")
-        .select("status, expires_at, kommo_subdomain, kommo_account_id")
+        .select("status, expires_at, kommo_subdomain, kommo_account_id, coachpro_user_id")
         .eq("kommo_subdomain", subdomain)
         .order("updated_at", { ascending: false })
         .limit(1)
@@ -303,10 +303,17 @@ export const getKommoOAuthStatus = async (params: {
         const subExpired =
           !!subExp && new Date(subExp).getTime() <= Date.now() + 60_000;
         const subStatus = String(bySubdomain.status || "inactive");
-        const activeShared = subStatus === "active" && !subExpired;
+        const hasOwner = !!String(bySubdomain.coachpro_user_id || "").trim();
+        const activeShared = subStatus === "active" && !subExpired && hasOwner;
         return {
           connected: activeShared,
-          status: activeShared ? "active_shared" : subExpired ? "expired" : subStatus,
+          status: activeShared
+            ? "active_shared"
+            : !hasOwner
+              ? "missing_owner"
+              : subExpired
+                ? "expired"
+                : subStatus,
           subdomain: String(bySubdomain.kommo_subdomain || "") || subdomain || null,
           accountId: Number(bySubdomain.kommo_account_id || 0) || null,
           expiresAt: subExp,
@@ -377,6 +384,12 @@ export const getKommoApiCredentials = async (params: {
     if (bySubErr || !bySubdomain) {
       throw new Error(
         "Conta Kommo não conectada via OAuth para este subdomínio. Refaça a autorização.",
+      );
+    }
+    const ownerUserId = String(bySubdomain.coachpro_user_id || "").trim();
+    if (!ownerUserId) {
+      throw new Error(
+        "Instalação OAuth sem vínculo a usuário Coach Pro. Faça login na Coach Pro e reconecte o OAuth Kommo.",
       );
     }
     row = bySubdomain as KommoInstallationRow;

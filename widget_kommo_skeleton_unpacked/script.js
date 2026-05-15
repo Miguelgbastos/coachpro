@@ -255,6 +255,9 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
     if (kommoOauthState.status === "linked_to_other_user") {
       return '<div style="margin-top:8px;padding:8px;border:1px solid #f6ad55;background:#fffaf0;border-radius:6px;font-size:11px;color:#9c4221;"><b>Kommo OAuth:</b> conectado em outro usuário Coach Pro. Faça login na conta correta e reconecte.</div>';
     }
+    if (kommoOauthState.status === "missing_owner") {
+      return '<div style="margin-top:8px;padding:8px;border:1px solid #f6ad55;background:#fffaf0;border-radius:6px;font-size:11px;color:#9c4221;"><b>Kommo OAuth:</b> sem vínculo Coach Pro. Faça login na Coach Pro e reconecte o OAuth.</div>';
+    }
     if (kommoOauthState.status === "expired") {
       return '<div style="margin-top:8px;padding:8px;border:1px solid #f6ad55;background:#fffaf0;border-radius:6px;font-size:11px;color:#9c4221;"><b>Kommo OAuth:</b> expirado. Clique em "Autenticar com a Kommo OAuth".</div>';
     }
@@ -277,10 +280,10 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
       formatCoachProSummary(auth) +
       formatKommoOAuthSummary() +
       '<button type="button" id="wt-settings-btn-coachpro-auth" style="margin-top:10px;width:100%;padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">' +
-      (auth ? "Reautenticar na Coach Pro (opcional)" : "Entrar na Coach Pro (opcional)") +
+      (auth ? "Reautenticar na Coach Pro" : "Entrar na Coach Pro") +
       "</button>" +
       '<button type="button" id="wt-settings-btn-kommo-oauth" style="margin-top:8px;width:100%;padding:10px;background:#0f62fe;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">Autenticar com a Kommo OAuth</button>' +
-      '<p style="font-size:10px;color:#718096;margin-top:8px;line-height:1.35;">1) Autenticar com a Kommo OAuth (obrigatório) 2) Login Coach Pro é opcional para gestão individual 3) Salvar webhook no campo acima.</p>' +
+      '<p style="font-size:10px;color:#718096;margin-top:8px;line-height:1.35;">Configuração inicial (uma vez): 1) Login Coach Pro 2) Autenticar com a Kommo OAuth 3) Salvar webhook. Após isso, os demais usuários da conta Kommo podem usar o widget sem reautenticar.</p>' +
       buildComplianceFooterHtml() +
       "</div>"
     );
