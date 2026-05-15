@@ -620,19 +620,27 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
             refreshedSession = refreshed.session;
             jwtUserId = refreshed.session.user_id;
           } else {
+            if (sharedOwnerUserId) {
+              jwtUserId = sharedOwnerUserId;
+            } else {
+              return res.status(401).json({
+                error:
+                  refreshed.error ||
+                  jwtResult.error ||
+                  "JWT inválido ou expirado. Faça login novamente no widget.",
+              });
+            }
+          }
+        } else {
+          if (sharedOwnerUserId) {
+            jwtUserId = sharedOwnerUserId;
+          } else {
             return res.status(401).json({
               error:
-                refreshed.error ||
                 jwtResult.error ||
                 "JWT inválido ou expirado. Faça login novamente no widget.",
             });
           }
-        } else {
-          return res.status(401).json({
-            error:
-              jwtResult.error ||
-              "JWT inválido ou expirado. Faça login novamente no widget.",
-          });
         }
       } else {
         jwtUserId = jwtResult.userId;
