@@ -303,9 +303,10 @@ export const getKommoOAuthStatus = async (params: {
         const subExpired =
           !!subExp && new Date(subExp).getTime() <= Date.now() + 60_000;
         const subStatus = String(bySubdomain.status || "inactive");
+        const activeShared = subStatus === "active" && !subExpired;
         return {
-          connected: false,
-          status: subExpired ? "expired" : "linked_to_other_user",
+          connected: activeShared,
+          status: activeShared ? "active_shared" : subExpired ? "expired" : subStatus,
           subdomain: String(bySubdomain.kommo_subdomain || "") || subdomain || null,
           accountId: Number(bySubdomain.kommo_account_id || 0) || null,
           expiresAt: subExp,
@@ -357,11 +358,28 @@ export const getKommoApiCredentials = async (params: {
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  const row = data as KommoInstallationRow | null;
-  if (error || !row) {
+  let row = data as KommoInstallationRow | null;
+  if (error) {
     throw new Error(
-      "Conta Kommo não conectada via OAuth para este usuário. Refaça a autorização.",
+      "Falha ao consultar instalação OAuth Kommo para este usuário.",
     );
+  }
+  if (!row) {
+    const { data: bySubdomain, error: bySubErr } = await db()
+      .from("kommo_oauth_installations")
+      .select(
+        "id, coachpro_user_id, kommo_account_id, kommo_subdomain, client_id, access_token, refresh_token, expires_at, scope, status, token_type",
+      )
+      .eq("kommo_subdomain", subdomain)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (bySubErr || !bySubdomain) {
+      throw new Error(
+        "Conta Kommo não conectada via OAuth para este subdomínio. Refaça a autorização.",
+      );
+    }
+    row = bySubdomain as KommoInstallationRow;
   }
   if (String(row.status || "") !== "active") {
     throw new Error("A instalação OAuth Kommo está inativa/revogada.");
