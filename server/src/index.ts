@@ -206,6 +206,29 @@ const resolveLatestKommoSubdomainForUser = async (
   return subdomain;
 };
 
+const resolveSharedKommoOwnerUserId = async (
+  subdomainRaw: string,
+): Promise<string | null> => {
+  const subdomain = normalizeKommoSubdomain(subdomainRaw);
+  if (!subdomain || !supabaseAdmin) return null;
+  const db = supabaseAdmin as any;
+  const { data, error } = await db
+    .from("kommo_oauth_installations")
+    .select("coachpro_user_id,status,expires_at")
+    .eq("kommo_subdomain", subdomain)
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  const status = String(data.status || "").toLowerCase();
+  const ownerUserId = String(data.coachpro_user_id || "").trim();
+  const expiresAt = String(data.expires_at || "").trim();
+  const isExpired =
+    !expiresAt || new Date(expiresAt).getTime() <= Date.now() + 60_000;
+  if (status !== "active" || isExpired || !ownerUserId) return null;
+  return ownerUserId;
+};
+
 app.use(cors());
 
 app.post(
@@ -565,6 +588,13 @@ app.post("/integrations/kommo/webhook/revoke", async (req, res) => {
  */
 app.post("/api/kommo/widget/analyze", async (req, res) => {
   try {
+    const requestedSubdomain = normalizeKommoSubdomain(
+      String(req.body?.kommo_subdomain ?? req.body?.kommo_referer ?? ""),
+    );
+    const sharedOwnerUserId = await resolveSharedKommoOwnerUserId(
+      requestedSubdomain,
+    );
+
     const requiredToken = String(process.env.KOMMO_WIDGET_API_KEY || "").trim();
     const bearer = extractBearerToken(req);
     const xApiKey = extractWidgetApiKeyHeader(req);
@@ -611,11 +641,16 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       const incoming =
         (bearer && bearer === requiredToken) ||
         (xApiKey && xApiKey === requiredToken);
-      if (!incoming) {
+      if (!incoming && !sharedOwnerUserId) {
         return res.status(401).json({
           error: "Não autorizado para usar endpoint do widget.",
         });
       }
+      if (!incoming && sharedOwnerUserId) {
+        jwtUserId = sharedOwnerUserId;
+      }
+    } else if (!jwtUserId && sharedOwnerUserId) {
+      jwtUserId = sharedOwnerUserId;
     }
 
     const leadId = Number(String(req.body?.lead_id ?? "").trim());
@@ -628,21 +663,20 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
     }
 
     const leadName = String(req.body?.lead_name ?? "").trim();
-    const kommoSubdomain = normalizeKommoSubdomain(
-      String(req.body?.kommo_subdomain ?? req.body?.kommo_referer ?? ""),
-    );
+    const kommoSubdomain = requestedSubdomain;
     const idempotencyKey = String(
       req.body?.idempotency_key ||
         `kommo_widget:${jwtUserId || "legacy"}:${leadId}:${new Date().toISOString()}`,
     ).trim();
 
-    const widgetUserId =
-      jwtUserId ||
-      String(req.body?.user_id ?? req.body?.workspace_id ?? "").trim();
+    const requestUserId = String(
+      req.body?.user_id ?? req.body?.workspace_id ?? "",
+    ).trim();
+    const widgetUserId = jwtUserId || requestUserId || sharedOwnerUserId || "";
     if (!widgetUserId) {
       return res.status(401).json({
         error:
-          "Usuário Coach Pro não identificado no widget. Faça login novamente.",
+          "Não foi possível resolver usuário Coach Pro responsável por este widget.",
       });
     }
     if (!kommoSubdomain) {
