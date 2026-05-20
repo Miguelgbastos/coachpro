@@ -1097,10 +1097,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
                 : null;
 
+            const shouldAlignLeft = isKommoCrmNote || m.sender !== "agent";
+
             return (
               <div
                 key={m.id}
-                className={`flex ${m.sender === "agent" ? "justify-end" : "justify-start"} animate-fade-in`}
+                className={`flex ${shouldAlignLeft ? "justify-start" : "justify-end"} animate-fade-in`}
               >
                 <div
                   className={`${
@@ -1108,7 +1110,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       ? "max-w-[min(94vw,36rem)] w-full min-w-0"
                       : "max-w-[70%]"
                   } p-3 rounded-xl shadow-sm ${
-                    m.sender === "agent" ? "bg-[#dcf8c6]" : "bg-white"
+                    shouldAlignLeft ? "bg-white" : "bg-[#dcf8c6]"
                   } ${isKommoCrmNote ? "border border-emerald-200/70" : ""}`}
                 >
                   {isKommoCrmNote ? (
