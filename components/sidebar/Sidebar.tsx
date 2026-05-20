@@ -130,7 +130,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <div
-      className={`h-full w-full bg-white border-r relative ${isOpen ? "block" : "hidden"} lg:block`}
+      className={`h-full w-full bg-white border-r relative ${isOpen ? "block" : "hidden"}`}
     >
       <div className="h-full flex flex-col">
         {/* Header com User Info */}
@@ -148,7 +148,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <button
             onClick={() => setIsOpen(false)}
-            className="lg:hidden text-slate-400 hover:text-white"
+            className="text-slate-400 hover:text-slate-600"
+            aria-label="Fechar menu lateral"
           >
             <svg
               className="w-6 h-6"
