@@ -36,3 +36,5 @@ LP/node_modules/
 # Widget Kommo unpacked (alterações locais)
 widget_kommo_skeleton_unpacked/manifest.json
 widget_kommo_unpacked/*
+GUIA_MIGRACAO_WIDGET_KOMMO_PARA_SKELETON.md
+plano_marketplace_kommo_c092b781.plan.md

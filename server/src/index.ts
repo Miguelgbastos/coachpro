@@ -206,6 +206,38 @@ const resolveLatestKommoSubdomainForUser = async (
   return subdomain;
 };
 
+const resolveActiveKommoSubdomainsForUser = async (
+  userId: string,
+): Promise<string[]> => {
+  if (!supabaseAdmin) {
+    throw new Error("Supabase não configurado no servidor.");
+  }
+  const db = supabaseAdmin as any;
+  const { data, error } = await db
+    .from("kommo_oauth_installations")
+    .select("kommo_subdomain")
+    .eq("coachpro_user_id", userId)
+    .eq("status", "active")
+    .order("updated_at", { ascending: false })
+    .limit(10);
+
+  if (error) {
+    throw new Error(
+      `Falha ao obter subdomínios Kommo ativos: ${error.message}`,
+    );
+  }
+
+  const unique = new Set<string>();
+  for (const row of Array.isArray(data) ? data : []) {
+    const subdomain = normalizeKommoSubdomain(
+      String((row as any)?.kommo_subdomain || ""),
+    );
+    if (subdomain) unique.add(subdomain);
+  }
+
+  return Array.from(unique);
+};
+
 const resolveSharedKommoOwnerUserId = async (
   subdomainRaw: string,
 ): Promise<string | null> => {
@@ -900,36 +932,72 @@ app.get(
         return res.status(400).json({ error: "leadId inválido." });
       }
 
-      let subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
-      if (!subdomain) {
-        subdomain = await resolveLatestKommoSubdomainForUser(userId);
+      const requestedSubdomain = normalizeKommoSubdomain(
+        String(req.query.subdomain || ""),
+      );
+      const subdomains = requestedSubdomain
+        ? [requestedSubdomain]
+        : await resolveActiveKommoSubdomainsForUser(userId);
+
+      if (subdomains.length === 0) {
+        throw new Error(
+          "Subdomínio Kommo não encontrado para este usuário. Refaça a conexão OAuth.",
+        );
       }
-      const credentials = await getKommoApiCredentials({
-        subdomain,
-        coachProUserId: userId,
-      });
-      const notesResult = await listKommoLeadNotes({
-        leadId,
-        limit: 200,
-        overrideConfig: {
-          baseUrl: credentials.baseUrl,
-          bearerToken: credentials.bearerToken,
-        },
-      });
-      if (!notesResult.ok) {
-        return res.status(notesResult.status || 500).json({
+
+      let selectedSubdomain = subdomains[0];
+      let selectedNotes: Array<{
+        id: string;
+        createdAt: string | null;
+        text: string;
+      }> = [];
+      let firstError: { status: number; data: unknown } | null = null;
+
+      for (const subdomain of subdomains) {
+        const credentials = await getKommoApiCredentials({
+          subdomain,
+          coachProUserId: userId,
+        });
+        const notesResult = await listKommoLeadNotes({
+          leadId,
+          limit: 200,
+          overrideConfig: {
+            baseUrl: credentials.baseUrl,
+            bearerToken: credentials.bearerToken,
+          },
+        });
+
+        if (!notesResult.ok) {
+          if (!firstError) {
+            firstError = {
+              status: notesResult.status || 500,
+              data: notesResult.data,
+            };
+          }
+          continue;
+        }
+
+        const notes = Array.isArray(notesResult.notes) ? notesResult.notes : [];
+        selectedSubdomain = subdomain;
+        selectedNotes = notes;
+        if (notes.length > 0) {
+          break;
+        }
+      }
+
+      if (!selectedNotes.length && firstError && requestedSubdomain) {
+        return res.status(firstError.status).json({
           error: "Falha ao listar notas do lead no Kommo.",
-          details: notesResult.data,
+          details: firstError.data,
         });
       }
 
-      const notes = Array.isArray(notesResult.notes) ? notesResult.notes : [];
       return res.status(200).json({
         ok: true,
         lead_id: leadId,
-        subdomain,
-        count: notes.length,
-        notes: notes.map((n) => ({
+        subdomain: selectedSubdomain,
+        count: selectedNotes.length,
+        notes: selectedNotes.map((n) => ({
           id: n.id,
           created_at: n.createdAt,
           text: n.text,
