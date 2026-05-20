@@ -2226,8 +2226,23 @@ export class WhatsAppManager extends EventEmitter {
         };
         return null;
       }
-
-      console.error(`Erro ao obter foto de perfil de ${jid}:`, error);
+      const statusCode = Number(error?.output?.statusCode || 0);
+      const message = String(error?.message || "");
+      const isUnauthorized =
+        statusCode === 401 ||
+        statusCode === 403 ||
+        message.includes("not-authorized");
+      if (isUnauthorized) {
+        // Evita spam no log para contactos sem permissão de avatar.
+        this.profilePictureCache[cacheKey] = {
+          url: null,
+          timestamp: Date.now(),
+        };
+        return null;
+      }
+      console.error(
+        `Erro ao obter foto de perfil (${jid}): ${message || "erro desconhecido"}`,
+      );
       return null;
     }
   }

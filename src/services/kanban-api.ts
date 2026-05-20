@@ -190,6 +190,12 @@ export const getSuggestions = (leadId: string) =>
 export const getPendingSuggestion = (leadId: string) =>
   api<AIStageSuggestion | null>(`/ai/stage-suggestions/${leadId}/pending`);
 
+export const getPendingSuggestionsBatch = (leadIds: string[]) =>
+  api<Record<string, AIStageSuggestion>>("/ai/stage-suggestions/pending-batch", {
+    method: "POST",
+    body: JSON.stringify({ leadIds }),
+  });
+
 export const approveSuggestion = (id: string, note?: string) =>
   api<{ feedback: unknown; suggestion: AIStageSuggestion }>(
     `/ai/stage-suggestions/${id}/approve`,

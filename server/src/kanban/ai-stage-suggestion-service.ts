@@ -214,6 +214,32 @@ export const getPendingSuggestion = async (
   return (data as AIStageSuggestion) ?? null;
 };
 
+export const getPendingSuggestionsByLeadIds = async (
+  userId: string,
+  leadIds: string[],
+): Promise<Record<string, AIStageSuggestion>> => {
+  const uniqueLeadIds = Array.from(new Set(leadIds.filter(Boolean)));
+  if (uniqueLeadIds.length === 0) return {};
+
+  const { data, error } = await db()
+    .from("ai_stage_suggestions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("status", "pending")
+    .in("lead_id", uniqueLeadIds)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+
+  const result: Record<string, AIStageSuggestion> = {};
+  for (const row of (data ?? []) as AIStageSuggestion[]) {
+    if (!row?.lead_id) continue;
+    if (!result[row.lead_id]) {
+      result[row.lead_id] = row;
+    }
+  }
+  return result;
+};
+
 export const getSuggestionById = async (
   id: string,
 ): Promise<AIStageSuggestion | null> => {

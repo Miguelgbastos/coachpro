@@ -66,7 +66,10 @@ const isKommoMetadataOnlyListPreview = (session: ChatSession): boolean => {
 
 // Limite de conversas para exibir na interface (melhora performance)
 // Exibe apenas as N conversas mais recentes
-const MAX_DISPLAYED_CONVERSATIONS = 50;
+const MAX_DISPLAYED_CONVERSATIONS = 100;
+const PERSISTED_CONVERSATIONS_POLL_MS = 90000;
+const MAX_PROFILE_PICTURES_PER_SYNC = 60;
+const MAX_MESSAGES_IN_MEMORY_PER_SESSION = 120;
 
 /**
  * Normaliza um JID para garantir consistência e evitar duplicatas
@@ -347,6 +350,14 @@ const extractKommoLeadKey = (session: ChatSession): string | null => {
   return null;
 };
 
+const trimSessionMessages = (
+  messages: Message[],
+  max: number = MAX_MESSAGES_IN_MEMORY_PER_SESSION,
+): Message[] => {
+  if (!Array.isArray(messages) || messages.length <= max) return messages;
+  return messages.slice(-max);
+};
+
 const mergeDbSessionsIntoState = (
   prev: ChatSession[],
   dbSessions: ChatSession[],
@@ -396,10 +407,11 @@ const mergeDbSessionsIntoState = (
       ...existing,
       ...normalized,
       id: key,
-      messages:
+      messages: trimSessionMessages(
         (existing.messages?.length || 0) >= (normalized.messages?.length || 0)
           ? existing.messages
           : normalized.messages,
+      ),
       // Para Kommo, o Supabase é fonte de verdade (evita acumular cache local).
       analysisHistory: isKommo
         ? (normalized.analysisHistory || []).slice(0, 50)
@@ -502,17 +514,27 @@ const App: React.FC = () => {
   const kommoWebhookSyncGenerationRef = useRef(0);
   /** Uma carga de histórico Kommo (API eventos) por sessão, por montagem. */
   const kommoChatFetchedRef = useRef<Set<string>>(new Set());
+  /** Evita repetir hidratação inicial de mensagens ao trocar de sessão. */
+  const hydratedSessionMessagesRef = useRef<Set<string>>(new Set());
+  /** Evita tempestade de retries de avatar para contactos sem permissão/foto. */
+  const profilePictureRetryMsRef = useRef<Map<string, number>>(new Map());
 
-  /** Busca fotos de perfil em lote para sessões que têm contactJid mas não têm profilePicture (ex.: carregadas do Supabase ou do histórico). */
-  const fillMissingProfilePictures = (sessionsToFill: ChatSession[]) => {
-    const needPhoto = sessionsToFill.filter(
+  /** Busca fotos de perfil em lote para sessões visíveis e recentes sem avatar. */
+  const fillMissingProfilePictures = (
+    sessionsToFill: ChatSession[],
+    maxToFetch: number = MAX_PROFILE_PICTURES_PER_SYNC,
+  ) => {
+    const needPhoto = sessionsToFill
+      .filter(
       (s) =>
         s.contactJid &&
         !s.contactJid.includes("@g.us") &&
         !s.contactJid.includes("status@") &&
         !s.contactJid.includes("@broadcast") &&
         !s.profilePicture?.trim(),
-    );
+      )
+      .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0))
+      .slice(0, maxToFetch);
     if (needPhoto.length === 0) return;
     const byInstance = new Map<string, string[]>();
     for (const s of needPhoto) {
@@ -667,12 +689,15 @@ const App: React.FC = () => {
 
     const pullPersistedConversations = async () => {
       try {
-        const dbSessions = await supabasePersistence.getConversations(user.id);
+        const dbSessions = await supabasePersistence.getConversations(user.id, {
+          includeAggregates: false,
+          limit: 1000,
+        });
         if (isKommoSyncDebug()) {
           if (dbSessions.length === 0) {
             kommoSyncLog(
               "pullPersistedConversations: 0 conversas (RLS, sem dados, ou sync ainda não). Trace: localStorage.setItem('coachpro_kommo_debug','1') + reload",
-              { interval: "45s" },
+              { interval: `${Math.round(PERSISTED_CONVERSATIONS_POLL_MS / 1000)}s` },
             );
           } else {
             kommoSyncLog("pullPersistedConversations: merge na lista", {
@@ -718,8 +743,11 @@ const App: React.FC = () => {
 
     void pullPersistedConversations();
     const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
       void pullPersistedConversations();
-    }, 45000);
+    }, PERSISTED_CONVERSATIONS_POLL_MS);
 
     return () => {
       cancelled = true;
@@ -1098,7 +1126,7 @@ const App: React.FC = () => {
               minute: "2-digit",
             }),
             lastMessageTimestamp: messageTimestamp,
-            messages: [newMessage],
+            messages: trimSessionMessages([newMessage]),
             analysisHistory: [],
             criteriaConfig: instanceCriteriaConfig,
             contactJid: normalizedClientJid,
@@ -1178,9 +1206,10 @@ const App: React.FC = () => {
               const bTime = b.rawTimestamp || 0;
               return aTime - bTime;
             });
+            const trimmedMessages = trimSessionMessages(updatedMessages);
 
             // Encontrar a mensagem mais recente para atualizar lastMessage
-            const latestMessage = updatedMessages[updatedMessages.length - 1];
+            const latestMessage = trimmedMessages[trimmedMessages.length - 1];
             const latestTimestamp =
               latestMessage.rawTimestamp || messageTimestamp;
 
@@ -1193,7 +1222,7 @@ const App: React.FC = () => {
 
             return {
               ...s,
-              messages: updatedMessages,
+              messages: trimmedMessages,
               lastMessage: latestMessage.text,
               timestamp: new Date(latestTimestamp).toLocaleTimeString("pt-BR", {
                 hour: "2-digit",
@@ -1301,6 +1330,7 @@ const App: React.FC = () => {
               }
             }
             existing.messages.sort((a, b) => (a.rawTimestamp || 0) - (b.rawTimestamp || 0));
+            existing.messages = trimSessionMessages(existing.messages);
             const last = existing.messages[existing.messages.length - 1];
             existing.lastMessage = last?.text ?? existing.lastMessage;
             existing.lastMessageTimestamp = last?.rawTimestamp ?? existing.lastMessageTimestamp;
@@ -1324,7 +1354,7 @@ const App: React.FC = () => {
                 ? new Date(last.rawTimestamp || 0).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
                 : "",
               lastMessageTimestamp: last?.rawTimestamp ?? 0,
-              messages,
+              messages: trimSessionMessages(messages),
               analysisHistory: [],
               criteriaConfig,
               contactJid: batch.contactJid,
@@ -2198,9 +2228,10 @@ const App: React.FC = () => {
     setSessions((prev) =>
       prev.map((s) => {
         if (s.id === sessionId) {
+          const nextMessages = trimSessionMessages([...s.messages, message]);
           return {
             ...s,
-            messages: [...s.messages, message],
+            messages: nextMessages,
             lastMessage: message.text,
             timestamp: message.timestamp,
           };
@@ -2220,6 +2251,11 @@ const App: React.FC = () => {
   const handleProfilePictureError = (sessionId: string) => {
     const session = sessions.find((s) => s.id === sessionId);
     if (!session?.contactJid) return;
+    const retryKey = `${sessionId}|${session.contactJid}`;
+    const now = Date.now();
+    const lastRetryAt = profilePictureRetryMsRef.current.get(retryKey) || 0;
+    if (now - lastRetryAt < 10 * 60 * 1000) return;
+    profilePictureRetryMsRef.current.set(retryKey, now);
     const dash = sessionId.lastIndexOf("-");
     if (dash <= 0) return;
     const instanceId = sessionId.substring(0, dash);
@@ -2334,6 +2370,19 @@ const App: React.FC = () => {
     );
   };
 
+  const handleSelectSession = (nextSessionId: string) => {
+    setActiveSessionId(nextSessionId);
+    const keptHydrated = new Set<string>([nextSessionId]);
+    hydratedSessionMessagesRef.current = keptHydrated;
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id === nextSessionId) return s;
+        if (!s.messages || s.messages.length === 0) return s;
+        return { ...s, messages: [], messagesHasMore: true };
+      }),
+    );
+  };
+
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
 
   // Kommo: mostrar no histórico central apenas notas do CRM (sem mensagens de conversa).
@@ -2384,18 +2433,63 @@ const App: React.FC = () => {
   const displayedSessions = React.useMemo(() => {
     const connectionIds = new Set(connections.map((c) => c.id));
     const ids = new Set([...connectionIds, ...instanceIdsWithSessions]);
-    return sessions.filter((s) => {
-      const dash = s.id.lastIndexOf("-");
-      if (dash <= 0) return false;
-      const instanceId = s.id.substring(0, dash);
-      return ids.has(instanceId);
-    });
+    return sessions
+      .filter((s) => {
+        const dash = s.id.lastIndexOf("-");
+        if (dash <= 0) return false;
+        const instanceId = s.id.substring(0, dash);
+        return ids.has(instanceId);
+      })
+      .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0))
+      .slice(0, MAX_DISPLAYED_CONVERSATIONS);
   }, [sessions, connections, instanceIdsWithSessions]);
 
   const activeDisplayedSession =
     activeSessionId && displayedSessions.some((s) => s.id === activeSessionId)
       ? displayedSessions.find((s) => s.id === activeSessionId) || null
       : null;
+  const activeDisplayedSessionId = activeDisplayedSession?.id || null;
+  const activeDisplayedMessagesLength = activeDisplayedSession?.messages.length || 0;
+
+  useEffect(() => {
+    if (!user?.id || !activeDisplayedSession) return;
+    if (isKommoSession(activeDisplayedSession)) return;
+    if (activeDisplayedMessagesLength > 0) return;
+    const sessionId = activeDisplayedSessionId;
+    if (!sessionId) return;
+    if (hydratedSessionMessagesRef.current.has(sessionId)) return;
+    hydratedSessionMessagesRef.current.add(sessionId);
+
+    let cancelled = false;
+    setMessagesLoadingSessionId(sessionId);
+    void supabasePersistence
+      .getMessagesForConversation(user.id, sessionId, {
+        limit: supabasePersistence.MESSAGES_PAGE_SIZE,
+      })
+      .then(({ messages, hasMore }) => {
+        if (cancelled) return;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? { ...s, messages: trimSessionMessages(messages), messagesHasMore: hasMore }
+              : s,
+          ),
+        );
+      })
+      .catch((err) => {
+        hydratedSessionMessagesRef.current.delete(sessionId);
+        if (import.meta.env.DEV) {
+          console.warn("Falha ao hidratar mensagens da sessão ativa:", err);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMessagesLoadingSessionId(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, activeDisplayedSessionId, activeDisplayedMessagesLength]);
 
   // Dashboard: para Kommo, usar apenas sessões confirmadas no Supabase
   // (evita divergência com o embed causada por sessões transitórias em memória).
@@ -2699,7 +2793,7 @@ const App: React.FC = () => {
       userId={user?.id}
       sessions={displayedSessions}
       activeSessionId={activeSessionId}
-      onSelectSession={setActiveSessionId}
+      onSelectSession={handleSelectSession}
       userName={user.name}
       onLogout={handleLogout}
       onUpdateSessionPrompt={updateSessionPrompt}

@@ -8,7 +8,7 @@ import {
   ensurePipeline,
   getLeads,
   moveLead,
-  getPendingSuggestion,
+  getPendingSuggestionsBatch,
   syncConversationsToLeads,
 } from "@/src/services/kanban-api";
 import { KanbanColumn } from "./KanbanColumn";
@@ -40,14 +40,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({ userId }) => {
       const l = await getLeads(pid);
       setLeads(l);
 
-      const suggestions: Record<string, AIStageSuggestion> = {};
-      await Promise.all(
-        l.map(async (lead) => {
-          try {
-            const s = await getPendingSuggestion(lead.id);
-            if (s) suggestions[lead.id] = s;
-          } catch {}
-        }),
+      const leadIds = l.map((lead) => lead.id);
+      const suggestions = await getPendingSuggestionsBatch(leadIds).catch(
+        () => ({} as Record<string, AIStageSuggestion>),
       );
       setPendingSuggestions(suggestions);
     } catch (err) {

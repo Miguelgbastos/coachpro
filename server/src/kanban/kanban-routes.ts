@@ -16,6 +16,7 @@ import {
   analyzeAndSuggestStage,
   getSuggestionsForLead,
   getPendingSuggestion,
+  getPendingSuggestionsByLeadIds,
 } from "./ai-stage-suggestion-service.js";
 import { processNewSuggestion } from "./stage-automation-service.js";
 import {
@@ -282,6 +283,28 @@ router.get(
       res.json(suggestion);
     } catch (err: any) {
       console.error("[kanban] get pending:", err);
+      res.status(500).json({ error: err.message });
+    }
+  },
+);
+
+router.post(
+  "/ai/stage-suggestions/pending-batch",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const leadIdsRaw = Array.isArray(req.body?.leadIds) ? req.body.leadIds : [];
+      const leadIds = leadIdsRaw
+        .map((id: unknown) => String(id || "").trim())
+        .filter(Boolean)
+        .slice(0, 500);
+      if (leadIds.length === 0) {
+        return res.json({});
+      }
+      const byLead = await getPendingSuggestionsByLeadIds(req.userId!, leadIds);
+      res.json(byLead);
+    } catch (err: any) {
+      console.error("[kanban] pending batch:", err);
       res.status(500).json({ error: err.message });
     }
   },

@@ -203,17 +203,23 @@ export const syncConversationsToLeads = async (
   }
 
   const convIds = conversations.map((c: { id: string }) => c.id);
-
-  const { data: existingLeads, error: leadsError } = await db()
-    .from("leads")
-    .select("conversation_id")
-    .eq("user_id", userId)
-    .in("conversation_id", convIds);
-  if (leadsError) throw leadsError;
-
-  const existingConvIds = new Set(
-    (existingLeads ?? []).map((l: { conversation_id: string }) => l.conversation_id),
-  );
+  const existingConvIds = new Set<string>();
+  const chunkSize = 50;
+  for (let i = 0; i < convIds.length; i += chunkSize) {
+    const chunk = convIds.slice(i, i + chunkSize);
+    if (chunk.length === 0) continue;
+    const { data: existingLeads, error: leadsError } = await db()
+      .from("leads")
+      .select("conversation_id")
+      .eq("user_id", userId)
+      .in("conversation_id", chunk);
+    if (leadsError) throw leadsError;
+    for (const lead of existingLeads ?? []) {
+      if (lead?.conversation_id) {
+        existingConvIds.add(lead.conversation_id);
+      }
+    }
+  }
 
   const firstStage = await getStageBySlug(pipelineId, "novo_lead");
   if (!firstStage) throw new Error("Estágio 'novo_lead' não encontrado no pipeline");

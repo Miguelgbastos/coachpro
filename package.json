@@ -12,6 +12,7 @@
     "lint:fix": "eslint . --ext .js,.mjs,.cjs,.ts,.tsx --fix",
     "deploy": "bash ./scripts/deploy-main.sh",
     "deploy:main": "bash ./scripts/deploy-main.sh",
+    "monitor:backend": "bash ./scripts/monitor-backend-memory.sh",
     "preview": "vite preview"
   },
   "dependencies": {
