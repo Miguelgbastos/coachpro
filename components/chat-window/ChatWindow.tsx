@@ -1267,10 +1267,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         ) : (
           <>
-        <div className="p-3 sm:p-4 border-b bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+        <div className="p-3 sm:p-4 border-b bg-white text-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold flex items-center gap-2 text-sm sm:text-base min-w-0">
             <svg
-              className="w-5 h-5 text-emerald-400 flex-shrink-0"
+              className="w-5 h-5 text-emerald-500 flex-shrink-0"
               fill="none"
               stroke="currentColor"
               viewBox="0 0 24 24"
@@ -1286,13 +1286,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </h3>
           <div className="flex items-center gap-2 flex-wrap justify-end">
             {/* Toggle entre modos de análise */}
-            <div className="flex bg-slate-800 rounded-lg p-1">
+            <div className="flex bg-slate-100 rounded-lg p-1">
               <button
                 onClick={() => setAnalysisMode("heatmap")}
                 className={`px-3 py-1 rounded text-xs font-bold transition-all ${
                   analysisMode === "heatmap"
                     ? "bg-emerald-500 text-white"
-                    : "text-slate-400 hover:text-white"
+                    : "text-slate-500 hover:text-slate-700"
                 }`}
               >
                 Heatmap
@@ -1302,7 +1302,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 className={`px-3 py-1 rounded text-xs font-bold transition-all ${
                   analysisMode === "classic"
                     ? "bg-emerald-500 text-white"
-                    : "text-slate-400 hover:text-white"
+                    : "text-slate-500 hover:text-slate-700"
                 }`}
               >
                 Clássica
@@ -1311,11 +1311,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             {session.analysisHistory.length > 1 && (
               <button
                 onClick={() => setShowEvolutionHistory(true)}
-                className="p-2 bg-slate-800 hover:bg-slate-700 rounded-lg transition-all"
+                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition-all"
                 title="Ver Histórico de Evolução"
               >
                 <svg
-                  className="w-5 h-5 text-emerald-400"
+                  className="w-5 h-5 text-emerald-600"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"

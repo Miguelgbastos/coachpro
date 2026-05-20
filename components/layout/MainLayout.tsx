@@ -70,6 +70,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const viewLabel =
+    currentView === "chats"
+      ? "Chats"
+      : currentView === "dashboard"
+        ? "Dashboard"
+        : currentView === "kanban"
+          ? "Kanban"
+          : "Ajustes";
+
   return (
     <div className="h-screen flex bg-slate-100 overflow-hidden relative">
       {/* Botão para abrir sidebar quando fechada */}
@@ -128,14 +137,21 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       
       {/* Conteúdo principal */}
       <main className="flex-1 flex flex-col overflow-hidden">
-        {/* Mobile Navbar */}
-        <div className="p-4 bg-white border-b flex items-center gap-4 lg:hidden">
-          <button onClick={() => setIsSidebarOpen(true)} className="p-2 text-slate-500">
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
-            </svg>
-          </button>
-          <h2 className="font-black text-slate-800 tracking-tight">Coach Pro AI</h2>
+        {/* Barra superior única */}
+        <div className="px-4 py-3 bg-slate-900 text-white border-b border-slate-800 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setIsSidebarOpen(true)}
+              className="p-2 rounded-lg text-slate-200 hover:text-white hover:bg-slate-800"
+              aria-label="Abrir menu lateral"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <h2 className="font-black tracking-tight truncate">Coach Pro AI</h2>
+          </div>
+          <span className="text-xs sm:text-sm text-emerald-300 font-semibold">{viewLabel}</span>
         </div>
         
         {children}

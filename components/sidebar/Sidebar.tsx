@@ -134,14 +134,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     >
       <div className="h-full flex flex-col">
         {/* Header com User Info */}
-        <div className="p-4 border-b bg-slate-900 text-white flex items-center justify-between">
+        <div className="p-4 border-b bg-white text-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-900/20">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500 flex items-center justify-center font-bold text-white shadow-lg shadow-emerald-200/80">
               {displayUserName.charAt(0)}
             </div>
             <div className="min-w-0 flex-1">
               <p className="font-bold text-sm truncate">{displayUserName}</p>
-              <p className="text-[10px] text-emerald-400 font-bold uppercase tracking-wider">
+              <p className="text-[10px] text-emerald-600 font-bold uppercase tracking-wider">
                 Dashboard Admin
               </p>
             </div>
@@ -166,15 +166,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        {/* Tab Switcher — em lg+ usa grelha para caber sem scroll horizontal */}
+        {/* Navegação lateral */}
         <nav
-          className="flex border-b text-[11px] font-bold shrink-0 overflow-x-auto overflow-y-hidden lg:grid lg:grid-cols-4 lg:w-full lg:overflow-visible lg:text-xs [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+          className="flex flex-col p-2 border-b bg-white text-xs font-bold shrink-0"
           aria-label="Navegação principal"
         >
           <button
             type="button"
             onClick={() => onViewChange("chats")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "chats" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`w-full py-2.5 px-3 rounded-lg transition-all flex items-center gap-2 ${
+              view === "chats"
+                ? "text-emerald-700 bg-emerald-50 border border-emerald-100"
+                : "text-slate-500 hover:bg-slate-50"
+            }`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -189,12 +193,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
               />
             </svg>
-            CHATS
+            <span>CHATS</span>
           </button>
           <button
             type="button"
             onClick={() => onViewChange("dashboard")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "dashboard" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`w-full py-2.5 px-3 rounded-lg transition-all flex items-center gap-2 ${
+              view === "dashboard"
+                ? "text-emerald-700 bg-emerald-50 border border-emerald-100"
+                : "text-slate-500 hover:bg-slate-50"
+            }`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -209,12 +217,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
               />
             </svg>
-            DASHBOARD
+            <span>DASHBOARD</span>
           </button>
           <button
             type="button"
             onClick={() => onViewChange("kanban")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "kanban" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`w-full py-2.5 px-3 rounded-lg transition-all flex items-center gap-2 ${
+              view === "kanban"
+                ? "text-emerald-700 bg-emerald-50 border border-emerald-100"
+                : "text-slate-500 hover:bg-slate-50"
+            }`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -229,12 +241,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 d="M9 17V7m0 10a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2h2a2 2 0 012 2m0 10a2 2 0 002 2h2a2 2 0 002-2M9 7a2 2 0 012-2h2a2 2 0 012 2m0 10V7m0 10a2 2 0 002 2h2a2 2 0 002-2V7a2 2 0 00-2-2h-2a2 2 0 00-2 2"
               />
             </svg>
-            KANBAN
+            <span>KANBAN</span>
           </button>
           <button
             type="button"
             onClick={() => onViewChange("settings")}
-            className={`flex-shrink-0 min-w-[4.5rem] py-3 px-1.5 transition-all flex items-center justify-center gap-1 whitespace-nowrap lg:min-w-0 lg:w-full lg:px-2 lg:py-3.5 ${view === "settings" ? "text-emerald-600 border-b-2 border-emerald-500 bg-emerald-50/30" : "text-slate-400 hover:bg-slate-50"}`}
+            className={`w-full py-2.5 px-3 rounded-lg transition-all flex items-center gap-2 ${
+              view === "settings"
+                ? "text-emerald-700 bg-emerald-50 border border-emerald-100"
+                : "text-slate-500 hover:bg-slate-50"
+            }`}
           >
             <svg
               className="w-4 h-4 flex-shrink-0"
@@ -255,27 +271,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
               />
             </svg>
-            AJUSTES
+            <span>AJUSTES</span>
           </button>
         </nav>
 
         <div className="flex-1 overflow-y-auto bg-slate-50/50">
-          {view === "chats" || view === "dashboard" || view === "settings" || view === "kanban" ? (
+          {view === "chats" ? (
             <div className="divide-y divide-slate-100">
-              {view === "settings" && settingsSubView === "credits" && (
-                <div className="p-4 border-b border-slate-100">
-                  <button
-                    type="button"
-                    onClick={onBackFromCredits}
-                    className="w-full py-3 px-4 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-slate-200 transition-all flex items-center justify-center gap-2 text-xs"
-                  >
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                    </svg>
-                    Voltar aos Ajustes
-                  </button>
-                </div>
-              )}
               <div className="p-4">
                 <div className="relative">
                   <input
@@ -368,7 +370,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={session.id}
                     onClick={() => {
                       onSelectSession(session.id);
-                      if (view === "dashboard") onViewChange("chats");
                       if (window.innerWidth < 1024) setIsOpen(false);
                     }}
                     className={`w-full p-4 flex items-center gap-3 transition-all hover:bg-white ${activeSessionId === session.id ? "bg-white border-r-4 border-emerald-500 shadow-sm" : ""}`}
@@ -439,7 +440,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ))
               )}
             </div>
-          ) : null}
+          ) : (
+            <div className="h-full p-5 text-sm text-slate-500">
+              <div className="rounded-xl border border-slate-200 bg-white p-4">
+                <p className="font-semibold text-slate-700 mb-1">Navegação</p>
+                <p>
+                  Selecione uma seção no menu lateral para abrir o conteúdo principal.
+                </p>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

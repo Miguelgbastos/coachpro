@@ -14,8 +14,8 @@ export interface MainLayoutProps {
     onAddConnection: () => void;
     connections: ConnectionInstance[];
     onDisconnectInstance: (id: string) => void;
-    currentView: 'chats' | 'dashboard' | 'settings';
-    onViewChange: (view: 'chats' | 'dashboard' | 'settings') => void;
+    currentView: 'chats' | 'dashboard' | 'settings' | 'kanban';
+    onViewChange: (view: 'chats' | 'dashboard' | 'settings' | 'kanban') => void;
     instanceCriteria: Map<string, CriteriaConfig>;
     onUpdateInstanceCriteria: (instanceId: string, criteria: CriteriaConfig) => void;
     settingsSubView?: 'main' | 'credits';
