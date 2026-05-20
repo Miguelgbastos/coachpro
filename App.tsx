@@ -715,7 +715,7 @@ const App: React.FC = () => {
     const pullPersistedConversations = async () => {
       try {
         const dbSessions = await supabasePersistence.getConversations(user.id, {
-          includeAggregates: false,
+          includeAggregates: true,
           limit: 1000,
         });
         if (isKommoSyncDebug()) {
