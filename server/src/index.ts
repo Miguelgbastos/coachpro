@@ -935,13 +935,15 @@ app.get(
       const requestedSubdomain = normalizeKommoSubdomain(
         String(req.query.subdomain || ""),
       );
-      const subdomains = requestedSubdomain
-        ? [requestedSubdomain]
-        : await resolveActiveKommoSubdomainsForUser(userId);
-
-      if (subdomains.length === 0) {
-        throw new Error(
-          "Subdomínio Kommo não encontrado para este usuário. Refaça a conexão OAuth.",
+      let subdomains: string[] = [];
+      try {
+        subdomains = requestedSubdomain
+          ? [requestedSubdomain]
+          : await resolveActiveKommoSubdomainsForUser(userId);
+      } catch (error: any) {
+        console.warn(
+          "[kommo/leads/notes] falha ao resolver subdomínios ativos:",
+          error?.message || error,
         );
       }
 
@@ -954,24 +956,40 @@ app.get(
       let firstError: { status: number; data: unknown } | null = null;
 
       for (const subdomain of subdomains) {
-        const credentials = await getKommoApiCredentials({
-          subdomain,
-          coachProUserId: userId,
-        });
-        const notesResult = await listKommoLeadNotes({
-          leadId,
-          limit: 200,
-          overrideConfig: {
-            baseUrl: credentials.baseUrl,
-            bearerToken: credentials.bearerToken,
-          },
-        });
-
-        if (!notesResult.ok) {
+        let notesResult: Awaited<ReturnType<typeof listKommoLeadNotes>> | null =
+          null;
+        try {
+          const credentials = await getKommoApiCredentials({
+            subdomain,
+            coachProUserId: userId,
+          });
+          notesResult = await listKommoLeadNotes({
+            leadId,
+            limit: 200,
+            overrideConfig: {
+              baseUrl: credentials.baseUrl,
+              bearerToken: credentials.bearerToken,
+            },
+          });
+        } catch (error: any) {
           if (!firstError) {
             firstError = {
-              status: notesResult.status || 500,
-              data: notesResult.data,
+              status: 500,
+              data: { subdomain, message: error?.message || "Erro ao obter credenciais Kommo." },
+            };
+          }
+          console.warn(
+            `[kommo/leads/notes] credenciais inválidas para subdomínio ${subdomain}:`,
+            error?.message || error,
+          );
+          continue;
+        }
+
+        if (!notesResult || !notesResult.ok) {
+          if (!firstError) {
+            firstError = {
+              status: notesResult?.status || 500,
+              data: notesResult?.data || null,
             };
           }
           continue;
@@ -985,11 +1003,46 @@ app.get(
         }
       }
 
+      // Fallback: usa credenciais globais de ambiente (KOMMO_*) quando OAuth por subdomínio não resolve.
+      if (!selectedNotes.length) {
+        try {
+          const fallbackResult = await listKommoLeadNotes({
+            leadId,
+            limit: 200,
+          });
+          if (fallbackResult.ok) {
+            const fallbackNotes = Array.isArray(fallbackResult.notes)
+              ? fallbackResult.notes
+              : [];
+            if (fallbackNotes.length > 0) {
+              selectedSubdomain = selectedSubdomain || "global";
+              selectedNotes = fallbackNotes;
+            }
+          } else if (!firstError) {
+            firstError = {
+              status: fallbackResult.status || 500,
+              data: fallbackResult.data,
+            };
+          }
+        } catch (error: any) {
+          if (!firstError) {
+            firstError = {
+              status: 500,
+              data: { message: error?.message || "Falha no fallback global Kommo." },
+            };
+          }
+        }
+      }
+
       if (!selectedNotes.length && firstError && requestedSubdomain) {
         return res.status(firstError.status).json({
           error: "Falha ao listar notas do lead no Kommo.",
           details: firstError.data,
         });
+      }
+
+      if (!selectedSubdomain) {
+        selectedSubdomain = requestedSubdomain || "unknown";
       }
 
       return res.status(200).json({
