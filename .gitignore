@@ -32,3 +32,7 @@ LP/node_modules/
 *.njsproj
 *.sln
 *.sw?
+
+# Widget Kommo unpacked (alterações locais)
+widget_kommo_skeleton_unpacked/manifest.json
+widget_kommo_unpacked/*
