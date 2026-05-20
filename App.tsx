@@ -2416,20 +2416,19 @@ const App: React.FC = () => {
 
   // Kommo: mostrar no histórico central apenas notas do CRM (sem mensagens de conversa).
   useEffect(() => {
-    if (!user?.id || !activeSessionId) return;
-    const selectedSession = sessions.find((s) => s.id === activeSessionId) || null;
-    if (!selectedSession || !isKommoSession(selectedSession)) return;
-    const leadId = extractNormalizedKommoLeadId(selectedSession);
+    if (!user?.id) return;
+    if (!activeSession || !isKommoSession(activeSession)) return;
+    const leadId = extractNormalizedKommoLeadId(activeSession);
     if (!leadId) return;
 
-    const sessionId = selectedSession.id;
+    const sessionId = activeSession.id;
     let cancelled = false;
     setMessagesLoadingSessionId(sessionId);
 
     void (async () => {
       const noteMessages = await fetchKommoLeadNotesAsMessages(
         leadId,
-        selectedSession.contactName,
+        activeSession.contactName,
       );
       if (cancelled) return;
       setSessions((prev) =>
@@ -2468,7 +2467,7 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeSessionId, user?.id, kommoNotesReloadNonce, sessions]);
+  }, [activeSessionId, user?.id, kommoNotesReloadNonce]);
 
   // Exibir apenas conversas das conexões atuais; incluir instanceIds que já receberam historyBatch
   const displayedSessions = React.useMemo(() => {
