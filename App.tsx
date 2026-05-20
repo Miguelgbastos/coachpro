@@ -350,6 +350,30 @@ const extractKommoLeadKey = (session: ChatSession): string | null => {
   return null;
 };
 
+const extractNormalizedKommoLeadId = (session: ChatSession): number | null => {
+  const direct = extractKommoLeadKey(session);
+  if (direct) {
+    const n = Number(direct);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  const candidates = [
+    String(session.contactJid || ""),
+    String(session.id || ""),
+    String(session.contactName || ""),
+    String(session.lastMessage || ""),
+  ];
+
+  for (const candidate of candidates) {
+    const match = candidate.match(/\d{5,}/);
+    if (!match) continue;
+    const n = Number(match[0]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+
+  return null;
+};
+
 const trimSessionMessages = (
   messages: Message[],
   max: number = MAX_MESSAGES_IN_MEMORY_PER_SESSION,
@@ -497,6 +521,7 @@ const App: React.FC = () => {
   const [persistedKommoSessionIds, setPersistedKommoSessionIds] = useState<Set<string>>(new Set());
   /** ID da sessão cujas mensagens estão sendo carregadas (paginação sob demanda) */
   const [messagesLoadingSessionId, setMessagesLoadingSessionId] = useState<string | null>(null);
+  const [kommoNotesReloadNonce, setKommoNotesReloadNonce] = useState(0);
 
   // Estado para controlar carregamento inicial das conexões
   const [loadingConnections, setLoadingConnections] = useState(true);
@@ -2371,7 +2396,11 @@ const App: React.FC = () => {
   };
 
   const handleSelectSession = (nextSessionId: string) => {
+    const selectedSession = sessions.find((s) => s.id === nextSessionId) || null;
     setActiveSessionId(nextSessionId);
+    if (selectedSession && isKommoSession(selectedSession)) {
+      setKommoNotesReloadNonce((prev) => prev + 1);
+    }
     const keptHydrated = new Set<string>([nextSessionId]);
     hydratedSessionMessagesRef.current = keptHydrated;
     setSessions((prev) =>
@@ -2387,25 +2416,25 @@ const App: React.FC = () => {
 
   // Kommo: mostrar no histórico central apenas notas do CRM (sem mensagens de conversa).
   useEffect(() => {
-    if (!user?.id || !activeSession || !isKommoSession(activeSession)) return;
-    const leadKey = extractKommoLeadKey(activeSession);
-    if (!leadKey) return;
+    if (!user?.id || !activeSessionId) return;
+    const selectedSession = sessions.find((s) => s.id === activeSessionId) || null;
+    if (!selectedSession || !isKommoSession(selectedSession)) return;
+    const leadId = extractNormalizedKommoLeadId(selectedSession);
+    if (!leadId) return;
 
-    const leadId = Number(leadKey);
-    if (!Number.isFinite(leadId) || leadId <= 0) return;
-
-    const canonicalId = canonicalKommoSessionId(activeSession);
+    const sessionId = selectedSession.id;
     let cancelled = false;
+    setMessagesLoadingSessionId(sessionId);
 
     void (async () => {
       const noteMessages = await fetchKommoLeadNotesAsMessages(
         leadId,
-        activeSession.contactName,
+        selectedSession.contactName,
       );
       if (cancelled) return;
       setSessions((prev) =>
         prev.map((s) => {
-          if (canonicalKommoSessionId(s) !== canonicalId) return s;
+          if (s.id !== sessionId) return s;
           const last = noteMessages[noteMessages.length - 1];
           return {
             ...s,
@@ -2422,12 +2451,24 @@ const App: React.FC = () => {
           };
         }),
       );
-    })();
+    })()
+      .catch((error) => {
+        if (import.meta.env.DEV) {
+          console.warn("[coachpro-kommo] Falha ao carregar notas no clique:", {
+            sessionId,
+            leadId,
+            error,
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setMessagesLoadingSessionId((current) => (current === sessionId ? null : current));
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [activeSessionId, user?.id, activeSession?.id, activeSession?.contactName]);
+  }, [activeSessionId, user?.id, kommoNotesReloadNonce, sessions]);
 
   // Exibir apenas conversas das conexões atuais; incluir instanceIds que já receberam historyBatch
   const displayedSessions = React.useMemo(() => {
