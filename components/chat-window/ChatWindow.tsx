@@ -34,6 +34,10 @@ import {
   parseKommoNoteDisplayParts,
 } from "@/src/utils/kommo-note-display";
 import { syncKommoWidgetNoteByLead } from "@/src/services/kommo-widget-note-api";
+import {
+  buildCoachChatContextPayload,
+  hasCoachChatDataSources,
+} from "@/src/utils/build-coach-chat-context";
 import type { Message } from "@/types";
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -578,13 +582,28 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     if (!session) return;
     const q = coachChatInput.trim();
     if (!q) return;
-    if (session.messages.length === 0) {
+
+    const provider = resolveProviderForInteraction(session);
+    const coachContextInput = {
+      provider,
+      contactName: session.contactName,
+      leadId: resolveLeadIdForInteraction(session),
+      messages: session.messages,
+      analysisHistory: session.analysisHistory || [],
+      heatmapHistory: session.heatmapHistory || [],
+    };
+
+    if (!hasCoachChatDataSources(coachContextInput)) {
       publishNotice({
         title: "Chat com o Coach",
-        message: "Não há mensagens nesta conversa para a IA analisar.",
+        message:
+          provider === "kommo"
+            ? "Não há notas do CRM nem análises deste lead para a IA usar como base."
+            : "Não há mensagens nem análises nesta conversa para a IA analisar.",
       });
       return;
     }
+
     setCoachChatInput("");
     const priorThread = coachChatMessages.map((m) => ({
       role: m.role,
@@ -605,7 +624,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const criteriaTextOverride = saved
         ? buildCriteriaFromAnswers(saved.answers)
         : null;
-      const replyRaw = await coachChatAboutConversation(session.messages, q, {
+      const contextPayload = buildCoachChatContextPayload(coachContextInput);
+      const replyRaw = await coachChatAboutConversation(q, {
+        contextPayload,
+        provider,
         criteriaContext:
           criteriaTextOverride && criteriaTextOverride.trim()
             ? criteriaTextOverride
@@ -1441,11 +1463,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
               {coachChatMessages.length === 0 && (
                 <p className="text-sm text-slate-500 leading-relaxed">
-                  Faça uma pergunta sobre esta conversa — por exemplo:{" "}
+                  Faça uma pergunta sobre este lead — por exemplo:{" "}
                   <span className="text-slate-700 font-medium">
                     como devo abordar um follow-up com esse cliente?
                   </span>{" "}
-                  A IA usa o histórico do chat e, se existir, os critérios que você configurou em Ajustes.
+                  A IA usa notas do CRM (Kommo), a conversa em tela (WhatsApp), análises já
+                  executadas e, se existir, os critérios configurados em Ajustes — sem depender de
+                  mensagens guardadas por LGPD.
                 </p>
               )}
               {isLoadingCoachChatHistory && coachChatMessages.length === 0 && (

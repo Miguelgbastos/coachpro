@@ -266,24 +266,36 @@ Responde APENAS JSON: {"objeções": [ { "texto": string, "tipo": string, "saidB
   };
 };
 
+export type CoachChatProvider = "kommo" | "whatsapp" | "other";
+
 export const coachChatAboutConversation = async (
-  messages: Message[],
   question: string,
-  options?: {
+  options: {
+    contextPayload: string;
+    provider?: CoachChatProvider;
     criteriaContext?: string | null;
     coachThread?: Array<{ role: string; text: string }>;
   },
 ): Promise<string> => {
-  const transcript = formatConversationTranscript(messages);
-  let ctx = `TRANSCRIÇÃO:\n${transcript}`;
-  if (options?.criteriaContext?.trim()) {
+  let ctx = `CONTEXTO DO LEAD E ANÁLISES:\n${options.contextPayload}`;
+  if (options.criteriaContext?.trim()) {
     ctx += `\n\nCONTEXTO DOS CRITÉRIOS DO UTILIZADOR:\n${options.criteriaContext}`;
   }
-  if (options?.coachThread?.length) {
+  if (options.coachThread?.length) {
     ctx += `\n\nHISTÓRICO DO CHAT COM O COACH:\n${options.coachThread.map((m) => `${m.role}: ${m.text}`).join("\n")}`;
   }
+
+  const providerHint =
+    options.provider === "kommo"
+      ? "Esta conversa vem do Kommo CRM: prioriza notas do CRM e análises já executadas pelo Coach Pro. Não inventes mensagens que não estejam no contexto."
+      : options.provider === "whatsapp"
+        ? "Esta conversa vem do WhatsApp: usa a transcrição visível e as análises do Coach Pro. Não inventes mensagens que não estejam no contexto."
+        : "Usa apenas os dados fornecidos no contexto; não inventes informações ausentes.";
+
   const sys =
     "És um coach de vendas experiente. Respondes em português do Brasil, de forma clara, amigável e acionável. " +
+    providerHint +
+    " " +
     "Evita markdown pesado: não uses #, ##, **, >, --- ou blocos de código. " +
     "Estrutura em tópicos curtos com emojis discretos (ex.: 🎯 ✅ ⚠️ 📌), com linguagem prática e direta. " +
     "Se houver plano de ação, traz no máximo 5 passos objetivos.";
