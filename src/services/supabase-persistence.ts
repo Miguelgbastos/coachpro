@@ -381,6 +381,10 @@ export const supabasePersistence = {
 
   // ==================== CONVERSATIONS ====================
 
+  formatSaleCompletedAtPtBr(date: Date = new Date()): string {
+    return date.toLocaleString('pt-BR');
+  },
+
   async upsertConversation(userId: string, session: ChatSession) {
     if (!supabase) return;
     const instanceId = session.id.substring(0, session.id.lastIndexOf('-'));
@@ -392,9 +396,40 @@ export const supabasePersistence = {
       last_message: session.lastMessage,
       last_message_timestamp: session.lastMessageTimestamp || 0,
       profile_picture: session.profilePicture || null,
-      marked_as_sale: session.markedAsSale || false,
+      marked_as_sale: session.markedAsSale === true,
+      sale_completed_at: session.saleCompletedAt ?? null,
       custom_prompt: session.customPrompt || null,
     }, { onConflict: 'user_id,instance_id,contact_jid' });
+  },
+
+  async markConversationAsSale(userId: string, session: ChatSession): Promise<void> {
+    if (!supabase) return;
+    const dash = session.id.lastIndexOf('-');
+    if (dash <= 0) return;
+
+    const instanceId = session.id.substring(0, dash);
+    const contactJid = session.contactJid || '';
+    if (!contactJid) return;
+
+    const saleCompletedAt = this.formatSaleCompletedAtPtBr();
+    const payload = {
+      user_id: userId,
+      instance_id: instanceId,
+      contact_jid: contactJid,
+      contact_name: session.contactName || '',
+      last_message: session.lastMessage || null,
+      last_message_timestamp: session.lastMessageTimestamp || 0,
+      profile_picture: session.profilePicture || null,
+      marked_as_sale: true,
+      sale_completed_at: saleCompletedAt,
+      custom_prompt: session.customPrompt || null,
+    };
+
+    const { error } = await supabase
+      .from('conversations')
+      .upsert(payload, { onConflict: 'user_id,instance_id,contact_jid' });
+
+    if (error) throw error;
   },
 
   /** Tamanho da página ao carregar mensagens sob demanda (paginação) */
@@ -523,7 +558,8 @@ export const supabasePersistence = {
       heatmapHistory: heatmapsByConv[conv.id] || [],
       contactJid: conv.contact_jid,
       profilePicture: conv.profile_picture,
-      markedAsSale: conv.marked_as_sale || false,
+      markedAsSale: conv.marked_as_sale === true,
+      saleCompletedAt: conv.sale_completed_at || null,
       customPrompt: conv.custom_prompt || undefined,
     }));
 

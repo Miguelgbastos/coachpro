@@ -37,7 +37,7 @@ import {
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
-import { publishAnalysisToKommoNote } from "./src/services/coachpro-analysis-webhook";
+import { publishAnalysisToKommoNote, publishSaleCompletedToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
 import { syncKommoLeads } from "./src/services/kommo-sync-api";
 import {
@@ -447,6 +447,9 @@ const mergeDbSessionsIntoState = (
       contactName: normalized.contactName || existing.contactName,
       lastMessage: newerFirst ? normalized.lastMessage : existing.lastMessage,
       timestamp: newerFirst ? normalized.timestamp : existing.timestamp,
+      markedAsSale: Boolean(normalized.markedAsSale ?? existing.markedAsSale),
+      saleCompletedAt:
+        normalized.saleCompletedAt ?? existing.saleCompletedAt ?? null,
     });
   };
 
@@ -2266,10 +2269,55 @@ const App: React.FC = () => {
     );
   };
 
-  const handleMarkAsSale = (sessionId: string, markedAsSale: boolean) => {
+  const handleMarkAsSale = async (sessionId: string, markedAsSale: boolean) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    if (!session || !markedAsSale) return;
+
+    const saleCompletedAt = supabasePersistence.formatSaleCompletedAtPtBr();
+    const updatedSession: ChatSession = {
+      ...session,
+      markedAsSale: true,
+      saleCompletedAt,
+    };
+
     setSessions((prev) =>
-      prev.map((s) => (s.id === sessionId ? { ...s, markedAsSale } : s)),
+      prev.map((s) => (s.id === sessionId ? updatedSession : s)),
     );
+
+    if (!user?.id) return;
+
+    try {
+      await supabasePersistence.markConversationAsSale(user.id, updatedSession);
+
+      if (isKommoSession(updatedSession)) {
+        const noteCreated = await publishSaleCompletedToKommoNote({
+          userId: user.id,
+          userEmail: user.email,
+          session: updatedSession,
+          saleCompletedAt,
+        }).catch((error) => {
+          console.error("Erro ao publicar nota de venda no Kommo:", error);
+          return false;
+        });
+
+        if (noteCreated) {
+          setKommoNotesReloadNonce((prev) => prev + 1);
+        } else {
+          publishNotice({
+            title: "Venda concluída",
+            message:
+              "A venda foi salva, mas não foi possível criar a nota no Kommo. Verifique a conexão OAuth do CRM.",
+          });
+        }
+      }
+    } catch (error) {
+      console.error("Erro ao persistir venda concluída no Supabase:", error);
+      publishNotice({
+        title: "Venda concluída",
+        message:
+          "A venda foi marcada na tela, mas não foi possível salvar no banco. Tente novamente.",
+      });
+    }
   };
 
   /** Refaz a busca da foto de perfil quando a imagem falha (ex.: URL expirada). */

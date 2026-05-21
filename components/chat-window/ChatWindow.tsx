@@ -866,7 +866,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <button
                 onClick={handleViewSalesScript}
                 className="p-2 rounded-full bg-emerald-100 text-emerald-600 transition-colors hover:bg-emerald-200"
-                title="Ver Script de Vendas"
+                title={
+                  session.saleCompletedAt
+                    ? `Venda concluída em ${session.saleCompletedAt}`
+                    : "Ver Script de Vendas"
+                }
               >
                 <svg
                   className="w-6 h-6"

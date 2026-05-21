@@ -25,6 +25,7 @@ export const decodeHtmlEntities = (raw: string): string => {
 const NOTE_SECTION_MARKERS: string[] = [
   "Coach Pro - Analise automatica",
   "Coach Pro - Analise via Widget Kommo",
+  "Coach Pro - Venda concluida",
   "Contato:",
   "Sessao:",
   "Gerado em:",
@@ -48,6 +49,7 @@ const NOTE_SECTION_MARKERS: string[] = [
   "Proxima acao:",
   "Próxima acao:",
   "Próxima ação:",
+  "Marcado em:",
   "- Budget:",
   "- Authority:",
   "- Need:",

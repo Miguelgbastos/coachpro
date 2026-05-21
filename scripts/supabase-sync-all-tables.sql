@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS public.conversations (
   last_message_timestamp BIGINT DEFAULT 0,
   profile_picture TEXT,
   marked_as_sale BOOLEAN DEFAULT FALSE,
+  sale_completed_at TEXT,
   custom_prompt TEXT,
   created_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL,

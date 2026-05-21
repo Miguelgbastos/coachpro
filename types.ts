@@ -37,6 +37,8 @@ export interface ChatSession {
   criteriaConfig?: CriteriaConfig;
   heatmapHistory?: HeatmapHistoryEntry[];
   markedAsSale?: boolean;
+  /** Data/hora em que a venda foi marcada (texto pt-BR, espelha sale_completed_at no Supabase) */
+  saleCompletedAt?: string | null;
   salesScriptHistory?: SalesScriptHistoryEntry[];
   profilePicture?: string | null; // URL da foto de perfil do contato
   contactJid?: string; // JID do contato para buscar foto

@@ -84,6 +84,103 @@ const buildKommoNoteText = ({
   return lines.join("\n");
 };
 
+type PublishSaleCompletedInput = {
+  userId?: string;
+  userEmail?: string;
+  session: ChatSession;
+  saleCompletedAt: string;
+};
+
+const buildKommoSaleCompletedNoteText = ({
+  userEmail,
+  session,
+  saleCompletedAt,
+}: PublishSaleCompletedInput): string => {
+  const leadId = parseKommoLeadId(session);
+  const lines: string[] = [
+    "Coach Pro - Venda concluida",
+    `Lead ID: ${leadId ?? "-"}`,
+    `Contato: ${session.contactName || "Nao identificado"}`,
+    `Marcado em: ${saleCompletedAt}`,
+    `Sessao: ${session.id}`,
+    "Status: Venda concluida",
+  ];
+
+  if (userEmail?.trim()) {
+    lines.push(`Usuario: ${userEmail.trim()}`);
+  }
+
+  return lines.join("\n");
+};
+
+export const publishSaleCompletedToKommoNote = async ({
+  userId,
+  userEmail,
+  session,
+  saleCompletedAt,
+}: PublishSaleCompletedInput): Promise<boolean> => {
+  const leadId = parseKommoLeadId(session);
+  if (!leadId) return false;
+
+  const apiBase = getApiBaseUrl();
+  const noteText = buildKommoSaleCompletedNoteText({
+    userId,
+    userEmail,
+    session,
+    saleCompletedAt,
+  });
+
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (!token) {
+      if (import.meta.env.DEV) {
+        console.warn("[coachpro-kommo] Sessão ausente para publicar venda concluída.");
+      }
+      return false;
+    }
+
+    const response = await fetch(
+      `${apiBase}/api/kommo/leads/${encodeURIComponent(String(leadId))}/notes`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          source: "coachpro-app-sale",
+          generated_at: new Date().toISOString(),
+          workspace_id: userId || null,
+          user_email: userEmail || null,
+          lead_id: leadId,
+          note_text: noteText,
+          sale_completed_at: saleCompletedAt,
+          session: {
+            id: session.id,
+            contact_name: session.contactName || "",
+            contact_jid: session.contactJid || "",
+          },
+        }),
+        signal: controller.signal,
+      },
+    );
+
+    if (!response.ok && import.meta.env.DEV) {
+      console.warn(
+        "[coachpro-kommo] Falha ao publicar venda concluída no Kommo:",
+        response.status,
+      );
+    }
+
+    return response.ok;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+};
+
 export const publishAnalysisToKommoNote = async ({
   userId,
   userEmail,
