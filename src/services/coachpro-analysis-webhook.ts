@@ -6,18 +6,29 @@ const REQUEST_TIMEOUT_MS = 10000;
 
 const getApiBaseUrl = (): string => {
   const configured = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
-  if (configured) return configured;
-  if (typeof window !== "undefined" && window.location?.hostname) {
-    return `${window.location.protocol}//${window.location.hostname}:${BACKEND_PORT}`;
+  if (configured) return configured.replace(/\/+$/, "");
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin;
   }
   return `http://localhost:${BACKEND_PORT}`;
 };
 
 const parseKommoLeadId = (session: ChatSession): number | null => {
+  const fromContact = /^kommo:(\d+)$/i.exec(String(session.contactJid || "").trim());
+  if (fromContact) {
+    const parsed = Number(fromContact[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
+  const fromCanonical = /^kommo-kommo:(\d+)$/i.exec(String(session.id || "").trim());
+  if (fromCanonical) {
+    const parsed = Number(fromCanonical[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+
   const candidates = [
     session.id?.startsWith("kommo-") ? session.id.slice("kommo-".length) : "",
     session.id || "",
-    session.contactJid || "",
     session.contactName || "",
     session.lastMessage || "",
   ].map((value) => String(value || "").trim());
@@ -113,14 +124,21 @@ const buildKommoSaleCompletedNoteText = ({
   return lines.join("\n");
 };
 
+export type PublishKommoNoteResult = {
+  ok: boolean;
+  errorMessage?: string;
+};
+
 export const publishSaleCompletedToKommoNote = async ({
   userId,
   userEmail,
   session,
   saleCompletedAt,
-}: PublishSaleCompletedInput): Promise<boolean> => {
+}: PublishSaleCompletedInput): Promise<PublishKommoNoteResult> => {
   const leadId = parseKommoLeadId(session);
-  if (!leadId) return false;
+  if (!leadId) {
+    return { ok: false, errorMessage: "Lead Kommo não identificado nesta conversa." };
+  }
 
   const apiBase = getApiBaseUrl();
   const noteText = buildKommoSaleCompletedNoteText({
@@ -136,10 +154,7 @@ export const publishSaleCompletedToKommoNote = async ({
     const { data: sessionData } = await supabase.auth.getSession();
     const token = sessionData.session?.access_token;
     if (!token) {
-      if (import.meta.env.DEV) {
-        console.warn("[coachpro-kommo] Sessão ausente para publicar venda concluída.");
-      }
-      return false;
+      return { ok: false, errorMessage: "Sessão expirada. Faça login novamente." };
     }
 
     const response = await fetch(
@@ -168,14 +183,38 @@ export const publishSaleCompletedToKommoNote = async ({
       },
     );
 
-    if (!response.ok && import.meta.env.DEV) {
-      console.warn(
-        "[coachpro-kommo] Falha ao publicar venda concluída no Kommo:",
-        response.status,
-      );
+    if (response.ok) {
+      return { ok: true };
     }
 
-    return response.ok;
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      details?: unknown;
+    };
+    const detailText =
+      typeof body.details === "string"
+        ? body.details
+        : body.details && typeof body.details === "object" &&
+            "message" in body.details &&
+            typeof (body.details as { message?: string }).message === "string"
+          ? (body.details as { message: string }).message
+          : "";
+
+    return {
+      ok: false,
+      errorMessage:
+        body.error ||
+        detailText ||
+        `Erro HTTP ${response.status} ao criar nota no Kommo.`,
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error && error.name === "AbortError"
+        ? "Tempo esgotado ao contactar o servidor."
+        : error instanceof Error
+          ? error.message
+          : "Falha de rede ao criar nota no Kommo.";
+    return { ok: false, errorMessage: message };
   } finally {
     window.clearTimeout(timeout);
   }

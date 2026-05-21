@@ -683,15 +683,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setShowCriteriaConfig(false);
   };
 
-  const handleMarkAsSale = async () => {
+  const handleToggleMarkAsSale = async () => {
     if (!session) return;
 
-    // Marcar a sessão como venda
-    if (onMarkAsSale) {
-      onMarkAsSale(session.id, true);
+    if (session.markedAsSale) {
+      onMarkAsSale?.(session.id, false);
+      return;
     }
 
-    // Iniciar geração do script
+    onMarkAsSale?.(session.id, true);
+
     setShowSalesScriptModal(true);
     setIsGeneratingScript(true);
     setCurrentSalesScript(null);
@@ -700,7 +701,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const script = await generateSalesScript(session.messages);
       setCurrentSalesScript(script);
 
-      // Salvar o script no histórico da sessão
       if (onSaveSalesScript) {
         onSaveSalesScript(session.id, script);
       }
@@ -861,22 +861,35 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {/* Botão de Marcar como Venda / Ver Script */}
-            {session?.markedAsSale ? (
-              <button
-                onClick={handleViewSalesScript}
-                className="p-2 rounded-full bg-emerald-100 text-emerald-600 transition-colors hover:bg-emerald-200"
-                title={
-                  session.saleCompletedAt
-                    ? `Venda concluída em ${session.saleCompletedAt}`
-                    : "Ver Script de Vendas"
-                }
-              >
+            {/* Marcar / desmarcar venda concluída (mesmo botão) */}
+            <button
+              type="button"
+              onClick={() => void handleToggleMarkAsSale()}
+              className={`p-2 rounded-full transition-colors group relative ${
+                session?.markedAsSale
+                  ? "bg-emerald-100 text-emerald-600 hover:bg-emerald-200"
+                  : "text-slate-400 hover:bg-emerald-100 hover:text-emerald-600"
+              }`}
+              title={
+                session?.markedAsSale
+                  ? session.saleCompletedAt
+                    ? `Venda concluída em ${session.saleCompletedAt} — clique para desmarcar`
+                    : "Venda concluída — clique para desmarcar"
+                  : "Marcar como Venda Concluída"
+              }
+              aria-label={
+                session?.markedAsSale
+                  ? "Desmarcar venda concluída"
+                  : "Marcar como venda concluída"
+              }
+            >
+              {session?.markedAsSale ? (
                 <svg
                   className="w-6 h-6"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
+                  aria-hidden
                 >
                   <path
                     strokeLinecap="round"
@@ -885,18 +898,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
                   />
                 </svg>
-              </button>
-            ) : (
-              <button
-                onClick={handleMarkAsSale}
-                className="p-2 rounded-full text-slate-400 hover:bg-emerald-100 hover:text-emerald-600 transition-colors group relative"
-                title="Marcar como Venda Concluída"
-              >
+              ) : (
                 <svg
                   className="w-6 h-6"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
+                  aria-hidden
                 >
                   <path
                     strokeLinecap="round"
@@ -905,8 +913,34 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
                   />
                 </svg>
-              </button>
-            )}
+              )}
+            </button>
+            {session?.markedAsSale &&
+              session.salesScriptHistory &&
+              session.salesScriptHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleViewSalesScript}
+                  className="p-2 rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition-colors"
+                  title="Ver Script de Vendas"
+                  aria-label="Ver script de vendas"
+                >
+                  <svg
+                    className="w-5 h-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                    aria-hidden
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="2"
+                      d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                    />
+                  </svg>
+                </button>
+              )}
             {/* Botão de Configuração de Critérios */}
             <button
               onClick={() => setShowCriteriaConfig(true)}

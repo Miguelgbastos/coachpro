@@ -2271,7 +2271,32 @@ const App: React.FC = () => {
 
   const handleMarkAsSale = async (sessionId: string, markedAsSale: boolean) => {
     const session = sessions.find((s) => s.id === sessionId);
-    if (!session || !markedAsSale) return;
+    if (!session) return;
+
+    if (!markedAsSale) {
+      const updatedSession: ChatSession = {
+        ...session,
+        markedAsSale: false,
+        saleCompletedAt: null,
+      };
+
+      setSessions((prev) =>
+        prev.map((s) => (s.id === sessionId ? updatedSession : s)),
+      );
+
+      if (!user?.id) return;
+
+      try {
+        await supabasePersistence.unmarkConversationAsSale(user.id, session);
+      } catch (error) {
+        console.error("Erro ao desmarcar venda no Supabase:", error);
+        publishNotice({
+          title: "Venda",
+          message: "Não foi possível desmarcar a venda no banco. Tente novamente.",
+        });
+      }
+      return;
+    }
 
     const saleCompletedAt = supabasePersistence.formatSaleCompletedAtPtBr();
     const updatedSession: ChatSession = {
@@ -2290,22 +2315,26 @@ const App: React.FC = () => {
       await supabasePersistence.markConversationAsSale(user.id, updatedSession);
 
       if (isKommoSession(updatedSession)) {
-        const noteCreated = await publishSaleCompletedToKommoNote({
+        const noteResult = await publishSaleCompletedToKommoNote({
           userId: user.id,
           userEmail: user.email,
           session: updatedSession,
           saleCompletedAt,
         }).catch((error) => {
           console.error("Erro ao publicar nota de venda no Kommo:", error);
-          return false;
+          return {
+            ok: false,
+            errorMessage: "Falha de rede ao criar nota no Kommo.",
+          };
         });
 
-        if (noteCreated) {
+        if (noteResult.ok) {
           setKommoNotesReloadNonce((prev) => prev + 1);
         } else {
           publishNotice({
             title: "Venda concluída",
             message:
+              noteResult.errorMessage ||
               "A venda foi salva, mas não foi possível criar a nota no Kommo. Verifique a conexão OAuth do CRM.",
           });
         }

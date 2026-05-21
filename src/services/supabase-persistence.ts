@@ -385,13 +385,36 @@ export const supabasePersistence = {
     return date.toLocaleString('pt-BR');
   },
 
+  resolveConversationKeys(
+    session: ChatSession,
+  ): { instanceId: string; contactJid: string } | null {
+    const contactJid = String(session.contactJid || "").trim();
+    if (!contactJid) return null;
+
+    const dash = session.id.lastIndexOf("-");
+    if (dash > 0) {
+      return {
+        instanceId: session.id.substring(0, dash),
+        contactJid,
+      };
+    }
+
+    if (contactJid.startsWith("kommo:")) {
+      return { instanceId: "kommo", contactJid };
+    }
+
+    return null;
+  },
+
   async upsertConversation(userId: string, session: ChatSession) {
     if (!supabase) return;
-    const instanceId = session.id.substring(0, session.id.lastIndexOf('-'));
+    const keys = this.resolveConversationKeys(session);
+    if (!keys) return;
+    const { instanceId, contactJid } = keys;
     await supabase.from('conversations').upsert({
       user_id: userId,
       instance_id: instanceId,
-      contact_jid: session.contactJid || '',
+      contact_jid: contactJid,
       contact_name: session.contactName,
       last_message: session.lastMessage,
       last_message_timestamp: session.lastMessageTimestamp || 0,
@@ -404,18 +427,15 @@ export const supabasePersistence = {
 
   async markConversationAsSale(userId: string, session: ChatSession): Promise<void> {
     if (!supabase) return;
-    const dash = session.id.lastIndexOf('-');
-    if (dash <= 0) return;
+    const keys = this.resolveConversationKeys(session);
+    if (!keys) return;
 
-    const instanceId = session.id.substring(0, dash);
-    const contactJid = session.contactJid || '';
-    if (!contactJid) return;
-
-    const saleCompletedAt = this.formatSaleCompletedAtPtBr();
+    const saleCompletedAt =
+      session.saleCompletedAt?.trim() || this.formatSaleCompletedAtPtBr();
     const payload = {
       user_id: userId,
-      instance_id: instanceId,
-      contact_jid: contactJid,
+      instance_id: keys.instanceId,
+      contact_jid: keys.contactJid,
       contact_name: session.contactName || '',
       last_message: session.lastMessage || null,
       last_message_timestamp: session.lastMessageTimestamp || 0,
@@ -430,6 +450,43 @@ export const supabasePersistence = {
       .upsert(payload, { onConflict: 'user_id,instance_id,contact_jid' });
 
     if (error) throw error;
+  },
+
+  async unmarkConversationAsSale(userId: string, session: ChatSession): Promise<void> {
+    if (!supabase) return;
+    const keys = this.resolveConversationKeys(session);
+    if (!keys) return;
+
+    const { error: updateError } = await supabase
+      .from('conversations')
+      .update({
+        marked_as_sale: false,
+        sale_completed_at: null,
+      })
+      .eq('user_id', userId)
+      .eq('instance_id', keys.instanceId)
+      .eq('contact_jid', keys.contactJid);
+
+    if (updateError) throw updateError;
+
+    const payload = {
+      user_id: userId,
+      instance_id: keys.instanceId,
+      contact_jid: keys.contactJid,
+      contact_name: session.contactName || '',
+      last_message: session.lastMessage || null,
+      last_message_timestamp: session.lastMessageTimestamp || 0,
+      profile_picture: session.profilePicture || null,
+      marked_as_sale: false,
+      sale_completed_at: null,
+      custom_prompt: session.customPrompt || null,
+    };
+
+    const { error: upsertError } = await supabase
+      .from('conversations')
+      .upsert(payload, { onConflict: 'user_id,instance_id,contact_jid' });
+
+    if (upsertError) throw upsertError;
   },
 
   /** Tamanho da página ao carregar mensagens sob demanda (paginação) */

@@ -860,6 +860,7 @@ app.post("/api/kommo/widget/session/refresh", async (req, res) => {
 
 /**
  * Cria nota no lead diretamente na API do Kommo usando OAuth ativo do utilizador.
+ * Tenta todos os subdomínios OAuth ativos (como o GET de notas) e fallback global KOMMO_*.
  */
 app.post("/api/kommo/leads/:leadId/notes", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
@@ -877,36 +878,85 @@ app.post("/api/kommo/leads/:leadId/notes", requireAuth, async (req: Authenticate
       return res.status(400).json({ error: "note_text e obrigatorio." });
     }
 
-    let subdomain = normalizeKommoSubdomain(String(req.query.subdomain || ""));
-    if (!subdomain) {
-      subdomain = await resolveLatestKommoSubdomainForUser(userId);
+    const requestedSubdomain = normalizeKommoSubdomain(
+      String(req.query.subdomain || ""),
+    );
+    let subdomains: string[] = [];
+    try {
+      subdomains = requestedSubdomain
+        ? [requestedSubdomain]
+        : await resolveActiveKommoSubdomainsForUser(userId);
+    } catch (error: any) {
+      console.warn(
+        "[kommo/leads/notes POST] falha ao resolver subdomínios:",
+        error?.message || error,
+      );
     }
 
-    const credentials = await getKommoApiCredentials({
-      subdomain,
-      coachProUserId: userId,
-    });
+    let firstError: { status: number; data: unknown; subdomain?: string } | null =
+      null;
+    let successSubdomain = "";
 
-    const result = await createKommoLeadNote({
-      leadId,
-      noteText,
-      overrideConfig: {
-        baseUrl: credentials.baseUrl,
-        bearerToken: credentials.bearerToken,
-      },
-    });
-    if (!result.ok) {
-      return res.status(result.status).json({
-        error: "Falha ao criar nota no Kommo.",
-        details: result.data,
+    for (const subdomain of subdomains) {
+      try {
+        const credentials = await getKommoApiCredentials({
+          subdomain,
+          coachProUserId: userId,
+        });
+        const result = await createKommoLeadNote({
+          leadId,
+          noteText,
+          overrideConfig: {
+            baseUrl: credentials.baseUrl,
+            bearerToken: credentials.bearerToken,
+          },
+        });
+        if (result.ok) {
+          successSubdomain = subdomain;
+          return res.status(200).json({
+            success: true,
+            lead_id: leadId,
+            subdomain: successSubdomain,
+            kommo: result.data,
+          });
+        }
+        if (!firstError) {
+          firstError = {
+            status: result.status,
+            data: result.data,
+            subdomain,
+          };
+        }
+      } catch (error: any) {
+        if (!firstError) {
+          firstError = {
+            status: 500,
+            data: { subdomain, message: error?.message || "Erro OAuth Kommo." },
+          };
+        }
+      }
+    }
+
+    const fallbackResult = await createKommoLeadNote({ leadId, noteText });
+    if (fallbackResult.ok) {
+      return res.status(200).json({
+        success: true,
+        lead_id: leadId,
+        subdomain: "global",
+        kommo: fallbackResult.data,
       });
     }
 
-    res.status(200).json({
-      success: true,
-      lead_id: leadId,
-      subdomain,
-      kommo: result.data,
+    if (!firstError) {
+      firstError = {
+        status: fallbackResult.status,
+        data: fallbackResult.data,
+      };
+    }
+
+    return res.status(firstError?.status || 500).json({
+      error: "Falha ao criar nota no Kommo.",
+      details: firstError?.data || null,
     });
   } catch (error: any) {
     res.status(500).json({
