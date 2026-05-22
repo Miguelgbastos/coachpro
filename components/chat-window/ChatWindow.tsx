@@ -38,6 +38,7 @@ import {
   buildCoachChatContextPayload,
   hasCoachChatDataSources,
 } from "@/src/utils/build-coach-chat-context";
+import { CoachChatPanel } from "./CoachChatPanel";
 import type { Message } from "@/types";
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
@@ -85,8 +86,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [currentSalesScript, setCurrentSalesScript] =
     useState<SalesScript | null>(null);
 
-  /** Painel "Chat" com o Coach (perguntas sobre follow-up / abordagem). */
-  const [showCoachChatDrawer, setShowCoachChatDrawer] = useState(false);
+  const [showHistoryPanel, setShowHistoryPanel] = useState(true);
   const [coachChatInput, setCoachChatInput] = useState("");
   const [coachChatMessages, setCoachChatMessages] = useState<
     { id: string; role: "user" | "assistant"; text: string }[]
@@ -174,7 +174,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   useEffect(() => {
-    setShowCoachChatDrawer(false);
     setCoachChatInput("");
     setCoachChatMessages([]);
     if (!userId || !session?.id) return;
@@ -672,7 +671,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   useEffect(() => {
     coachChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [coachChatMessages, showCoachChatDrawer]);
+  }, [coachChatMessages]);
 
   const handleSaveCriteria = (
     criteria: CriteriaConfig,
@@ -755,12 +754,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       );
     }
     return (
-      <div className="flex-1 flex flex-col items-center justify-center bg-slate-100 text-slate-400">
+      <div className="flex-1 flex flex-col items-center justify-center bg-[#0f1419] text-slate-500">
         <svg
-          className="w-20 h-20 mb-4 opacity-20"
+          className="w-20 h-20 mb-4 opacity-20 text-emerald-500"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
+          aria-hidden
         >
           <path
             strokeLinecap="round"
@@ -769,15 +769,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
           />
         </svg>
-        <p className="text-lg font-medium">
-          Selecione uma conversa para começar o coaching
+        <p className="text-lg font-medium text-slate-400">
+          Selecione um lead para começar o coaching
         </p>
       </div>
     );
   }
 
+  const lastAnalysisLabel =
+    session.analysisHistory[0]?.timestamp ||
+    session.heatmapHistory?.[0]?.timestamp ||
+    null;
+
   return (
-    <div className="flex-1 flex flex-col lg:flex-row h-full overflow-hidden">
+    <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0f1419] min-w-0">
       {/* Evolution History Modal */}
       {showEvolutionHistory && (
         <EvolutionHistory
@@ -814,10 +819,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         />
       )}
 
-      <div className="flex-1 flex flex-col bg-[#e5ddd5] dark:bg-slate-900 overflow-hidden relative min-w-0">
-        <div className="p-4 bg-white border-b flex items-center justify-between z-10 shadow-sm">
-          <div className="flex items-center gap-3">
-            <div className="relative w-10 h-10 rounded-full bg-emerald-100 overflow-hidden">
+      <div className="flex-1 flex flex-col overflow-hidden relative min-w-0 min-h-0">
+        <div className="px-4 py-3 border-b border-slate-800/80 bg-[#11161d] flex items-center justify-between gap-3 z-10 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-500/30 overflow-hidden shrink-0">
               {session.profilePicture ? (
                 <img
                   src={session.profilePicture}
@@ -839,11 +844,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 {getDisplayContactName(session.contactName).charAt(0)}
               </span>
             </div>
-            <div>
-              <h3 className="font-semibold text-slate-800">
+            <div className="min-w-0">
+              <h3 className="font-bold text-lg text-slate-100 truncate">
                 {getDisplayContactName(session.contactName)}
               </h3>
-              <p className="text-xs text-emerald-500 font-medium">
+              <p className="text-xs text-slate-500 truncate">
                 {(() => {
                   const kommoNotes = session.messages.filter((x) =>
                     isKommoNoteMessageId(x.id),
@@ -857,18 +862,46 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   }
                   return `Conexão Ativa • ${session.messages.length} mensagens`;
                 })()}
+                {lastAnalysisLabel ? ` • Última auditoria: ${lastAnalysisLabel}` : ""}
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end shrink-0">
+            <button
+              type="button"
+              onClick={handleAnalyzeHeatmap}
+              disabled={isAnalyzingHeatmap || isAnalyzing}
+              className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0a0d12] text-xs font-bold uppercase tracking-wide disabled:opacity-50 transition-colors flex items-center gap-2"
+              title="Reanalisar funil (Heatmap)"
+            >
+              {isAnalyzingHeatmap ? (
+                <span className="w-4 h-4 border-2 border-[#0a0d12] border-t-transparent rounded-full animate-spin" />
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              )}
+              Reanalisar funil
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowHistoryPanel((v) => !v)}
+              className="p-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 transition-colors"
+              title={showHistoryPanel ? "Ocultar histórico" : "Mostrar histórico"}
+              aria-expanded={showHistoryPanel}
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l-1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+              </svg>
+            </button>
             {/* Marcar / desmarcar venda concluída (mesmo botão) */}
             <button
               type="button"
               onClick={() => void handleToggleMarkAsSale()}
               className={`p-2 rounded-full transition-colors group relative ${
                 session?.markedAsSale
-                  ? "bg-emerald-100 text-emerald-600 hover:bg-emerald-200"
-                  : "text-slate-400 hover:bg-emerald-100 hover:text-emerald-600"
+                  ? "bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30"
+                  : "text-slate-400 hover:bg-slate-800 hover:text-emerald-400"
               }`}
               title={
                 session?.markedAsSale
@@ -1050,9 +1083,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
 
+        {showHistoryPanel && (
         <div
           ref={messagesContainerRef}
-          className="flex-1 overflow-y-auto p-4 space-y-4 flex flex-col"
+          className="max-h-[220px] shrink-0 overflow-y-auto p-3 space-y-3 flex flex-col border-b border-slate-800/80 bg-[#0a0d12]"
         >
           {/* Barra de paginação: Ver mais / Voltar / Carregar mais */}
           {session.messages.length > 0 && (
@@ -1320,291 +1354,58 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           })
           )}
         </div>
-      </div>
-
-      <div className="relative w-full lg:w-96 flex-shrink-0 border-t lg:border-t-0 lg:border-l bg-white flex flex-col h-full min-h-0 min-w-0 overflow-hidden">
-        {rightPanel ? (
-          <div className="flex-1 overflow-y-auto min-h-0 min-w-0">
-            {rightPanel}
-          </div>
-        ) : (
-          <>
-        <div className="p-3 sm:p-4 border-b bg-white text-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold flex items-center gap-2 text-sm sm:text-base min-w-0">
-            <svg
-              className="w-5 h-5 text-emerald-500 flex-shrink-0"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="2"
-                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-              />
-            </svg>
-            <span className="truncate">Análise do Coach</span>
-          </h3>
-          <div className="flex items-center gap-2 flex-wrap justify-end">
-            {/* Toggle entre modos de análise */}
-            <div className="flex bg-slate-100 rounded-lg p-1">
-              <button
-                onClick={() => setAnalysisMode("heatmap")}
-                className={`px-3 py-1 rounded text-xs font-bold transition-all ${
-                  analysisMode === "heatmap"
-                    ? "bg-emerald-500 text-white"
-                    : "text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                Heatmap
-              </button>
-              <button
-                onClick={() => setAnalysisMode("classic")}
-                className={`px-3 py-1 rounded text-xs font-bold transition-all ${
-                  analysisMode === "classic"
-                    ? "bg-emerald-500 text-white"
-                    : "text-slate-500 hover:text-slate-700"
-                }`}
-              >
-                Clássica
-              </button>
-            </div>
-            {session.analysisHistory.length > 1 && (
-              <button
-                onClick={() => setShowEvolutionHistory(true)}
-                className="p-2 bg-slate-100 hover:bg-slate-200 rounded-lg transition-all"
-                title="Ver Histórico de Evolução"
-              >
-                <svg
-                  className="w-5 h-5 text-emerald-600"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"
-                  />
-                </svg>
-              </button>
-            )}
-            <button
-              onClick={
-                analysisMode === "heatmap"
-                  ? handleAnalyzeHeatmap
-                  : handleAnalyze
-              }
-              disabled={isAnalyzing || isAnalyzingHeatmap}
-              className="p-2 bg-emerald-500 hover:bg-emerald-600 rounded-lg disabled:opacity-50 transition-all"
-              title={
-                analysisMode === "heatmap"
-                  ? "Gerar Heatmap Score"
-                  : "Gerar Análise Clássica"
-              }
-            >
-              {isAnalyzing || isAnalyzingHeatmap ? (
-                <svg
-                  className="animate-spin h-5 w-5 text-white"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-              ) : (
-                <svg
-                  className="w-5 h-5 text-white"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
-                  />
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCoachChatDrawer(true)}
-              className="px-3 py-2 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-white transition-all shrink-0"
-              title="Perguntar ao Coach sobre follow-up e abordagem usando esta conversa"
-              aria-label="Abrir Chat com o Coach"
-            >
-              Chat
-            </button>
-          </div>
-        </div>
-
-        {showCoachChatDrawer && (
-          <div
-            className="absolute inset-0 z-[100] flex flex-col bg-white min-h-0 shadow-[0_0_0_1px_rgba(16,185,129,0.2)]"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="coach-chat-title"
-          >
-            <div className="flex items-center justify-between p-3 border-b bg-slate-900 text-white shrink-0 gap-2">
-              <h2
-                id="coach-chat-title"
-                className="text-sm font-bold flex items-center gap-2 min-w-0"
-              >
-                <svg
-                  className="w-5 h-5 text-emerald-400 shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                  aria-hidden
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 21l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
-                  />
-                </svg>
-                <span className="truncate">Chat com o Coach</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setShowCoachChatDrawer(false)}
-                className="p-2 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-white shrink-0"
-                aria-label="Fechar chat com o Coach"
-              >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
-                </svg>
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
-              {coachChatMessages.length === 0 && (
-                <p className="text-sm text-slate-500 leading-relaxed">
-                  Faça uma pergunta sobre este lead — por exemplo:{" "}
-                  <span className="text-slate-700 font-medium">
-                    como devo abordar um follow-up com esse cliente?
-                  </span>{" "}
-                  A IA usa notas do CRM (Kommo), a conversa em tela (WhatsApp), análises já
-                  executadas e, se existir, os critérios configurados em Ajustes — sem depender de
-                  mensagens guardadas por LGPD.
-                </p>
-              )}
-              {isLoadingCoachChatHistory && coachChatMessages.length === 0 && (
-                <p className="text-xs text-slate-400 flex items-center gap-2">
-                  <span className="inline-block w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  Carregando última interação…
-                </p>
-              )}
-              {coachChatMessages.map((m) => (
-                <div
-                  key={m.id}
-                  className={`rounded-xl px-3 py-2 text-sm ${
-                    m.role === "user"
-                      ? "bg-emerald-50 text-slate-900 ml-2 border border-emerald-100"
-                      : "bg-slate-100 text-slate-900 mr-2 border border-slate-200"
-                  }`}
-                >
-                  <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400 mb-1">
-                    {m.role === "user" ? "Você" : "Coach"}
-                  </p>
-                  <div className="space-y-1">
-                    {m.text
-                      .split("\n")
-                      .map((line) => line.trim())
-                      .filter((line) => line.length > 0)
-                      .map((line, index) => {
-                        const isBullet = /^[-•]\s+/.test(line);
-                        const cleaned = line.replace(/^[-•]\s+/, "");
-                        const startsWithEmoji =
-                          /^[🎯✅⚠️📌💡📊🟢🧠🤝]/u.test(cleaned);
-                        return (
-                          <p
-                            key={`${m.id}-${index}`}
-                            className={`whitespace-pre-wrap break-words ${
-                              m.role === "assistant" && (isBullet || startsWithEmoji)
-                                ? "text-emerald-700"
-                                : ""
-                            }`}
-                          >
-                            {cleaned}
-                          </p>
-                        );
-                      })}
-                  </div>
-                </div>
-              ))}
-              {isCoachChatSending && (
-                <p className="text-xs text-slate-400 flex items-center gap-2">
-                  <span className="inline-block w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  Pensando…
-                </p>
-              )}
-              <div ref={coachChatEndRef} />
-            </div>
-            <div className="p-3 border-t border-slate-200 bg-slate-50 shrink-0 flex flex-col gap-2">
-              <label htmlFor="coach-chat-input" className="sr-only">
-                Sua pergunta ao Coach
-              </label>
-              <textarea
-                id="coach-chat-input"
-                value={coachChatInput}
-                onChange={(e) => setCoachChatInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleCoachChatSend();
-                  }
-                }}
-                placeholder='Ex.: "Como devo abordar um follow-up com esse cliente?"'
-                rows={3}
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-800 resize-none focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent disabled:opacity-50"
-                disabled={isCoachChatSending}
-              />
-              <button
-                type="button"
-                onClick={() => void handleCoachChatSend()}
-                disabled={isCoachChatSending || !coachChatInput.trim()}
-                className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              >
-                Enviar
-              </button>
-            </div>
-          </div>
         )}
 
-        <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-4 min-h-0 min-w-0">
-          {/* Exibir Heatmap se disponível e modo selecionado */}
-          {analysisMode === "heatmap" && activeHeatmap ? (
+        {rightPanel ? (
+          <div className="flex-1 overflow-y-auto min-h-0 p-4">{rightPanel}</div>
+        ) : (
+        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-3 gap-3 p-3 overflow-hidden">
+          {/* Coluna 1: Heatmap */}
+          <div className="min-h-0 flex flex-col overflow-hidden rounded-xl border border-slate-800/80 bg-[#161b22]">
+            <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                1. Heatmap &amp; Pilares
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleAnalyzeHeatmap}
+                  disabled={isAnalyzingHeatmap}
+                  className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
+                  title="Gerar Heatmap"
+                  aria-label="Gerar Heatmap"
+                >
+                  {isAnalyzingHeatmap ? (
+                    <span className="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin inline-block" />
+                  ) : (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                    </svg>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCriteriaConfig(true)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-400 hover:bg-slate-800/80"
+                  title="Critérios"
+                  aria-label="Configurar critérios"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-3 min-h-0">
+          {activeHeatmap ? (
             <div className="animate-fade-in min-h-[280px]">
               <HeatmapScore
                 analysis={activeHeatmap}
                 analysisScope={heatmapAnalysisScope}
               />
             </div>
-          ) : analysisMode === "heatmap" &&
-            session.heatmapHistory &&
-            session.heatmapHistory.length > 0 ? (
+          ) : session.heatmapHistory && session.heatmapHistory.length > 0 ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
@@ -1632,8 +1433,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 </div>
               )}
             </div>
-          ) : analysisMode === "heatmap" ? (
-            <div className="flex flex-col items-center justify-center h-64 text-center p-8 opacity-40">
+          ) : (
+            <div className="flex flex-col items-center justify-center h-48 text-center p-6 opacity-60 text-slate-400">
               <svg
                 className="w-12 h-12 mb-4"
                 fill="none"
@@ -1662,10 +1463,50 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 Gerar Heatmap
               </button>
             </div>
-          ) : null}
+          )}
+            </div>
+          </div>
 
-          {/* Análise Clássica */}
-          {analysisMode === "classic" && session.analysisHistory.length > 0 && (
+          {/* Coluna 2: Diagnóstico clássico */}
+          <div className="min-h-0 flex flex-col overflow-hidden rounded-xl border border-slate-800/80 bg-[#161b22]">
+            <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
+                2. Diagnóstico clássico
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleAnalyze}
+                  disabled={isAnalyzing}
+                  className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
+                  title="Gerar análise clássica"
+                  aria-label="Gerar análise clássica"
+                >
+                  {isAnalyzing ? (
+                    <span className="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin inline-block" />
+                  ) : (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
+                    </svg>
+                  )}
+                </button>
+                {session.analysisHistory.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowEvolutionHistory(true)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-400"
+                    title="Ver evolução"
+                    aria-label="Ver evolução"
+                  >
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-3 min-h-0">
+          {session.analysisHistory.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
@@ -1695,7 +1536,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </div>
           )}
 
-          {analysisMode === "classic" && activeAnalysis ? (
+          {activeAnalysis ? (
             <div className="space-y-6 animate-fade-in min-h-[280px]">
               <div className="text-center p-6 bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                 <div
@@ -1817,8 +1658,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 </div>
               </div>
             </div>
-          ) : analysisMode === "classic" ? (
-            <div className="flex flex-col items-center justify-center h-64 text-center p-8 opacity-40">
+          ) : (
+            <div className="flex flex-col items-center justify-center h-48 text-center p-6 opacity-60 text-slate-400">
               <svg
                 className="w-12 h-12 mb-4"
                 fill="none"
@@ -1842,9 +1683,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 Iniciar Agora
               </button>
             </div>
-          ) : null}
+          )}
+            </div>
+          </div>
+
+          {/* Coluna 3: Chat com o Coach */}
+          <div className="min-h-0 flex flex-col overflow-hidden min-h-[320px] xl:min-h-0">
+            <CoachChatPanel
+              messages={coachChatMessages}
+              input={coachChatInput}
+              onInputChange={setCoachChatInput}
+              onSend={() => void handleCoachChatSend()}
+              isSending={isCoachChatSending}
+              isLoadingHistory={isLoadingCoachChatHistory}
+              endRef={coachChatEndRef}
+            />
+          </div>
         </div>
-          </>
         )}
       </div>
     </div>
