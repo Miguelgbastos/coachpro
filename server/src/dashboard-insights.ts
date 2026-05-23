@@ -3,6 +3,11 @@
  * Variável de ambiente: GEMINI_API_KEY ou VITE_GEMINI_API_KEY
  */
 
+import {
+  GEMINI_MODELS,
+  buildGeminiGenerationConfig,
+} from "./gemini-config.js";
+
 export interface DashboardDataForInsights {
   mediaGeral: number;
   pilares: Record<string, number>;
@@ -18,12 +23,6 @@ export interface DashboardInsightsResult {
     video?: { titulo: string; canal: string; videoId: string };
   };
 }
-
-const GEMINI_MODELS = [
-  "gemini-2.5-flash-preview-09-2025",
-  "gemini-2.5-flash",
-  "gemini-2.0-flash-exp",
-];
 
 function getApiKey(): string {
   const key = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
@@ -67,9 +66,7 @@ Retorne EXATAMENTE um objeto JSON válido (sem markdown, sem \`\`\`json) com est
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-          },
+          generationConfig: buildGeminiGenerationConfig({ json: true }),
         }),
       });
 

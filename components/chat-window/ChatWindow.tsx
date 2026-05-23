@@ -386,7 +386,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     };
   };
 
-  const handleAnalyze = async () => {
+  useEffect(() => {
+    if (!session?.id) return;
+    if (resolveProviderForInteraction(session) === "kommo") {
+      setShowHistoryPanel(true);
+    }
+  }, [session?.id]);
+
+  const getMessagesForAnalysis = async (): Promise<Message[]> => {
+    if (!session) return [];
+    if (onGetCompleteSessionMessages) {
+      return await onGetCompleteSessionMessages(session.id);
+    }
+    return session.messages || [];
+  };
+
+  const handleAnalyze = async (messagesOverride?: Message[]) => {
     if (!session) return;
     if (!canAnalyze) {
       publishNotice({
@@ -398,7 +413,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
     setIsAnalyzing(true);
     try {
-      const result = await analyzeConversation(session.messages, currentPrompt);
+      const messagesForAnalysis =
+        messagesOverride ?? (await getMessagesForAnalysis());
+      if (!messagesForAnalysis.length) {
+        publishNotice({
+          title: "Análise clássica",
+          message:
+            resolveProviderForInteraction(session) === "kommo"
+              ? "Não há notas do CRM carregadas para analisar. Aguarde ou selecione o lead novamente."
+              : "Não há mensagens suficientes para analisar esta conversa.",
+        });
+        return;
+      }
+      const result = await analyzeConversation(messagesForAnalysis, currentPrompt);
       const newEntry: AnalysisEntry = {
         id: Date.now().toString(),
         timestamp: new Date().toLocaleString("pt-BR"),
@@ -426,7 +453,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
-  const handleAnalyzeHeatmap = async () => {
+  const handleAnalyzeHeatmap = async (messagesOverride?: Message[]) => {
     if (!session) return;
     if (!canAnalyze) {
       publishNotice({
@@ -458,13 +485,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
     setIsAnalyzingHeatmap(true);
     try {
-      const messagesForAnalysis = onGetCompleteSessionMessages
-        ? await onGetCompleteSessionMessages(session.id)
-        : session.messages;
+      const messagesForAnalysis =
+        messagesOverride ?? (await getMessagesForAnalysis());
       if (!messagesForAnalysis || messagesForAnalysis.length === 0) {
         publishNotice({
           title: "Heatmap Score",
-          message: "Não há mensagens suficientes para analisar esta conversa.",
+          message:
+            resolveProviderForInteraction(session) === "kommo"
+              ? "Não há notas do CRM carregadas para analisar. Aguarde ou selecione o lead novamente."
+              : "Não há mensagens suficientes para analisar esta conversa.",
         });
         return;
       }
@@ -576,6 +605,28 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       setIsAnalyzingHeatmap(false);
     }
   };
+
+  const handleFullAnalysis = async () => {
+    if (!session || isAnalyzing || isAnalyzingHeatmap) return;
+    const messagesForAnalysis = await getMessagesForAnalysis();
+    if (!messagesForAnalysis.length) {
+      publishNotice({
+        title: "Análise",
+        message:
+          resolveProviderForInteraction(session) === "kommo"
+            ? "Não há notas do CRM carregadas. Aguarde o carregamento ou selecione o lead novamente."
+            : "Não há mensagens suficientes para analisar esta conversa.",
+      });
+      return;
+    }
+    await handleAnalyze(messagesForAnalysis);
+    await handleAnalyzeHeatmap(messagesForAnalysis);
+  };
+
+  const isKommoCrmSession = session
+    ? resolveProviderForInteraction(session) === "kommo"
+    : false;
+  const showConversationHistory = isKommoCrmSession || showHistoryPanel;
 
   const handleCoachChatSend = async () => {
     if (!session) return;
@@ -869,20 +920,21 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           <div className="flex items-center gap-2 flex-wrap justify-end shrink-0">
             <button
               type="button"
-              onClick={handleAnalyzeHeatmap}
+              onClick={() => void handleFullAnalysis()}
               disabled={isAnalyzingHeatmap || isAnalyzing}
               className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#0a0d12] text-xs font-bold uppercase tracking-wide disabled:opacity-50 transition-colors flex items-center gap-2"
-              title="Reanalisar funil (Heatmap)"
+              title="Executar análise clássica e Heatmap"
             >
-              {isAnalyzingHeatmap ? (
+              {isAnalyzingHeatmap || isAnalyzing ? (
                 <span className="w-4 h-4 border-2 border-[#0a0d12] border-t-transparent rounded-full animate-spin" />
               ) : (
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
                 </svg>
               )}
-              Reanalisar funil
+              Analisar
             </button>
+            {!isKommoCrmSession && (
             <button
               type="button"
               onClick={() => setShowHistoryPanel((v) => !v)}
@@ -894,6 +946,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l-1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
               </svg>
             </button>
+            )}
             {/* Marcar / desmarcar venda concluída (mesmo botão) */}
             <button
               type="button"
@@ -1083,10 +1136,29 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
 
-        {showHistoryPanel && (
+        {showConversationHistory && (
+        <section
+          aria-label={isKommoCrmSession ? "Notas do CRM Kommo" : "Histórico da conversa"}
+          className={`shrink-0 overflow-hidden flex flex-col border-b border-slate-800/80 bg-[#0a0d12] ${
+            isKommoCrmSession ? "min-h-[280px] max-h-[38vh]" : "max-h-[220px]"
+          }`}
+        >
+          {isKommoCrmSession && (
+            <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                Notas do CRM (Kommo)
+              </p>
+              {messagesLoading && session.messages.length === 0 && (
+                <span className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                  <span className="w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                  Carregando notas…
+                </span>
+              )}
+            </div>
+          )}
         <div
           ref={messagesContainerRef}
-          className="max-h-[220px] shrink-0 overflow-y-auto p-3 space-y-3 flex flex-col border-b border-slate-800/80 bg-[#0a0d12]"
+          className="flex-1 overflow-y-auto p-3 space-y-3 flex flex-col min-h-0"
         >
           {/* Barra de paginação: Ver mais / Voltar / Carregar mais */}
           {session.messages.length > 0 && (
@@ -1144,8 +1216,17 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                 </svg>
-                Carregando mensagens…
+                {isKommoCrmSession ? "Carregando notas do CRM…" : "Carregando mensagens…"}
               </span>
+            </div>
+          ) : session.messages.length === 0 && isKommoCrmSession ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-500 px-6 py-8">
+              <p className="text-sm font-medium text-slate-400">
+                Nenhuma nota do Kommo encontrada para este lead.
+              </p>
+              <p className="text-xs text-slate-500 mt-2 max-w-md">
+                As notas do CRM aparecem aqui quando existirem no Kommo. Use o botão Analisar no topo para gerar heatmap e diagnóstico clássico.
+              </p>
             </div>
           ) : (
           visibleMessages.map((m) => {
@@ -1354,6 +1435,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           })
           )}
         </div>
+        </section>
         )}
 
         {rightPanel ? (
@@ -1367,22 +1449,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 1. Heatmap &amp; Pilares
               </p>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleAnalyzeHeatmap}
-                  disabled={isAnalyzingHeatmap}
-                  className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
-                  title="Gerar Heatmap"
-                  aria-label="Gerar Heatmap"
-                >
-                  {isAnalyzingHeatmap ? (
-                    <span className="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin inline-block" />
-                  ) : (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                    </svg>
-                  )}
-                </button>
                 <button
                   type="button"
                   onClick={() => setShowCriteriaConfig(true)}
@@ -1457,10 +1523,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 </p>
               )}
               <button
-                onClick={handleAnalyzeHeatmap}
-                className="mt-4 text-xs font-bold text-emerald-500 uppercase"
+                type="button"
+                onClick={() => void handleFullAnalysis()}
+                disabled={isAnalyzing || isAnalyzingHeatmap}
+                className="mt-4 text-xs font-bold text-emerald-500 uppercase disabled:opacity-50"
               >
-                Gerar Heatmap
+                {isAnalyzing || isAnalyzingHeatmap ? "Analisando…" : "Analisar"}
               </button>
             </div>
           )}
@@ -1474,22 +1542,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 2. Diagnóstico clássico
               </p>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={handleAnalyze}
-                  disabled={isAnalyzing}
-                  className="p-1.5 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-50"
-                  title="Gerar análise clássica"
-                  aria-label="Gerar análise clássica"
-                >
-                  {isAnalyzing ? (
-                    <span className="w-4 h-4 border-2 border-emerald-400 border-t-transparent rounded-full animate-spin inline-block" />
-                  ) : (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                    </svg>
-                  )}
-                </button>
                 {session.analysisHistory.length > 1 && (
                   <button
                     type="button"
@@ -1677,10 +1729,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 Nenhuma análise realizada para esta sessão.
               </p>
               <button
-                onClick={handleAnalyze}
-                className="mt-4 text-xs font-bold text-emerald-500 uppercase"
+                type="button"
+                onClick={() => void handleFullAnalysis()}
+                disabled={isAnalyzing || isAnalyzingHeatmap}
+                className="mt-4 text-xs font-bold text-emerald-500 uppercase disabled:opacity-50"
               >
-                Iniciar Agora
+                {isAnalyzing || isAnalyzingHeatmap ? "Analisando…" : "Analisar"}
               </button>
             </div>
           )}

@@ -1,12 +1,10 @@
 import { supabaseAdmin } from "../supabase-admin.js";
 import type { AIStageSuggestion, AISuggestionPayload, PipelineStage } from "./types.js";
 import { getPipelineStages, getLeadById } from "./kanban-stage-service.js";
-
-const GEMINI_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-preview-09-2025",
-  "gemini-2.0-flash-exp",
-];
+import {
+  GEMINI_MODELS,
+  buildGeminiGenerationConfig,
+} from "../gemini-config.js";
 
 const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
@@ -35,10 +33,7 @@ const callGemini = async (
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
+            generationConfig: buildGeminiGenerationConfig({ json: true }),
           }),
         },
       );

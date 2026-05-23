@@ -1,3 +1,8 @@
+import {
+  GEMINI_MODELS,
+  buildGeminiGenerationConfig,
+} from "./gemini-config.js";
+
 type BantBlock = {
   budget: string;
   authority: string;
@@ -12,12 +17,6 @@ export type KommoWidgetOutput = {
   erros_conversao: string;
   proxima_acao: string;
 };
-
-const GEMINI_MODELS = [
-  "gemini-2.5-flash-preview-09-2025",
-  "gemini-2.5-flash",
-  "gemini-2.0-flash-exp",
-];
 
 const HISTORICO_MAX_CHARS = 35_000;
 
@@ -139,10 +138,7 @@ ${historico}`;
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.2,
-          },
+          generationConfig: buildGeminiGenerationConfig({ json: true }),
         }),
       });
       if (!response.ok) {

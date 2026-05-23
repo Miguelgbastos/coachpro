@@ -4,7 +4,7 @@
  *
  * Requer `VITE_GEMINI_API_KEY` no `.env` (ver CORRECOES_APLICADAS.md).
  */
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import type {
   AnalysisResult,
   ChatSession,
@@ -21,7 +21,13 @@ import {
 } from "./src/utils/framework-dashboard-scope";
 
 const GEMINI_MODEL =
-  (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || "gemini-2.0-flash";
+  (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || "gemini-3.5-flash";
+
+const GEMINI_THINKING_CONFIG = {
+  thinkingConfig: {
+    thinkingLevel: ThinkingLevel.MEDIUM,
+  },
+} as const;
 
 const getApiKey = (): string => {
   const key =
@@ -68,7 +74,7 @@ const generateText = async (systemInstruction: string, userText: string): Promis
   const res = await ai.models.generateContent({
     model: GEMINI_MODEL,
     contents: userText,
-    config: { systemInstruction },
+    config: { systemInstruction, ...GEMINI_THINKING_CONFIG },
   });
   const t = res.text;
   return typeof t === "string" ? t : "";
@@ -85,6 +91,7 @@ const generateJsonText = async (
     config: {
       systemInstruction,
       responseMimeType: "application/json",
+      ...GEMINI_THINKING_CONFIG,
     },
   });
   const t = res.text;

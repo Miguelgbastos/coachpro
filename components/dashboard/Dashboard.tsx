@@ -45,6 +45,19 @@ const getBarColor = (nota: number, max = 10): string => {
   return "bg-emerald-500";
 };
 
+const sessionMatchesSource = (
+  session: { id: string; contactJid?: string },
+  sourceId: string,
+): boolean => {
+  if (sourceId === "kommo") {
+    return (
+      session.id.startsWith("kommo-") ||
+      Boolean(session.contactJid?.startsWith("kommo:"))
+    );
+  }
+  return session.id.startsWith(`${sourceId}-`);
+};
+
 const getConnectionStatusLabel = (status: ConnectionInstance["status"] | undefined) => {
   if (status === "active") return "Conectado";
   if (status === "connecting") return "Reconectando…";
@@ -315,7 +328,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       let totalScore = 0;
       let scoreCount = 0;
       sessions
-        .filter((s) => s.id.startsWith(`${sourceId}-`))
+        .filter((s) => sessionMatchesSource(s, sourceId))
         .forEach((session) => {
           session.analysisHistory.forEach((analysis) => {
             totalScore += analysis.result.score;
@@ -439,12 +452,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [userId, instanceIdsForFrameworks, frameworksMapVersion]);
 
   const overallAverage = useMemo(() => {
-    if (sourceStats.length === 0) return null;
-    const total = sourceStats.reduce(
+    const withHeatmaps = sourceStats.filter((s) => s.heatmaps.length > 0);
+    if (withHeatmaps.length === 0) return null;
+    const total = withHeatmaps.reduce(
       (sum, s) => sum + s.averageHeatmap.nota_final,
       0,
     );
-    return total / sourceStats.length;
+    return total / withHeatmaps.length;
   }, [sourceStats]);
 
   /** Agregação de objeções de todos os heatmaps para o card Radar de Objeções */

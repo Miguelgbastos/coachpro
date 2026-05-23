@@ -350,6 +350,53 @@ const extractKommoLeadKey = (session: ChatSession): string | null => {
   return null;
 };
 
+const mergeKommoSessionsForDashboard = (
+  a: ChatSession,
+  b: ChatSession,
+): ChatSession => {
+  const newer =
+    (a.lastMessageTimestamp || 0) >= (b.lastMessageTimestamp || 0) ? a : b;
+  const older = newer === a ? b : a;
+
+  const heatmapById = new Map<string, NonNullable<ChatSession["heatmapHistory"]>[number]>();
+  for (const entry of [...(a.heatmapHistory || []), ...(b.heatmapHistory || [])]) {
+    if (!heatmapById.has(entry.id)) heatmapById.set(entry.id, entry);
+  }
+  const heatmapHistory = [...heatmapById.values()].sort((x, y) =>
+    String(y.timestamp || "").localeCompare(String(x.timestamp || "")),
+  );
+
+  const analysisById = new Map<string, NonNullable<ChatSession["analysisHistory"]>[number]>();
+  for (const entry of [...(a.analysisHistory || []), ...(b.analysisHistory || [])]) {
+    if (!analysisById.has(entry.id)) analysisById.set(entry.id, entry);
+  }
+  const analysisHistory = [...analysisById.values()].sort((x, y) =>
+    String(y.timestamp || "").localeCompare(String(x.timestamp || "")),
+  );
+
+  const contactJid =
+    newer.contactJid ||
+    older.contactJid ||
+    (() => {
+      const lead = extractKommoLeadKey(newer) || extractKommoLeadKey(older);
+      return lead ? `kommo:${lead}` : undefined;
+    })();
+
+  return {
+    ...newer,
+    id: canonicalKommoSessionId({ ...newer, contactJid: contactJid || newer.contactJid }),
+    contactJid,
+    messages:
+      (newer.messages?.length || 0) >= (older.messages?.length || 0)
+        ? newer.messages
+        : older.messages,
+    heatmapHistory,
+    analysisHistory,
+    markedAsSale: Boolean(newer.markedAsSale || older.markedAsSale),
+    saleCompletedAt: newer.saleCompletedAt ?? older.saleCompletedAt ?? null,
+  };
+};
+
 const extractNormalizedKommoLeadId = (session: ChatSession): number | null => {
   const direct = extractKommoLeadKey(session);
   if (direct) {
@@ -431,11 +478,19 @@ const mergeDbSessionsIntoState = (
       ...existing,
       ...normalized,
       id: key,
-      messages: trimSessionMessages(
-        (existing.messages?.length || 0) >= (normalized.messages?.length || 0)
-          ? existing.messages
-          : normalized.messages,
-      ),
+      messages: isKommo
+        ? trimSessionMessages(
+            (existing.messages?.length || 0) > 0
+              ? existing.messages
+              : normalized.messages?.length
+                ? normalized.messages
+                : existing.messages || [],
+          )
+        : trimSessionMessages(
+            (existing.messages?.length || 0) >= (normalized.messages?.length || 0)
+              ? existing.messages
+              : normalized.messages,
+          ),
       // Para Kommo, o Supabase é fonte de verdade (evita acumular cache local).
       analysisHistory: isKommo
         ? (normalized.analysisHistory || []).slice(0, 50)
@@ -733,37 +788,63 @@ const App: React.FC = () => {
             });
           }
         }
-        if (cancelled || dbSessions.length === 0) return;
+        if (cancelled) return;
 
-        setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
-        setPersistedKommoSessionIds(() => {
-          const next = new Set<string>();
-          for (const s of dbSessions) {
-            const canonical = canonicalKommoSessionId(s);
-            if (canonical.startsWith("kommo-")) {
-              next.add(canonical);
+        const applyDbSessions = (dbSessions: ChatSession[]) => {
+          if (cancelled || dbSessions.length === 0) return;
+          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+          setPersistedKommoSessionIds(() => {
+            const next = new Set<string>();
+            for (const s of dbSessions) {
+              const canonical = canonicalKommoSessionId(s);
+              if (canonical.startsWith("kommo-")) {
+                next.add(canonical);
+              }
             }
-          }
-          return next;
-        });
+            return next;
+          });
+          setInstanceIdsWithSessions((prev) => {
+            const next = new Set(prev);
+            for (const s of dbSessions) {
+              const dash = s.id.lastIndexOf("-");
+              if (dash > 0) next.add(s.id.substring(0, dash));
+            }
+            return next;
+          });
+          setActiveSessionId((aid) => {
+            if (!aid) return aid;
+            const legacy = /^kommo-(\d+)$/.exec(aid);
+            if (legacy && !aid.includes("kommo-kommo")) {
+              return `kommo-kommo:${legacy[1]}`;
+            }
+            return aid;
+          });
+        };
 
-        setInstanceIdsWithSessions((prev) => {
-          const next = new Set(prev);
-          for (const s of dbSessions) {
-            const dash = s.id.lastIndexOf("-");
-            if (dash > 0) next.add(s.id.substring(0, dash));
+        if (dbSessions.length === 0) {
+          if (hasKommoWebhook) {
+            void syncKommoLeads()
+              .then(async (syncResult) => {
+                if (cancelled || !syncResult.ok || !user?.id) return;
+                if (typeof window !== "undefined") {
+                  localStorage.setItem(KOMMO_SYNC_STORAGE_KEY, String(Date.now()));
+                }
+                const fresh = await supabasePersistence.getConversations(user.id, {
+                  includeAggregates: true,
+                  limit: 1000,
+                });
+                applyDbSessions(fresh);
+              })
+              .catch((err) => {
+                if (import.meta.env.DEV) {
+                  console.warn("[coachpro-kommo] Auto-sync após BD vazio:", err);
+                }
+              });
           }
-          return next;
-        });
+          return;
+        }
 
-        setActiveSessionId((aid) => {
-          if (!aid) return aid;
-          const legacy = /^kommo-(\d+)$/.exec(aid);
-          if (legacy && !aid.includes("kommo-kommo")) {
-            return `kommo-kommo:${legacy[1]}`;
-          }
-          return aid;
-        });
+        applyDbSessions(dbSessions);
       } catch (e) {
         console.error("Erro ao carregar conversas persistidas (Supabase):", e);
       }
@@ -781,7 +862,7 @@ const App: React.FC = () => {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [user?.id, hasLoadedFromStorage]);
+  }, [user?.id, hasLoadedFromStorage, hasKommoWebhook]);
 
   // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket).
   // Kommo não projeta histórico de conversa no app.
@@ -2474,22 +2555,30 @@ const App: React.FC = () => {
 
   const handleSelectSession = (nextSessionId: string) => {
     const selectedSession = sessions.find((s) => s.id === nextSessionId) || null;
-    setActiveSessionId(nextSessionId);
+    const canonicalId = selectedSession
+      ? canonicalKommoSessionId(selectedSession)
+      : nextSessionId;
+    setActiveSessionId(canonicalId);
     if (selectedSession && isKommoSession(selectedSession)) {
       setKommoNotesReloadNonce((prev) => prev + 1);
     }
-    const keptHydrated = new Set<string>([nextSessionId]);
+    const keptHydrated = new Set<string>([canonicalId]);
     hydratedSessionMessagesRef.current = keptHydrated;
     setSessions((prev) =>
       prev.map((s) => {
-        if (s.id === nextSessionId) return s;
+        if (canonicalKommoSessionId(s) === canonicalId || s.id === canonicalId) return s;
         if (!s.messages || s.messages.length === 0) return s;
         return { ...s, messages: [], messagesHasMore: true };
       }),
     );
   };
 
-  const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
+  const activeSession =
+    sessions.find(
+      (s) =>
+        s.id === activeSessionId ||
+        canonicalKommoSessionId(s) === activeSessionId,
+    ) || null;
 
   // Kommo: mostrar no histórico central apenas notas do CRM (sem mensagens de conversa).
   useEffect(() => {
@@ -2498,7 +2587,7 @@ const App: React.FC = () => {
     const leadId = extractNormalizedKommoLeadId(activeSession);
     if (!leadId) return;
 
-    const sessionId = activeSession.id;
+    const sessionId = canonicalKommoSessionId(activeSession);
     let cancelled = false;
     setMessagesLoadingSessionId(sessionId);
 
@@ -2510,10 +2599,11 @@ const App: React.FC = () => {
       if (cancelled) return;
       setSessions((prev) =>
         prev.map((s) => {
-          if (s.id !== sessionId) return s;
+          if (canonicalKommoSessionId(s) !== sessionId) return s;
           const last = noteMessages[noteMessages.length - 1];
           return {
             ...s,
+            id: sessionId,
             messages: noteMessages,
             messagesHasMore: false,
             lastMessage: last?.text ?? s.lastMessage,
@@ -2562,8 +2652,12 @@ const App: React.FC = () => {
   }, [sessions, connections, instanceIdsWithSessions]);
 
   const activeDisplayedSession =
-    activeSessionId && displayedSessions.some((s) => s.id === activeSessionId)
-      ? displayedSessions.find((s) => s.id === activeSessionId) || null
+    activeSessionId
+      ? displayedSessions.find(
+          (s) =>
+            s.id === activeSessionId ||
+            canonicalKommoSessionId(s) === activeSessionId,
+        ) || null
       : null;
   const activeDisplayedSessionId = activeDisplayedSession?.id || null;
   const activeDisplayedMessagesLength = activeDisplayedSession?.messages.length || 0;
@@ -2608,37 +2702,32 @@ const App: React.FC = () => {
     };
   }, [user?.id, activeDisplayedSessionId, activeDisplayedMessagesLength]);
 
-  // Dashboard: para Kommo, usar apenas sessões confirmadas no Supabase
-  // (evita divergência com o embed causada por sessões transitórias em memória).
+  // Dashboard: deduplica leads Kommo; usa sessões visíveis (memória + Supabase).
   const dashboardSessions = React.useMemo(
     () => {
-      const base = displayedSessions.filter((s) => {
-        if (!isKommoSession(s)) return true;
-        return persistedKommoSessionIds.has(canonicalKommoSessionId(s));
-      });
-
-      // Deduplicação defensiva para Kommo no dashboard:
-      // algumas contas podem manter variações antigas de id para o mesmo lead.
       const deduped = new Map<string, ChatSession>();
-      for (const session of base) {
+      for (const session of displayedSessions) {
         if (!isKommoSession(session)) {
           deduped.set(session.id, session);
           continue;
         }
         const leadKey = extractKommoLeadKey(session);
-        const key = leadKey ? `kommo-lead:${leadKey}` : canonicalKommoSessionId(session);
+        const key = leadKey
+          ? `kommo-lead:${leadKey}`
+          : canonicalKommoSessionId(session);
         const existing = deduped.get(key);
         if (!existing) {
-          deduped.set(key, session);
+          deduped.set(key, {
+            ...session,
+            id: canonicalKommoSessionId(session),
+          });
           continue;
         }
-        if ((session.lastMessageTimestamp || 0) >= (existing.lastMessageTimestamp || 0)) {
-          deduped.set(key, session);
-        }
+        deduped.set(key, mergeKommoSessionsForDashboard(existing, session));
       }
       return Array.from(deduped.values());
     },
-    [displayedSessions, persistedKommoSessionIds],
+    [displayedSessions],
   );
 
   // Kommo: GET /api/kommo/leads/:id/messages desativado.
@@ -2991,7 +3080,7 @@ const App: React.FC = () => {
         )
       ) : (
         <ChatWindow
-          session={activeDisplayedSession}
+          session={activeSession}
           userId={user?.id}
           userEmail={user?.email}
           rightPanel={
@@ -3051,7 +3140,12 @@ const App: React.FC = () => {
             await whatsappAPI.fetchHistory(instanceId);
           }}
           onProfilePictureError={handleProfilePictureError}
-          messagesLoading={messagesLoadingSessionId === activeDisplayedSession?.id}
+          messagesLoading={
+            !!activeSession &&
+            !!messagesLoadingSessionId &&
+            (messagesLoadingSessionId === activeSession.id ||
+              messagesLoadingSessionId === canonicalKommoSessionId(activeSession))
+          }
           onLoadMoreMessages={loadMoreMessages}
           onGetCompleteSessionMessages={loadCompleteSessionMessages}
         />

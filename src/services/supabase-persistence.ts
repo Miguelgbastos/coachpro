@@ -389,12 +389,30 @@ export const supabasePersistence = {
     session: ChatSession,
   ): { instanceId: string; contactJid: string } | null {
     const contactJid = String(session.contactJid || "").trim();
+    const sessionId = String(session.id || "").trim();
+
+    const fromCanonicalId = /^kommo-kommo:(\d+)$/.exec(sessionId);
+    if (fromCanonicalId) {
+      return {
+        instanceId: "kommo",
+        contactJid: contactJid || `kommo:${fromCanonicalId[1]}`,
+      };
+    }
+
+    const fromLegacyId = /^kommo-(\d+)$/.exec(sessionId);
+    if (fromLegacyId) {
+      return {
+        instanceId: "kommo",
+        contactJid: contactJid || `kommo:${fromLegacyId[1]}`,
+      };
+    }
+
     if (!contactJid) return null;
 
-    const dash = session.id.lastIndexOf("-");
+    const dash = sessionId.lastIndexOf("-");
     if (dash > 0) {
       return {
-        instanceId: session.id.substring(0, dash),
+        instanceId: sessionId.substring(0, dash),
         contactJid,
       };
     }
@@ -743,6 +761,33 @@ export const supabasePersistence = {
    */
   async getConversationId(userId: string, sessionId: string): Promise<string | null> {
     if (!supabase) return null;
+
+    const canonicalKommo = /^kommo-kommo:(\d+)$/.exec(sessionId.trim());
+    if (canonicalKommo) {
+      const { data, error } = await supabase
+        .from('conversations')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('instance_id', 'kommo')
+        .eq('contact_jid', `kommo:${canonicalKommo[1]}`)
+        .maybeSingle();
+      if (error || !data) return null;
+      return data.id;
+    }
+
+    const legacyKommo = /^kommo-(\d+)$/.exec(sessionId.trim());
+    if (legacyKommo) {
+      const { data, error } = await supabase
+        .from('conversations')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('instance_id', 'kommo')
+        .eq('contact_jid', `kommo:${legacyKommo[1]}`)
+        .maybeSingle();
+      if (error || !data) return null;
+      return data.id;
+    }
+
     const dash = sessionId.lastIndexOf('-');
     if (dash <= 0) return null;
     const instanceId = sessionId.substring(0, dash);
