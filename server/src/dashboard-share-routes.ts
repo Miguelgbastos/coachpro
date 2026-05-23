@@ -4,6 +4,7 @@ import {
   generateEmbedLink,
   getEmbedLink,
   revokeEmbedLink,
+  getDashboardDataForUser,
   getEmbedDashboardDataByTokenWithUserMatch,
 } from "./dashboard-share-service.js";
 
@@ -83,6 +84,29 @@ router.delete(
       res.status(500).json({ error: "Erro ao revogar link de incorporação" });
     }
   }
+);
+
+/**
+ * GET /api/dashboard/data
+ * Sessões + agregados para o dashboard autenticado (mesma fonte do embed).
+ */
+router.get(
+  "/dashboard/data",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado" });
+      }
+      const payload = await getDashboardDataForUser(userId);
+      return res.status(200).json(payload);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[dashboard-routes] Erro ao carregar dados:", err);
+      return res.status(500).json({ error: message || "Erro ao carregar dashboard" });
+    }
+  },
 );
 
 /**

@@ -1,5 +1,5 @@
 import { DashboardProps, SourceStats } from "./types";
-import { fetchDashboardInsights } from "@/src/services/dashboard-api";
+import { fetchDashboardData, fetchDashboardInsights } from "@/src/services/dashboard-api";
 import type {
   DashboardInsightsResult,
   DashboardDataForInsights,
@@ -133,6 +133,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
     Record<string, FrameworkRow[]>
   >({});
   const [frameworksMapVersion, setFrameworksMapVersion] = useState(0);
+  const [metricSessions, setMetricSessions] = useState<typeof sessions>(sessions);
+  const [loadingMetricSessions, setLoadingMetricSessions] = useState(true);
+
+  useEffect(() => {
+    setMetricSessions(sessions);
+  }, [sessions]);
+
+  useEffect(() => {
+    if (!userId) {
+      setLoadingMetricSessions(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingMetricSessions(true);
+    void fetchDashboardData()
+      .then((data) => {
+        if (cancelled || !data?.sessions) return;
+        setMetricSessions(data.sessions);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMetricSessions(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const formatPhoneNumber = (raw?: string): string => {
     if (!raw) return "Sem telefone";
@@ -181,8 +207,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [userId]);
 
   const closedSalesSessions = useMemo(
-    () => sessions.filter((s) => s.markedAsSale === true),
-    [sessions],
+    () => metricSessions.filter((s) => s.markedAsSale === true),
+    [metricSessions],
   );
 
   const handleGenerateIdealScript = async () => {
@@ -248,7 +274,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       });
     }
 
-    sessions.forEach((session) => {
+    metricSessions.forEach((session) => {
       // Extrair sourceId do sessionId (formato: instanceId-contactJid)
       // O sessionId é criado como `${instanceId}-${clientJid}`, então precisamos pegar tudo antes do último '-'
       // Mas pode ter múltiplos '-' no clientJid, então vamos usar uma abordagem diferente
@@ -327,7 +353,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       // Calcular média de score das análises clássicas
       let totalScore = 0;
       let scoreCount = 0;
-      sessions
+      metricSessions
         .filter((s) => sessionMatchesSource(s, sourceId))
         .forEach((session) => {
           session.analysisHistory.forEach((analysis) => {
@@ -409,7 +435,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return finalStats.sort(
       (a, b) => b.averageHeatmap.nota_final - a.averageHeatmap.nota_final,
     );
-  }, [sessions, connections]);
+  }, [metricSessions, connections, hasKommoWebhook]);
 
   const instanceIdsForFrameworks = useMemo(() => {
     const ids = new Set<string>();
@@ -465,7 +491,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const objectionRadar = useMemo(() => {
     const byTipo = new Map<string, number>();
     let sessionsWithObjections = 0;
-    sessions.forEach((session) => {
+    metricSessions.forEach((session) => {
       let hasAny = false;
       session.heatmapHistory?.forEach((entry) => {
         const objs = entry.analysis?.objeções_identificadas;
@@ -484,7 +510,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       .sort((a, b) => b.count - a.count);
     const maxCount = list.length ? Math.max(...list.map((x) => x.count)) : 0;
     return { list, sessionsCount: sessionsWithObjections, maxCount };
-  }, [sessions]);
+  }, [metricSessions]);
 
   /** Dados consolidados do dashboard para enviar à IA de insights */
   const dashboardDataForInsights =
@@ -707,7 +733,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Total de Sessões
                 </p>
                 <h2 className="text-4xl font-bold text-slate-900">
-                  {sessions.length}
+                  {metricSessions.length}
                 </h2>
               </div>
               <div

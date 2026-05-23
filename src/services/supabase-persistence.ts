@@ -614,10 +614,43 @@ export const supabasePersistence = {
         ),
       ]);
 
-      const filteredHeatmaps = allHeatmaps.filter((h) => convIdSet.has(h.conversation_id));
-      const filteredAnalyses = allAnalyses.filter((a) => convIdSet.has(a.conversation_id));
+      const missingConvIds = [
+        ...new Set([
+          ...allHeatmaps.map((h) => h.conversation_id),
+          ...allAnalyses.map((a) => a.conversation_id),
+        ]),
+      ].filter((id) => id && !convIdSet.has(id));
 
-      for (const h of filteredHeatmaps) {
+      if (missingConvIds.length > 0) {
+        const chunkSize = 200;
+        for (let i = 0; i < missingConvIds.length; i += chunkSize) {
+          const chunk = missingConvIds.slice(i, i + chunkSize);
+          const { data: extraConvs, error: extraErr } = await supabase
+            .from("conversations")
+            .select("*")
+            .eq("user_id", userId)
+            .in("id", chunk);
+          if (extraErr || !extraConvs?.length) continue;
+          for (const conv of extraConvs) {
+            if (conv.contact_jid === this.KOMMO_SYNC_COMPLETE_JID) continue;
+            trimmedConvs.push(conv);
+            convIdSet.add(conv.id);
+          }
+        }
+        trimmedConvs.sort(
+          (a, b) =>
+            (b.last_message_timestamp || 0) - (a.last_message_timestamp || 0),
+        );
+      }
+
+      const heatmapsForAttach = allHeatmaps.filter((h) =>
+        convIdSet.has(h.conversation_id),
+      );
+      const analysesForAttach = allAnalyses.filter((a) =>
+        convIdSet.has(a.conversation_id),
+      );
+
+      for (const h of heatmapsForAttach) {
         if (!heatmapsByConv[h.conversation_id]) heatmapsByConv[h.conversation_id] = [];
         heatmapsByConv[h.conversation_id].push({
           id: h.id,
@@ -631,7 +664,7 @@ export const supabasePersistence = {
         heatmapsByConv[cid] = heatmapsByConv[cid].slice(0, 20).map(({ created_at: _, ...rest }) => rest);
       }
 
-      for (const a of filteredAnalyses) {
+      for (const a of analysesForAttach) {
         if (!analysesByConv[a.conversation_id]) analysesByConv[a.conversation_id] = [];
         analysesByConv[a.conversation_id].push({
           id: a.payload?.id ?? a.id,

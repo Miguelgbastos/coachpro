@@ -349,38 +349,23 @@ const mergeSessionsLikeApp = (
   );
 };
 
-export async function getEmbedDashboardDataByToken(token: string): Promise<{
-  userId: string;
-  sessions: Array<Record<string, unknown>>;
-  connections: Array<Record<string, unknown>>;
-  hasKommoWebhook: boolean;
-}> {
-  return getEmbedDashboardDataByTokenWithUserMatch(token, {});
-}
+const KOMMO_SYNC_COMPLETE_JID = "kommo:__sync_complete__";
 
-export async function getEmbedDashboardDataByTokenWithUserMatch(
-  token: string,
-  options?: {
-    preferredEmail?: string | null;
-    preferredUserId?: string | null;
-    preferredKommoSubdomain?: string | null;
-  },
-): Promise<{
+export type DashboardDataPayload = {
   userId: string;
   sessions: Array<Record<string, unknown>>;
   connections: Array<Record<string, unknown>>;
   hasKommoWebhook: boolean;
-}> {
+};
+
+/** Carrega todas as conversas + heatmaps/análises (mesma fonte do embed Kommo). */
+export async function getDashboardDataForUser(
+  userId: string,
+): Promise<DashboardDataPayload> {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
 
-  const tokenUserId = await validateEmbedToken(token);
-  if (!tokenUserId) {
-    throw new Error("Link expirado ou inválido");
-  }
-  const preferredUserId = await resolvePreferredUserId(options);
-  const userId = preferredUserId || tokenUserId;
-
-  const conversations = await fetchAllRows<EmbedConversationRow>(
+  const conversations = (
+    await fetchAllRows<EmbedConversationRow>(
     async (from, to) =>
       await supabaseAdmin
         .from("conversations")
@@ -390,41 +375,41 @@ export async function getEmbedDashboardDataByTokenWithUserMatch(
         .eq("user_id", userId)
         .order("last_message_timestamp", { ascending: false })
         .range(from, to),
-  );
+    )
+  ).filter((c) => c.contact_jid !== KOMMO_SYNC_COMPLETE_JID);
+
   const convIds = conversations.map((c) => c.id);
   const convIdSet = new Set(convIds);
 
   let heatmaps: EmbedHeatmapRow[] = [];
   let analyses: EmbedAnalysisRow[] = [];
-  if (convIds.length > 0) {
-    try {
-      const [allHeatmaps, allAnalyses] = await Promise.all([
-        fetchAllRows<EmbedHeatmapRow>(
-          async (from, to) =>
-            await supabaseAdmin
-              .from("conversation_heatmaps")
-              .select("id, conversation_id, payload, created_at")
-              .eq("user_id", userId)
-              .order("created_at", { ascending: false })
-              .range(from, to),
-        ),
-        fetchAllRows<EmbedAnalysisRow>(
-          async (from, to) =>
-            await supabaseAdmin
-              .from("conversation_analyses")
-              .select("id, conversation_id, payload, created_at")
-              .eq("user_id", userId)
-              .order("created_at", { ascending: false })
-              .range(from, to),
-        ),
-      ]);
-      heatmaps = allHeatmaps.filter((row) => convIdSet.has(row.conversation_id));
-      analyses = allAnalyses.filter((row) => convIdSet.has(row.conversation_id));
-    } catch (err) {
-      console.warn(
-        "[dashboard-embed] Falha ao ler heatmaps/analyses; continuando com listas vazias.",
-      );
-    }
+  try {
+    const [allHeatmaps, allAnalyses] = await Promise.all([
+      fetchAllRows<EmbedHeatmapRow>(
+        async (from, to) =>
+          await supabaseAdmin
+            .from("conversation_heatmaps")
+            .select("id, conversation_id, payload, created_at")
+            .eq("user_id", userId)
+            .order("created_at", { ascending: false })
+            .range(from, to),
+      ),
+      fetchAllRows<EmbedAnalysisRow>(
+        async (from, to) =>
+          await supabaseAdmin
+            .from("conversation_analyses")
+            .select("id, conversation_id, payload, created_at")
+            .eq("user_id", userId)
+            .order("created_at", { ascending: false })
+            .range(from, to),
+      ),
+    ]);
+    heatmaps = allHeatmaps.filter((row) => convIdSet.has(row.conversation_id));
+    analyses = allAnalyses.filter((row) => convIdSet.has(row.conversation_id));
+  } catch (err) {
+    console.warn(
+      "[dashboard] Falha ao ler heatmaps/analyses; continuando com listas vazias.",
+    );
   }
 
   const heatmapsByConversation: Record<string, Array<Record<string, unknown>>> = {};
@@ -554,4 +539,28 @@ export async function getEmbedDashboardDataByTokenWithUserMatch(
     connections,
     hasKommoWebhook,
   };
+}
+
+export async function getEmbedDashboardDataByToken(token: string): Promise<DashboardDataPayload> {
+  return getEmbedDashboardDataByTokenWithUserMatch(token, {});
+}
+
+export async function getEmbedDashboardDataByTokenWithUserMatch(
+  token: string,
+  options?: {
+    preferredEmail?: string | null;
+    preferredUserId?: string | null;
+    preferredKommoSubdomain?: string | null;
+  },
+): Promise<DashboardDataPayload> {
+  if (!supabaseAdmin) throw new Error("Supabase não configurado");
+
+  const tokenUserId = await validateEmbedToken(token);
+  if (!tokenUserId) {
+    throw new Error("Link expirado ou inválido");
+  }
+  const preferredUserId = await resolvePreferredUserId(options);
+  const userId = preferredUserId || tokenUserId;
+
+  return getDashboardDataForUser(userId);
 }
