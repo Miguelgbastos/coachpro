@@ -32,11 +32,10 @@ import {
   persistKommoWidgetAnalysis,
 } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
-import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
 import {
-  getKommoLeadsSyncState,
-  isKommoLeadsSyncComplete,
-} from "./kommo-leads-sync-state.js";
+  getKommoLeadsSyncStatus,
+  syncKommoLeadsForUser,
+} from "./kommo-leads-sync.js";
 import { fetchKommoLeadChatMessages } from "./kommo-lead-chat-events.js";
 import {
   buildKommoOAuthStartUrl,
@@ -1394,15 +1393,14 @@ app.get(
       if (!userId) {
         return res.status(401).json({ error: "Não autenticado." });
       }
-      const state = await getKommoLeadsSyncState(userId);
-      const completed = isKommoLeadsSyncComplete(state);
+      const status = await getKommoLeadsSyncStatus(userId);
       return res.status(200).json({
-        completed,
-        hasMore: !completed,
-        nextPage: state.next_page,
-        totalSynced: state.total_synced,
-        lastSyncAt: state.last_sync_at,
-        lastError: state.last_error,
+        completed: status.completed,
+        hasMore: status.hasMore,
+        nextPage: status.nextPage,
+        totalSynced: status.totalSynced,
+        lastSyncAt: status.lastSyncAt,
+        lastError: null,
       });
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);

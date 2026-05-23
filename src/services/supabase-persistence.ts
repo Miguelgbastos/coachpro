@@ -529,8 +529,11 @@ export const supabasePersistence = {
   /** Tamanho da página ao carregar mensagens sob demanda (paginação) */
   MESSAGES_PAGE_SIZE: 500,
 
-  /** Placeholder gravado pelo sync em massa (desativado) — não carregar na app. */
+  /** Placeholder gravado pelo sync em massa. */
   KOMMO_BULK_SYNC_PLACEHOLDER: "Kommo · lead (metadados da API)",
+
+  /** Linha interna — marca importação Kommo concluída (não mostrar na lista). */
+  KOMMO_SYNC_COMPLETE_JID: "kommo:__sync_complete__",
 
   /**
    * As mensagens são carregadas sob demanda ao abrir cada conversa via getMessagesForConversation.
@@ -575,7 +578,10 @@ export const supabasePersistence = {
       CONVERSATIONS_PAGE_SIZE,
     );
 
-    const trimmedConvs = limit ? convs.slice(0, limit) : convs;
+    const trimmedConvs = (limit ? convs.slice(0, limit) : convs).filter(
+      (c: { contact_jid?: string }) =>
+        c.contact_jid !== this.KOMMO_SYNC_COMPLETE_JID,
+    );
 
     if (!trimmedConvs || trimmedConvs.length === 0) return [];
 

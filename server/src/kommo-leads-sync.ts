@@ -2,15 +2,12 @@ import dns from "node:dns";
 import { supabaseAdmin } from "./supabase-admin.js";
 import { getKommoConfig } from "./kommo-api.js";
 import { describeNodeFetchError } from "./kommo-network-errors.js";
-import {
-  getKommoLeadsSyncState,
-  isKommoLeadsSyncComplete,
-  saveKommoLeadsSyncState,
-  type KommoLeadsSyncState,
-} from "./kommo-leads-sync-state.js";
 
 const SYNC_TRACE =
   String(process.env.KOMMO_SYNC_VERBOSE ?? "").trim() === "1";
+
+/** Linha interna em `conversations` — indica importação inicial concluída. */
+export const KOMMO_SYNC_COMPLETE_JID = "kommo:__sync_complete__";
 
 /** IPv6 quebrado em alguns VPS → forçar IPv4 primeiro (Node 17+). */
 if (String(process.env.KOMMO_DNS_IPV4_FIRST ?? "").trim() === "1") {
@@ -49,6 +46,14 @@ const MAX_PAGES_PER_RUN = Math.min(
 
 export const KOMMO_BULK_SYNC_PLACEHOLDER = "Kommo · lead (metadados da API)";
 
+export type KommoLeadsSyncStatus = {
+  completed: boolean;
+  hasMore: boolean;
+  nextPage: number;
+  totalSynced: number;
+  lastSyncAt: string | null;
+};
+
 export type SyncKommoLeadsResult = {
   ok: boolean;
   synced: number;
@@ -62,10 +67,104 @@ export type SyncKommoLeadsResult = {
   nextPage?: number;
 };
 
+const countKommoLeadRows = async (
+  db: any,
+  userId: string,
+): Promise<number> => {
+  const { count, error } = await db
+    .from("conversations")
+    .select("*", { count: "exact", head: true })
+    .eq("user_id", userId)
+    .eq("instance_id", "kommo")
+    .neq("contact_jid", KOMMO_SYNC_COMPLETE_JID);
+
+  if (error) {
+    console.warn("[kommo-leads-sync] count leads:", error.message);
+    return 0;
+  }
+  return typeof count === "number" ? count : 0;
+};
+
+export const isKommoLeadsSyncComplete = async (userId: string): Promise<boolean> => {
+  if (!supabaseAdmin) return false;
+  const db = supabaseAdmin as any;
+  const { data, error } = await db
+    .from("conversations")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("instance_id", "kommo")
+    .eq("contact_jid", KOMMO_SYNC_COMPLETE_JID)
+    .maybeSingle();
+
+  if (error) {
+    console.warn("[kommo-leads-sync] check complete:", error.message);
+    return false;
+  }
+  return Boolean(data);
+};
+
+export const getKommoLeadsSyncStatus = async (
+  userId: string,
+): Promise<KommoLeadsSyncStatus> => {
+  const completed = await isKommoLeadsSyncComplete(userId);
+  const totalSynced = supabaseAdmin
+    ? await countKommoLeadRows(supabaseAdmin as any, userId)
+    : 0;
+  const nextPage = completed
+    ? totalSynced > 0
+      ? Math.max(1, Math.floor(totalSynced / PAGE_SIZE) + 1)
+      : 1
+    : Math.max(1, Math.floor(totalSynced / PAGE_SIZE) + 1);
+
+  let lastSyncAt: string | null = null;
+  if (completed && supabaseAdmin) {
+    const db = supabaseAdmin as any;
+    const { data } = await db
+      .from("conversations")
+      .select("updated_at")
+      .eq("user_id", userId)
+      .eq("instance_id", "kommo")
+      .eq("contact_jid", KOMMO_SYNC_COMPLETE_JID)
+      .maybeSingle();
+    lastSyncAt = data?.updated_at ?? null;
+  }
+
+  return {
+    completed,
+    hasMore: !completed,
+    nextPage,
+    totalSynced,
+    lastSyncAt,
+  };
+};
+
+const markKommoLeadsSyncComplete = async (
+  db: any,
+  userId: string,
+  totalSynced: number,
+): Promise<void> => {
+  const { error } = await db.from("conversations").upsert(
+    {
+      user_id: userId,
+      instance_id: "kommo",
+      contact_jid: KOMMO_SYNC_COMPLETE_JID,
+      contact_name: "",
+      last_message: "Kommo · importação concluída",
+      last_message_timestamp: Date.now(),
+    },
+    { onConflict: "user_id,instance_id,contact_jid" },
+  );
+  if (error) {
+    console.error(
+      `[kommo-leads-sync] falha ao marcar concluído user=${userId} total=${totalSynced}:`,
+      error.message,
+    );
+  }
+};
+
 /**
  * Importa leads Kommo para `conversations` (upsert sem duplicar).
- * - Corre até completar todas as páginas OU até MAX_PAGES_PER_RUN por request.
- * - Guarda progresso em `kommo_leads_sync_state`; quando completo, não volta a importar.
+ * Estado guardado apenas em `conversations`: contagem para retomar + linha sentinel quando concluído.
  */
 export const syncKommoLeadsForUser = async (
   userId: string,
@@ -79,8 +178,8 @@ export const syncKommoLeadsForUser = async (
     };
   }
 
-  const state = await getKommoLeadsSyncState(userId);
-  if (isKommoLeadsSyncComplete(state)) {
+  if (await isKommoLeadsSyncComplete(userId)) {
+    const status = await getKommoLeadsSyncStatus(userId);
     return {
       ok: true,
       synced: 0,
@@ -89,8 +188,8 @@ export const syncKommoLeadsForUser = async (
       completed: true,
       hasMore: false,
       message: "Importação de leads já concluída.",
-      totalSynced: state.total_synced,
-      nextPage: state.next_page,
+      totalSynced: status.totalSynced,
+      nextPage: status.nextPage,
     };
   }
 
@@ -105,14 +204,16 @@ export const syncKommoLeadsForUser = async (
     };
   }
 
+  const db = supabaseAdmin as any;
+  const totalBefore = await countKommoLeadRows(db, userId);
+  let page = Math.max(1, Math.floor(totalBefore / PAGE_SIZE) + 1);
+
   if (SYNC_TRACE) {
     console.log(
-      `[kommo-leads-sync] resume user=${userId} page=${state.next_page} totalSoFar=${state.total_synced}`,
+      `[kommo-leads-sync] resume user=${userId} page=${page} totalSoFar=${totalBefore}`,
     );
   }
 
-  const db = supabaseAdmin as any;
-  let page = state.next_page;
   let batchSynced = 0;
   let pagesProcessed = 0;
   let completed = false;
@@ -140,14 +241,6 @@ export const syncKommoLeadsForUser = async (
       });
     } catch (err) {
       const detail = describeNodeFetchError(err);
-      const nextState: KommoLeadsSyncState = {
-        ...state,
-        next_page: page,
-        total_synced: state.total_synced + batchSynced,
-        last_sync_at: new Date().toISOString(),
-        last_error: detail,
-      };
-      await saveKommoLeadsSyncState(nextState);
       return {
         ok: false,
         synced: batchSynced,
@@ -155,7 +248,7 @@ export const syncKommoLeadsForUser = async (
         error: `Falha ao contactar API Kommo (${detail}).`,
         completed: false,
         hasMore: true,
-        totalSynced: nextState.total_synced,
+        totalSynced: totalBefore + batchSynced,
         nextPage: page,
       };
     }
@@ -163,20 +256,13 @@ export const syncKommoLeadsForUser = async (
     if (!res.ok) {
       const text = await res.text();
       const errMsg = `Kommo API ${res.status}: ${text.slice(0, 400)}`;
-      await saveKommoLeadsSyncState({
-        ...state,
-        next_page: page,
-        total_synced: state.total_synced + batchSynced,
-        last_sync_at: new Date().toISOString(),
-        last_error: errMsg,
-      });
       return {
         ok: false,
         synced: batchSynced,
         pages: pagesProcessed,
         error: errMsg,
         hasMore: true,
-        totalSynced: state.total_synced + batchSynced,
+        totalSynced: totalBefore + batchSynced,
         nextPage: page,
       };
     }
@@ -197,7 +283,7 @@ export const syncKommoLeadsForUser = async (
 
     const leads = data._embedded?.leads ?? [];
 
-    if (SYNC_TRACE || page === state.next_page) {
+    if (SYNC_TRACE || pagesProcessed === 0) {
       console.log(
         `[kommo-leads-sync] page=${page} leadsInPage=${leads.length} batchSynced=${batchSynced}`,
       );
@@ -236,13 +322,6 @@ export const syncKommoLeadsForUser = async (
         ignoreDuplicates: true,
       });
       if (error) {
-        await saveKommoLeadsSyncState({
-          ...state,
-          next_page: page,
-          total_synced: state.total_synced + batchSynced,
-          last_sync_at: new Date().toISOString(),
-          last_error: error.message,
-        });
         return {
           ok: false,
           synced: batchSynced,
@@ -264,18 +343,13 @@ export const syncKommoLeadsForUser = async (
     page += 1;
   }
 
-  const totalSynced = state.total_synced + batchSynced;
+  const totalSynced = await countKommoLeadRows(db, userId);
   const nextPage = completed ? page : page + 1;
   const hasMore = !completed && nextPage <= MAX_PAGES;
 
-  await saveKommoLeadsSyncState({
-    user_id: userId,
-    completed_at: completed ? new Date().toISOString() : null,
-    next_page: completed ? nextPage : nextPage,
-    total_synced: totalSynced,
-    last_sync_at: new Date().toISOString(),
-    last_error: null,
-  });
+  if (completed) {
+    await markKommoLeadsSyncComplete(db, userId, totalSynced);
+  }
 
   console.log(
     `[kommo-leads-sync] batch done user=${userId} batchSynced=${batchSynced} totalSynced=${totalSynced} completed=${completed} nextPage=${nextPage}`,
@@ -291,7 +365,7 @@ export const syncKommoLeadsForUser = async (
     totalSynced,
     nextPage,
     message: completed
-      ? `Importação concluída (${totalSynced} leads processados).`
+      ? `Importação concluída (${totalSynced} leads).`
       : `Importação em progresso (${totalSynced} leads). Continuará automaticamente.`,
   };
 };
