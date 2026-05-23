@@ -16,14 +16,52 @@ export type SyncKommoLeadsResult = {
   synced?: number;
   pages?: number;
   error?: string;
-  /** Correlaciona com a aba Network (Request headers). */
   requestId?: string;
   httpStatus?: number;
+  skipped?: boolean;
+  completed?: boolean;
+  hasMore?: boolean;
+  totalSynced?: number;
+  nextPage?: number;
+  message?: string;
+};
+
+export type KommoLeadsSyncStatus = {
+  completed: boolean;
+  hasMore: boolean;
+  nextPage: number;
+  totalSynced: number;
+  lastSyncAt: string | null;
+  lastError: string | null;
+};
+
+const authHeaders = async (): Promise<Record<string, string> | null> => {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const token = sessionData.session?.access_token;
+  if (!token) return null;
+  return {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    "X-CoachPro-Client": "1",
+  };
+};
+
+export const fetchKommoLeadsSyncStatus = async (): Promise<KommoLeadsSyncStatus | null> => {
+  const headers = await authHeaders();
+  if (!headers) return null;
+  const base = apiBase();
+  const url = `${base}/api/kommo/sync-leads/status`;
+  try {
+    const res = await fetch(url, { method: "GET", headers });
+    if (!res.ok) return null;
+    return (await res.json()) as KommoLeadsSyncStatus;
+  } catch {
+    return null;
+  }
 };
 
 /**
- * Chama o backend para listar todos os leads na API Kommo e gravar em `conversations`.
- * Envia X-Request-Id (sempre) para correlacionar com os logs do servidor e cabeçalhos X-CoachPro-* na resposta.
+ * Processa um lote da importação Kommo (upsert, sem duplicar).
  */
 export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
   const requestId = newRequestId();
@@ -34,14 +72,14 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
     : "(same-origin)/api/kommo/sync-leads";
 
   try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const token = sessionData.session?.access_token;
-    if (!token) {
+    const headers = await authHeaders();
+    if (!headers) {
       kommoSyncLog("sync-leads abortado: sem access_token Supabase", {
         requestId,
       });
       return { ok: false, error: "Sessão não encontrada.", requestId };
     }
+    headers["X-Request-Id"] = requestId;
 
     kommoSyncLog("POST sync-leads", {
       requestId,
@@ -51,12 +89,7 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
 
     const res = await fetch(url, {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-        "X-Request-Id": requestId,
-        "X-CoachPro-Client": "1",
-      },
+      headers,
     });
 
     const headerKommo = res.headers.get("X-CoachPro-Kommo-Sync");
@@ -76,6 +109,8 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
         bodyOk: body.ok,
         synced: body.synced,
         pages: body.pages,
+        completed: body.completed,
+        hasMore: body.hasMore,
         error: body.error,
       });
     }
@@ -99,6 +134,12 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
       synced: Number(body.synced) || 0,
       pages: Number(body.pages) || 0,
       error: typeof body.error === "string" ? body.error : undefined,
+      skipped: body.skipped === true,
+      completed: body.completed === true,
+      hasMore: body.hasMore === true,
+      totalSynced: Number(body.totalSynced) || 0,
+      nextPage: Number(body.nextPage) || undefined,
+      message: typeof body.message === "string" ? body.message : undefined,
       requestId,
       httpStatus: res.status,
     };
@@ -107,4 +148,36 @@ export const syncKommoLeads = async (): Promise<SyncKommoLeadsResult> => {
     kommoSyncLog("sync-leads excepção de rede", { requestId, message: msg });
     return { ok: false, error: msg, requestId };
   }
+};
+
+/** Retoma importação em lotes até concluir ou falhar. */
+export const resumeKommoLeadsSyncUntilDone = async (): Promise<SyncKommoLeadsResult> => {
+  const status = await fetchKommoLeadsSyncStatus();
+  if (status?.completed) {
+    return {
+      ok: true,
+      skipped: true,
+      completed: true,
+      hasMore: false,
+      totalSynced: status.totalSynced,
+      message: "Importação de leads já concluída.",
+    };
+  }
+
+  let result = await syncKommoLeads();
+  let guard = 0;
+  const maxBatches = 200;
+
+  while (
+    result.ok &&
+    result.hasMore &&
+    !result.completed &&
+    !result.skipped &&
+    guard < maxBatches
+  ) {
+    guard += 1;
+    result = await syncKommoLeads();
+  }
+
+  return result;
 };

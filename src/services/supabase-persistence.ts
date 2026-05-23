@@ -570,7 +570,6 @@ export const supabasePersistence = {
           .from('conversations')
           .select('*')
           .eq('user_id', userId)
-          .neq('last_message', this.KOMMO_BULK_SYNC_PLACEHOLDER)
           .order('last_message_timestamp', { ascending: false })
           .range(from, to),
       CONVERSATIONS_PAGE_SIZE,

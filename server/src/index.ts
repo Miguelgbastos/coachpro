@@ -33,6 +33,10 @@ import {
 } from "./kommo-widget-persistence.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import { syncKommoLeadsForUser } from "./kommo-leads-sync.js";
+import {
+  getKommoLeadsSyncState,
+  isKommoLeadsSyncComplete,
+} from "./kommo-leads-sync-state.js";
 import { fetchKommoLeadChatMessages } from "./kommo-lead-chat-events.js";
 import {
   buildKommoOAuthStartUrl,
@@ -1379,7 +1383,36 @@ app.post("/api/webhooks/kommo/:secret", async (req, res) => {
 });
 
 /**
- * Sincroniza todos os leads do Kommo (API v4) para `conversations`, canal `kommo`.
+ * Estado da importação inicial de leads Kommo (para não repetir a cada login).
+ */
+app.get(
+  "/api/kommo/sync-leads/status",
+  requireAuth,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const userId = req.userId;
+      if (!userId) {
+        return res.status(401).json({ error: "Não autenticado." });
+      }
+      const state = await getKommoLeadsSyncState(userId);
+      const completed = isKommoLeadsSyncComplete(state);
+      return res.status(200).json({
+        completed,
+        hasMore: !completed,
+        nextPage: state.next_page,
+        totalSynced: state.total_synced,
+        lastSyncAt: state.last_sync_at,
+        lastError: state.last_error,
+      });
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return res.status(500).json({ error: message });
+    }
+  },
+);
+
+/**
+ * Sincroniza leads do Kommo (API v4) para `conversations` — upsert sem duplicar; retoma se incompleto.
  * Requer JWT + webhook Kommo ativo para o utilizador + env KOMMO_* no servidor.
  */
 app.post(
@@ -1474,6 +1507,10 @@ app.post(
         synced: result.synced,
         pages: result.pages,
         skipped: result.skipped === true,
+        completed: result.completed === true,
+        hasMore: result.hasMore === true,
+        totalSynced: result.totalSynced,
+        nextPage: result.nextPage,
         message: result.message,
       });
     } catch (error: unknown) {

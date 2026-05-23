@@ -39,7 +39,7 @@ import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
 import { publishAnalysisToKommoNote, publishSaleCompletedToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
-import { syncKommoLeads } from "./src/services/kommo-sync-api";
+import { resumeKommoLeadsSyncUntilDone } from "./src/services/kommo-sync-api";
 import {
   isKommoWebhookRowActive,
   isKommoWebhookStatusActive,
@@ -601,6 +601,8 @@ const App: React.FC = () => {
   const hydratedSessionMessagesRef = useRef<Set<string>>(new Set());
   /** Evita tempestade de retries de avatar para contactos sem permissão/foto. */
   const profilePictureRetryMsRef = useRef<Map<string, number>>(new Map());
+  /** Evita disparar importação Kommo mais de uma vez por sessão de browser. */
+  const kommoLeadsSyncSessionRef = useRef(false);
 
   /** Busca fotos de perfil em lote para sessões visíveis e recentes sem avatar. */
   const fillMissingProfilePictures = (
@@ -844,6 +846,38 @@ const App: React.FC = () => {
       window.clearInterval(interval);
     };
   }, [user?.id, hasLoadedFromStorage]);
+
+  // Kommo: retoma importação inicial de leads se ainda não concluída (não repete após complete).
+  useEffect(() => {
+    if (!user?.id || !hasLoadedFromStorage || !hasKommoWebhook) return;
+    if (kommoLeadsSyncSessionRef.current) return;
+    kommoLeadsSyncSessionRef.current = true;
+
+    let cancelled = false;
+    void (async () => {
+      const result = await resumeKommoLeadsSyncUntilDone();
+      if (cancelled || !user?.id) return;
+      if (!result.ok && !result.skipped) {
+        if (import.meta.env.DEV) {
+          console.warn("[coachpro-kommo] Importação de leads:", result.error);
+        }
+        return;
+      }
+      if (result.skipped && result.completed) return;
+
+      const fresh = await supabasePersistence.getConversations(user.id, {
+        includeAggregates: true,
+        limit: 1000,
+      });
+      if (cancelled || fresh.length === 0) return;
+      setSessions((prev) => mergeDbSessionsIntoState(prev, fresh));
+      setInstanceIdsWithSessions((prev) => new Set(prev).add("kommo"));
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, hasLoadedFromStorage, hasKommoWebhook]);
 
   // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket).
   // Kommo não projeta histórico de conversa no app.
@@ -2016,11 +2050,39 @@ const App: React.FC = () => {
       setKommoSettingsRefreshNonce((n) => n + 1);
       await loadInstances();
 
-      publishNotice({
-        title: "Kommo CRM",
-        message:
-          "Canal activo. Leads entram em conversas apenas quando você analisa ou interage — sem importação em massa.",
-      });
+      kommoLeadsSyncSessionRef.current = false;
+      const syncResult = await resumeKommoLeadsSyncUntilDone();
+      if (syncResult.ok && user.id) {
+        const dbSessions = await supabasePersistence.getConversations(user.id, {
+          includeAggregates: true,
+          limit: 1000,
+        });
+        if (dbSessions.length > 0) {
+          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+          setInstanceIdsWithSessions((prev) => new Set(prev).add("kommo"));
+        }
+      }
+
+      if (syncResult.completed || syncResult.skipped) {
+        publishNotice({
+          title: "Kommo CRM",
+          message:
+            syncResult.message ||
+            `Canal activo. Importação de leads concluída (${syncResult.totalSynced ?? 0} leads).`,
+        });
+      } else if (syncResult.ok) {
+        publishNotice({
+          title: "Kommo CRM",
+          message:
+            syncResult.message ||
+            `Canal activo. Importação em progresso (${syncResult.totalSynced ?? 0} leads até agora).`,
+        });
+      } else if (syncResult.error) {
+        publishNotice({
+          title: "Kommo CRM",
+          message: `Canal activo. Importação de leads: ${syncResult.error}`,
+        });
+      }
     } catch (e) {
       if (import.meta.env.DEV) console.error(e);
       publishNotice({
