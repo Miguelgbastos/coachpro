@@ -822,25 +822,6 @@ const App: React.FC = () => {
         };
 
         if (dbSessions.length === 0) {
-          if (hasKommoWebhook) {
-            void syncKommoLeads()
-              .then(async (syncResult) => {
-                if (cancelled || !syncResult.ok || !user?.id) return;
-                if (typeof window !== "undefined") {
-                  localStorage.setItem(KOMMO_SYNC_STORAGE_KEY, String(Date.now()));
-                }
-                const fresh = await supabasePersistence.getConversations(user.id, {
-                  includeAggregates: true,
-                  limit: 1000,
-                });
-                applyDbSessions(fresh);
-              })
-              .catch((err) => {
-                if (import.meta.env.DEV) {
-                  console.warn("[coachpro-kommo] Auto-sync após BD vazio:", err);
-                }
-              });
-          }
           return;
         }
 
@@ -862,7 +843,7 @@ const App: React.FC = () => {
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [user?.id, hasLoadedFromStorage, hasKommoWebhook]);
+  }, [user?.id, hasLoadedFromStorage]);
 
   // Mensagens em tempo real vêm do WhatsApp (historyBatch/socket).
   // Kommo não projeta histórico de conversa no app.
@@ -2035,49 +2016,11 @@ const App: React.FC = () => {
       setKommoSettingsRefreshNonce((n) => n + 1);
       await loadInstances();
 
-      kommoSyncLog(
-        "handleActivateKommoChannel: a chamar POST /api/kommo/sync-leads (ver Network → Headers → X-CoachPro-Kommo-Sync)",
-      );
-      const syncResult = await syncKommoLeads();
-      kommoSyncLog("handleActivateKommoChannel: resposta sync-leads", {
-        ok: syncResult.ok,
-        synced: syncResult.synced,
-        httpStatus: syncResult.httpStatus,
-        requestId: syncResult.requestId,
-        error: syncResult.error,
+      publishNotice({
+        title: "Kommo CRM",
+        message:
+          "Canal activo. Leads entram em conversas apenas quando você analisa ou interage — sem importação em massa.",
       });
-      if (syncResult.ok && user.id) {
-        if (typeof window !== "undefined") {
-          localStorage.setItem(KOMMO_SYNC_STORAGE_KEY, String(Date.now()));
-        }
-        const dbSessions = await supabasePersistence.getConversations(user.id);
-        if (dbSessions.length > 0) {
-          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
-        }
-        const synced = Number(syncResult.synced) || 0;
-        if (synced > 0 && dbSessions.length === 0) {
-          publishNotice({
-            title: "Kommo CRM",
-            message:
-              "O servidor sincronizou leads, mas a lista não aparece na app. Confirme políticas RLS em «conversations» no Supabase e se VITE_API_URL aponta para este backend.",
-          });
-        } else if (synced === 0) {
-          publishNotice({
-            title: "Kommo CRM",
-            message: "Sincronização concluída: nenhum lead devolvido pela API Kommo.",
-          });
-        } else {
-          publishNotice({
-            title: "Kommo CRM",
-            message: `Sincronização concluída: ${synced} lead(s) no Chat.`,
-          });
-        }
-      } else if (syncResult.error) {
-        publishNotice({
-          title: "Kommo CRM",
-          message: `Canal activo. Sincronização de leads: ${syncResult.error}`,
-        });
-      }
     } catch (e) {
       if (import.meta.env.DEV) console.error(e);
       publishNotice({

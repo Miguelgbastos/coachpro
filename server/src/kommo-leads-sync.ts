@@ -35,13 +35,44 @@ const PAGE_SIZE = 250;
 /** Proteção contra loop infinito (≈125k leads). */
 const MAX_PAGES = 600;
 
+const KOMMO_BULK_SYNC_PLACEHOLDER = "Kommo · lead (metadados da API)";
+
+const isFullKommoLeadsSyncAllowed = (): boolean =>
+  String(process.env.KOMMO_ALLOW_FULL_LEADS_SYNC ?? "").trim() === "1";
+
 /**
- * Lista todos os leads via API Kommo (paginação) e faz upsert em `conversations`
- * para o utilizador Coach Pro (`instance_id = kommo`, `contact_jid = kommo:<lead_id>`).
- *
- * Requer `KOMMO_BEARER_TOKEN` + `KOMMO_SUBDOMAIN` no servidor (mesmo token usado para notas).
+ * Importação em massa de TODOS os leads Kommo — desativada por padrão.
+ * Conversas devem ser criadas sob demanda (análise, webhook, interação).
+ * Para reativar temporariamente: KOMMO_ALLOW_FULL_LEADS_SYNC=1 no servidor.
  */
 export const syncKommoLeadsForUser = async (
+  userId: string,
+): Promise<{
+  ok: boolean;
+  synced: number;
+  pages: number;
+  error?: string;
+  skipped?: boolean;
+  message?: string;
+}> => {
+  if (!isFullKommoLeadsSyncAllowed()) {
+    console.warn(
+      `[kommo-leads-sync] sync em massa bloqueado user=${userId} — defina KOMMO_ALLOW_FULL_LEADS_SYNC=1 para forçar (não recomendado).`,
+    );
+    return {
+      ok: true,
+      synced: 0,
+      pages: 0,
+      skipped: true,
+      message:
+        "Sync em massa desativado. Leads são gravados apenas ao analisar ou interagir (sem duplicar).",
+    };
+  }
+
+  return syncKommoLeadsForUserBulk(userId);
+};
+
+const syncKommoLeadsForUserBulk = async (
   userId: string,
 ): Promise<{
   ok: boolean;
@@ -167,7 +198,7 @@ export const syncKommoLeadsForUser = async (
         instance_id: "kommo",
         contact_jid: `kommo:${lead.id}`,
         contact_name: name,
-        last_message: "Kommo · lead (metadados da API)",
+        last_message: KOMMO_BULK_SYNC_PLACEHOLDER,
         last_message_timestamp: Math.round(tsMs),
       };
     });

@@ -385,6 +385,19 @@ export const supabasePersistence = {
     return date.toLocaleString('pt-BR');
   },
 
+  /** Kommo: sempre `kommo:<leadId>` — evita duplicatas por formato diferente. */
+  normalizeContactJid(contactJid: string): string {
+    const raw = String(contactJid || '').trim();
+    if (!raw) return raw;
+    const canonical = /^kommo:(\d+)$/i.exec(raw);
+    if (canonical) return `kommo:${canonical[1]}`;
+    const legacy = /^kommo-(\d+)$/i.exec(raw);
+    if (legacy) return `kommo:${legacy[1]}`;
+    const digits = raw.match(/(\d{5,})/);
+    if (/kommo/i.test(raw) && digits) return `kommo:${digits[1]}`;
+    return raw;
+  },
+
   resolveConversationKeys(
     session: ChatSession,
   ): { instanceId: string; contactJid: string } | null {
@@ -395,7 +408,9 @@ export const supabasePersistence = {
     if (fromCanonicalId) {
       return {
         instanceId: "kommo",
-        contactJid: contactJid || `kommo:${fromCanonicalId[1]}`,
+        contactJid: this.normalizeContactJid(
+          contactJid || `kommo:${fromCanonicalId[1]}`,
+        ),
       };
     }
 
@@ -403,22 +418,26 @@ export const supabasePersistence = {
     if (fromLegacyId) {
       return {
         instanceId: "kommo",
-        contactJid: contactJid || `kommo:${fromLegacyId[1]}`,
+        contactJid: this.normalizeContactJid(
+          contactJid || `kommo:${fromLegacyId[1]}`,
+        ),
       };
     }
 
     if (!contactJid) return null;
 
+    const normalizedJid = this.normalizeContactJid(contactJid);
+
     const dash = sessionId.lastIndexOf("-");
     if (dash > 0) {
       return {
         instanceId: sessionId.substring(0, dash),
-        contactJid,
+        contactJid: normalizedJid,
       };
     }
 
-    if (contactJid.startsWith("kommo:")) {
-      return { instanceId: "kommo", contactJid };
+    if (normalizedJid.startsWith("kommo:")) {
+      return { instanceId: "kommo", contactJid: normalizedJid };
     }
 
     return null;
@@ -432,7 +451,7 @@ export const supabasePersistence = {
     await supabase.from('conversations').upsert({
       user_id: userId,
       instance_id: instanceId,
-      contact_jid: contactJid,
+      contact_jid: this.normalizeContactJid(contactJid),
       contact_name: session.contactName,
       last_message: session.lastMessage,
       last_message_timestamp: session.lastMessageTimestamp || 0,
@@ -510,8 +529,10 @@ export const supabasePersistence = {
   /** Tamanho da página ao carregar mensagens sob demanda (paginação) */
   MESSAGES_PAGE_SIZE: 500,
 
+  /** Placeholder gravado pelo sync em massa (desativado) — não carregar na app. */
+  KOMMO_BULK_SYNC_PLACEHOLDER: "Kommo · lead (metadados da API)",
+
   /**
-   * Lista conversas sem carregar mensagens (apenas metadados + heatmaps e análises).
    * As mensagens são carregadas sob demanda ao abrir cada conversa via getMessagesForConversation.
    */
   async getConversations(
@@ -549,6 +570,7 @@ export const supabasePersistence = {
           .from('conversations')
           .select('*')
           .eq('user_id', userId)
+          .neq('last_message', this.KOMMO_BULK_SYNC_PLACEHOLDER)
           .order('last_message_timestamp', { ascending: false })
           .range(from, to),
       CONVERSATIONS_PAGE_SIZE,

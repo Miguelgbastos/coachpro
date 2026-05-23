@@ -1473,6 +1473,8 @@ app.post(
         ok: true,
         synced: result.synced,
         pages: result.pages,
+        skipped: result.skipped === true,
+        message: result.message,
       });
     } catch (error: unknown) {
       const msg =
