@@ -450,6 +450,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
         usage?.totalAnalyses ?? 0,
       );
 
+      const summaryAvg = dashboardSummary?.averageHeatmapBySource?.[sourceId];
+      if (summaryAvg) {
+        stats.averageHeatmap = { ...summaryAvg };
+      }
+
       finalStats.push(stats);
     });
 
@@ -499,6 +504,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
   }, [userId, instanceIdsForFrameworks, frameworksMapVersion]);
 
   const overallAverage = useMemo(() => {
+    if (dashboardSummary?.overallAverageHeatmap != null) {
+      return dashboardSummary.overallAverageHeatmap;
+    }
     const withHeatmaps = sourceStats.filter((s) => s.heatmaps.length > 0);
     if (withHeatmaps.length === 0) return null;
     const total = withHeatmaps.reduce(
@@ -506,7 +514,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       0,
     );
     return total / withHeatmaps.length;
-  }, [sourceStats]);
+  }, [sourceStats, dashboardSummary?.overallAverageHeatmap]);
 
   /** Agregação de objeções de todos os heatmaps para o card Radar de Objeções */
   const objectionRadar = useMemo(() => {

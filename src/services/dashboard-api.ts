@@ -29,6 +29,15 @@ export type UsageBySource = {
   totalAnalyses: number;
 };
 
+export type HeatmapAverage = {
+  estrutura: number;
+  spiced: number;
+  solucao: number;
+  objeções: number;
+  rapport: number;
+  nota_final: number;
+};
+
 export type DashboardSummary = {
   totalSessions: number;
   totalAnalyses: number;
@@ -36,6 +45,8 @@ export type DashboardSummary = {
   analysesUsedThisMonth: number;
   sessionsBySource: Record<string, number>;
   usageBySource: Record<string, UsageBySource>;
+  averageHeatmapBySource: Record<string, HeatmapAverage>;
+  overallAverageHeatmap: number | null;
 };
 
 export type DashboardDataPayload = {

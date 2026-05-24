@@ -589,7 +589,26 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         source: "app_heatmap",
         instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
         idempotencyKey: `heatmap:${session.id}:${newHeatmapId}`,
-        metadata: { session_id: session.id },
+        metadata: {
+          session_id: session.id,
+          heatmap_summary: {
+            nota_final: result.nota_final,
+            performance_status: result.performance_status,
+            analise: {
+              estrutura: { nota: result.analise.estrutura?.nota ?? 0 },
+              spiced: { nota: result.analise.spiced?.nota ?? 0 },
+              solucao: { nota: result.analise.solucao?.nota ?? 0 },
+              objeções: {
+                nota:
+                  result.analise.objeções?.nota ??
+                  (result.analise as { objecoes?: { nota?: number } }).objecoes
+                    ?.nota ??
+                  0,
+              },
+              rapport: { nota: result.analise.rapport?.nota ?? 0 },
+            },
+          },
+        },
       });
     } catch (error) {
       if (onSaveAnalysis) {

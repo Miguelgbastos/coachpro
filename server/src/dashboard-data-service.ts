@@ -3,9 +3,22 @@ import {
   loadUsageMetricsForUser,
   type UsageBySource,
 } from "./conversation-metrics-service.js";
+import {
+  heatmapFromUsageSummary,
+  recoverHeatmapsFromKommoNotes,
+} from "./kommo-heatmap-recovery.js";
 
 const KOMMO_SYNC_COMPLETE_JID = "kommo:__sync_complete__";
 const PAGE_SIZE = 1000;
+
+export type HeatmapAverage = {
+  estrutura: number;
+  spiced: number;
+  solucao: number;
+  objeções: number;
+  rapport: number;
+  nota_final: number;
+};
 
 export type DashboardSummary = {
   totalSessions: number;
@@ -14,6 +27,8 @@ export type DashboardSummary = {
   analysesUsedThisMonth: number;
   sessionsBySource: Record<string, number>;
   usageBySource: Record<string, UsageBySource>;
+  averageHeatmapBySource: Record<string, HeatmapAverage>;
+  overallAverageHeatmap: number | null;
 };
 
 export type DashboardDataPayload = {
@@ -352,6 +367,77 @@ const convToSessionPayload = (
   };
 };
 
+const computeHeatmapAverage = (
+  payloads: Array<Record<string, unknown>>,
+): HeatmapAverage | null => {
+  if (payloads.length === 0) return null;
+  const getObjeçõesNota = (h: Record<string, unknown>) => {
+    const analise = (h.analise || {}) as Record<
+      string,
+      { nota?: number } | undefined
+    >;
+    return Number(analise.objeções?.nota ?? analise.objecoes?.nota ?? 0) || 0;
+  };
+  const initial: HeatmapAverage = {
+    estrutura: 0,
+    spiced: 0,
+    solucao: 0,
+    objeções: 0,
+    rapport: 0,
+    nota_final: 0,
+  };
+  const totals = payloads.reduce<HeatmapAverage>((acc, h) => {
+    const analise = (h.analise || {}) as Record<
+      string,
+      { nota?: number } | undefined
+    >;
+    return {
+      estrutura:
+        acc.estrutura + (Number(analise.estrutura?.nota ?? 0) || 0),
+      spiced: acc.spiced + (Number(analise.spiced?.nota ?? 0) || 0),
+      solucao: acc.solucao + (Number(analise.solucao?.nota ?? 0) || 0),
+      objeções: acc.objeções + getObjeçõesNota(h),
+      rapport: acc.rapport + (Number(analise.rapport?.nota ?? 0) || 0),
+      nota_final: acc.nota_final + (Number(h.nota_final ?? 0) || 0),
+    };
+  }, initial);
+  const n = payloads.length;
+  return {
+    estrutura: totals.estrutura / n,
+    spiced: totals.spiced / n,
+    solucao: totals.solucao / n,
+    objeções: totals.objeções / n,
+    rapport: totals.rapport / n,
+    nota_final: totals.nota_final / n,
+  };
+};
+
+const loadUsageHeatmapSummaries = async (
+  userId: string,
+): Promise<Array<{ instanceId: string; payload: Record<string, unknown> }>> => {
+  if (!supabaseAdmin) return [];
+  const db = supabaseAdmin as any;
+  const { data } = await db
+    .from("usage_events")
+    .select("instance_id, metadata")
+    .eq("user_id", userId)
+    .eq("source", "app_heatmap");
+  const rows: Array<{ instanceId: string; payload: Record<string, unknown> }> =
+    [];
+  for (const event of data || []) {
+    const metadata = (event.metadata || {}) as Record<string, unknown>;
+    const summary = metadata.heatmap_summary as Record<string, unknown> | undefined;
+    if (!summary) continue;
+    const payload = heatmapFromUsageSummary(summary);
+    if (!payload) continue;
+    rows.push({
+      instanceId: String(event.instance_id || "kommo"),
+      payload,
+    });
+  }
+  return rows;
+};
+
 export async function buildDashboardDataForUser(
   userId: string,
 ): Promise<DashboardDataPayload> {
@@ -362,6 +448,14 @@ export async function buildDashboardDataForUser(
     countConversationsForUser(userId, "kommo"),
     loadUsageMetricsForUser(userId),
   ]);
+
+  if (usageMetrics.totalHeatmaps > 0) {
+    try {
+      await recoverHeatmapsFromKommoNotes(userId);
+    } catch (err) {
+      console.warn("[dashboard-data] kommo heatmap recovery:", err);
+    }
+  }
 
   let heatmaps: HeatmapRow[] = [];
   let analyses: AnalysisRow[] = [];
@@ -387,6 +481,8 @@ export async function buildDashboardDataForUser(
   } catch (err) {
     console.warn("[dashboard-data] heatmaps/analyses:", err);
   }
+
+  const usageHeatmapSummaries = await loadUsageHeatmapSummaries(userId);
 
   const metricConvIds = [
     ...new Set([
@@ -491,6 +587,39 @@ export async function buildDashboardDataForUser(
 
   const sessions = mergeSessionsLikeApp(rawSessions);
 
+  const heatmapsBySource: Record<string, Array<Record<string, unknown>>> = {};
+  for (const h of heatmaps) {
+    const conv =
+      convCache.get(h.conversation_id) ??
+      (await resolveConversationForMetric(
+        userId,
+        h.conversation_id,
+        h.payload,
+        convCache,
+      ));
+    const sourceKey = conv?.instance_id || "kommo";
+    if (!heatmapsBySource[sourceKey]) heatmapsBySource[sourceKey] = [];
+    heatmapsBySource[sourceKey].push(h.payload || {});
+  }
+  for (const item of usageHeatmapSummaries) {
+    if (!heatmapsBySource[item.instanceId]) {
+      heatmapsBySource[item.instanceId] = [];
+    }
+    heatmapsBySource[item.instanceId].push(item.payload);
+  }
+
+  const averageHeatmapBySource: Record<string, HeatmapAverage> = {};
+  for (const [sourceKey, payloads] of Object.entries(heatmapsBySource)) {
+    const avg = computeHeatmapAverage(payloads);
+    if (avg) averageHeatmapBySource[sourceKey] = avg;
+  }
+  const overallHeatmapAvg = computeHeatmapAverage(
+    heatmaps
+      .map((h) => h.payload || {})
+      .filter((p) => Number.isFinite(Number(p.nota_final))),
+  );
+  const overallAverageHeatmap = overallHeatmapAvg?.nota_final ?? null;
+
   let instances: InstanceRow[] = [];
   try {
     const { data } = await supabaseAdmin
@@ -566,6 +695,8 @@ export async function buildDashboardDataForUser(
       analysesUsedThisMonth: usageMetrics.analysesUsedThisMonth,
       sessionsBySource,
       usageBySource: usageMetrics.bySource,
+      averageHeatmapBySource,
+      overallAverageHeatmap,
     },
   };
 }
