@@ -10,6 +10,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onConnectAPI,
   onConnectKommo,
   onSkip,
+  advanceLabel = "Pular",
 }) => {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 p-6">
@@ -115,10 +116,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <button 
               onClick={onSkip}
               className="flex-1 py-3 text-emerald-600 font-bold text-sm hover:text-emerald-700 transition-colors underline underline-offset-2"
-              aria-label="Pular e configurar critérios de avaliação"
+              aria-label={advanceLabel}
               tabIndex={0}
             >
-              Pular
+              {advanceLabel}
             </button>
           </div>
         </div>

@@ -37,6 +37,9 @@ import {
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
+import { CriteriaFrameworkPicker } from "./components/criteria-onboarding/CriteriaFrameworkPicker";
+import { WORKSPACE_CRITERIA_FLOW_ID } from "./constants/workspace-criteria";
+import type { FrameworkRow } from "./src/services/framework-service";
 import { publishAnalysisToKommoNote, publishSaleCompletedToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
 import { resumeKommoLeadsSyncUntilDone } from "./src/services/kommo-sync-api";
@@ -48,6 +51,8 @@ import {
 import { isKommoSyncDebug, kommoSyncLog } from "./src/utils/kommo-sync-debug";
 
 type AuthPage = "login" | "register" | "reset";
+
+type OnboardingPhase = "idle" | "framework" | "instance" | "questions";
 
 // Constantes para localStorage
 const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
@@ -590,6 +595,9 @@ const App: React.FC = () => {
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
+  /** Fluxo de 1º login: framework → instância → questionário. */
+  const [onboardingPhase, setOnboardingPhase] = useState<OnboardingPhase>("idle");
+  const [onboardingFrameworkIds, setOnboardingFrameworkIds] = useState<string[]>([]);
 
   /**
    * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
@@ -726,6 +734,36 @@ const App: React.FC = () => {
     };
     run();
   }, [user, loadingConnections]);
+
+  // 1º login sem critérios: framework → instância → questionário
+  useEffect(() => {
+    if (!user?.id || loadingConnections || !hasLoadedFromStorage) return;
+    let cancelled = false;
+
+    void (async () => {
+      const hasCriteria = await supabasePersistence.hasSavedCriteria(user.id);
+      if (cancelled) return;
+      if (hasCriteria) {
+        setOnboardingPhase("idle");
+        return;
+      }
+
+      const fwIds = await supabasePersistence.getWorkspaceFrameworkSelections(user.id);
+      if (cancelled) return;
+
+      if (fwIds.length > 0) {
+        setOnboardingFrameworkIds(fwIds);
+        setOnboardingPhase("instance");
+        setForceShowWelcome(true);
+      } else {
+        setOnboardingPhase("framework");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, loadingConnections, hasLoadedFromStorage]);
 
   // Ao logar: usar cache (localStorage), critérios do Supabase e conversas persistidas (widget Kommo / uso geral)
   useEffect(() => {
@@ -1761,7 +1799,7 @@ const App: React.FC = () => {
           setShowCriteriaSetup(false);
           setNewConnectedInstanceId(null);
           void refreshCriteriaFromSupabase();
-        } else {
+        } else if (onboardingPhase !== "instance") {
           setNewConnectedInstanceId(targetId);
           setShowCriteriaSetup(true);
         }
@@ -2119,6 +2157,8 @@ const App: React.FC = () => {
     setShowCriteriaSetup(false);
     setNewConnectedInstanceId(null);
     setForceShowWelcome(false);
+    setOnboardingPhase("idle");
+    setIsConnected(true);
   };
 
   const handleSkipCriteriaSetup = () => {
@@ -2127,6 +2167,7 @@ const App: React.FC = () => {
     setCurrentView("dashboard");
     setIsConnected(true);
     setForceShowWelcome(false);
+    setOnboardingPhase("idle");
   };
 
   const handleBackToConnectionSelection = () => {
@@ -2135,6 +2176,40 @@ const App: React.FC = () => {
     setCurrentView("chats");
     setIsConnected(false);
     setForceShowWelcome(true);
+    if (onboardingFrameworkIds.length > 0) {
+      setOnboardingPhase("instance");
+    }
+  };
+
+  const handleFrameworkOnboardingConfirm = async (frameworks: FrameworkRow[]) => {
+    const ids = frameworks.map((f) => f.id);
+    setOnboardingFrameworkIds(ids);
+    if (user?.id) {
+      try {
+        await supabasePersistence.saveFrameworkSelections(user.id, "", ids);
+      } catch (err) {
+        console.error("Erro ao salvar frameworks:", err);
+      }
+    }
+    setOnboardingPhase("instance");
+    setForceShowWelcome(true);
+    setIsConnected(false);
+  };
+
+  const handleAdvanceToQuestions = () => {
+    setOnboardingPhase("questions");
+    setForceShowWelcome(false);
+    const fallbackInstanceId =
+      newConnectedInstanceId ||
+      connections[0]?.id ||
+      (hasKommoWebhook ? "kommo" : null) ||
+      WORKSPACE_CRITERIA_FLOW_ID;
+    if (fallbackInstanceId !== WORKSPACE_CRITERIA_FLOW_ID) {
+      setNewConnectedInstanceId(fallbackInstanceId);
+    } else {
+      setNewConnectedInstanceId(null);
+    }
+    setShowCriteriaSetup(true);
   };
 
   const handleDisconnectInstance = async (id: string) => {
@@ -2894,29 +2969,8 @@ const App: React.FC = () => {
     const targetInstanceId =
       newConnectedInstanceId ||
       connections[0]?.id ||
-      (hasKommoWebhook ? "kommo" : null);
-    if (!targetInstanceId) {
-      return (
-        <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-slate-50 p-6">
-          <p className="text-slate-700 text-center text-sm font-medium max-w-md">
-            Não foi possível abrir o questionário (fonte indefinida). Volte à tela inicial e conecte
-            WhatsApp ou Kommo CRM.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              setShowCriteriaSetup(false);
-              setNewConnectedInstanceId(null);
-              setForceShowWelcome(true);
-              setIsConnected(false);
-            }}
-            className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-sm hover:bg-emerald-700 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          >
-            Voltar à conexão
-          </button>
-        </div>
-      );
-    }
+      (hasKommoWebhook ? "kommo" : null) ||
+      WORKSPACE_CRITERIA_FLOW_ID;
 
     return (
       <DashboardCriteriaEditFlow
@@ -2924,11 +2978,25 @@ const App: React.FC = () => {
         instanceId={targetInstanceId}
         open
         allowSkip
+        initialFrameworkIds={
+          onboardingFrameworkIds.length > 0 ? onboardingFrameworkIds : undefined
+        }
+        skipFrameworkStage={onboardingFrameworkIds.length > 0}
+        skipCriteriaStage={onboardingPhase === "questions"}
         onSkip={handleSkipCriteriaSetup}
         onClose={handleBackToConnectionSelection}
         onSaved={({ criteria, generatedPrompt }) => {
           handleInitialCriteriaSave(criteria, generatedPrompt);
         }}
+      />
+    );
+  }
+
+  if (onboardingPhase === "framework") {
+    return (
+      <CriteriaFrameworkPicker
+        onConfirm={(frameworks) => void handleFrameworkOnboardingConfirm(frameworks)}
+        onCancel={handleLogout}
       />
     );
   }
@@ -2958,7 +3026,7 @@ const App: React.FC = () => {
               setNewConnectedInstanceId(null);
               setShowCriteriaSetup(false);
               void refreshCriteriaFromSupabase();
-            } else {
+            } else if (onboardingPhase !== "instance") {
               setNewConnectedInstanceId("kommo");
               setShowCriteriaSetup(true);
             }
@@ -2977,15 +3045,20 @@ const App: React.FC = () => {
               }
             }
             await loadInstances();
-            setNewConnectedInstanceId("kommo");
-            setShowCriteriaSetup(true);
+            if (onboardingPhase !== "instance") {
+              setNewConnectedInstanceId("kommo");
+              setShowCriteriaSetup(true);
+            }
           }
         }}
       />
     ) : null;
 
-  // Tela de boas-vindas (sem conexão)
-  if (!isConnected && (forceShowWelcome || !hasKommoWebhook || kommoConnect.open)) {
+  // Tela de boas-vindas (sem conexão ou onboarding de instância)
+  if (
+    onboardingPhase === "instance" ||
+    (!isConnected && (forceShowWelcome || !hasKommoWebhook || kommoConnect.open))
+  ) {
     return (
       <>
         <WelcomeScreen
@@ -2999,16 +3072,23 @@ const App: React.FC = () => {
               message: "Conexão via WhatsApp API será implementada em breve.",
             });
           }}
-          onSkip={() => {
-            setForceShowWelcome(false);
-            const fallbackInstanceId =
-              newConnectedInstanceId ||
-              connections[0]?.id ||
-              (hasKommoWebhook ? "kommo" : null) ||
-              "kommo";
-            setNewConnectedInstanceId(fallbackInstanceId);
-            setShowCriteriaSetup(true);
-          }}
+          advanceLabel={onboardingPhase === "instance" ? "Avançar" : "Pular"}
+          onSkip={
+            onboardingPhase === "instance"
+              ? handleAdvanceToQuestions
+              : () => {
+                  setForceShowWelcome(false);
+                  const fallbackInstanceId =
+                    newConnectedInstanceId ||
+                    connections[0]?.id ||
+                    (hasKommoWebhook ? "kommo" : null) ||
+                    WORKSPACE_CRITERIA_FLOW_ID;
+                  if (fallbackInstanceId !== WORKSPACE_CRITERIA_FLOW_ID) {
+                    setNewConnectedInstanceId(fallbackInstanceId);
+                  }
+                  setShowCriteriaSetup(true);
+                }
+          }
         />
         {kommoWebhookOverlay}
       </>

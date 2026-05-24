@@ -1,24 +1,20 @@
 import React, { useEffect, useMemo, useState } from "react";
 import type { CriteriaConfig } from "@/types";
 import type {
-  BlocoId,
   CriteriaOnboardingAnswers,
   QuestionDefinition,
 } from "@/components/criteria-onboarding/types";
 import {
   fetchFrameworks,
-  mergeQuestionsFromFrameworks,
+  getExclusiveQuestionsFromFrameworks,
+  getSharedQuestionsFromFrameworks,
   type FrameworkRow,
 } from "@/src/services/framework-service";
 import {
-  groupQuestionsByBloco,
+  groupQuestionsOnePerStep,
   questionsToById,
 } from "@/components/criteria-onboarding/build-wizard-steps";
-import { StepContexto } from "@/components/criteria-onboarding/steps/StepContexto";
-import { StepQualificacao } from "@/components/criteria-onboarding/steps/StepQualificacao";
-import { StepDiagnostico } from "@/components/criteria-onboarding/steps/StepDiagnostico";
-import { StepPostura } from "@/components/criteria-onboarding/steps/StepPostura";
-import { StepSucesso } from "@/components/criteria-onboarding/steps/StepSucesso";
+import { StepMacrotema } from "@/components/criteria-onboarding/steps/StepMacrotema";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { promptService } from "@/src/services/prompt-service";
 import { buildCriteriaFromAnswers } from "@/src/services/criteria-builder";
@@ -28,7 +24,6 @@ import { getCriteriaPersistenceInstanceId } from "@/constants/workspace-criteria
 
 type DashboardCriteriaEditFlowProps = {
   userId: string;
-  /** UUID da instância, `"kommo"`, ou `__workspace__` para um único formulário por utilizador (`instance_id` '' na BD). */
   instanceId: string;
   open: boolean;
   onClose: () => void;
@@ -39,15 +34,12 @@ type DashboardCriteriaEditFlowProps = {
   }) => void;
   onSkip?: () => void;
   allowSkip?: boolean;
+  initialFrameworkIds?: string[];
+  skipFrameworkStage?: boolean;
+  skipCriteriaStage?: boolean;
 };
 
-const STEP_TITLES: Record<BlocoId, string> = {
-  contexto: "Contexto do Negócio",
-  qualificacao: "Qualificação",
-  diagnostico: "Diagnóstico (SPICED/SPIN)",
-  postura: "Postura (Challenger)",
-  sucesso: "Definição de Sucesso",
-};
+type ModalStage = "frameworks" | "universal" | "exclusive" | "criteria";
 
 const DEFAULT_CRITERIA: CriteriaConfig = {
   estrutura:
@@ -81,610 +73,719 @@ const mergeAnswers = (
   ...(partial.sucesso && { sucesso: { ...prev.sucesso, ...partial.sucesso } }),
 });
 
-type ModalStage = "frameworks" | "questions" | "criteria";
+const resolveInitialStage = (
+  skipFrameworkStage: boolean,
+  selectedIds: string[],
+): ModalStage => {
+  if (skipFrameworkStage && selectedIds.length > 0) return "universal";
+  if (selectedIds.length > 0) return "universal";
+  return "frameworks";
+};
 
-export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps> =
-  ({
-    userId,
-    instanceId,
-    open,
-    onClose,
-    onSaved,
-    onSkip,
-    allowSkip = false,
-  }) => {
-    const [loading, setLoading] = useState(false);
-    const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
-    const [selectedFrameworkIds, setSelectedFrameworkIds] = useState<string[]>(
-      [],
-    );
-    const [stage, setStage] = useState<ModalStage>("frameworks");
-    const [questionStepIndex, setQuestionStepIndex] = useState(0);
-    const [answers, setAnswers] = useState<CriteriaOnboardingAnswers>({});
-    const [formData, setFormData] = useState<CriteriaConfig>(DEFAULT_CRITERIA);
-    const [generatedPrompt, setGeneratedPrompt] = useState<string | null>(null);
-    const [showPromptPreview, setShowPromptPreview] = useState(false);
-    const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
-    const [isSaving, setIsSaving] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
-    const [suggestedFromDb, setSuggestedFromDb] = useState(false);
+export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps> = ({
+  userId,
+  instanceId,
+  open,
+  onClose,
+  onSaved,
+  onSkip,
+  allowSkip = false,
+  initialFrameworkIds,
+  skipFrameworkStage = false,
+  skipCriteriaStage = false,
+}) => {
+  const [loading, setLoading] = useState(false);
+  const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
+  const [selectedFrameworkIds, setSelectedFrameworkIds] = useState<string[]>([]);
+  const [stage, setStage] = useState<ModalStage>("frameworks");
+  const [questionStepIndex, setQuestionStepIndex] = useState(0);
+  const [answers, setAnswers] = useState<CriteriaOnboardingAnswers>({});
+  const [formData, setFormData] = useState<CriteriaConfig>(DEFAULT_CRITERIA);
+  const [generatedPrompt, setGeneratedPrompt] = useState<string | null>(null);
+  const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [suggestedFromDb, setSuggestedFromDb] = useState(false);
 
-    const persistenceInstanceId = useMemo(
-      () => getCriteriaPersistenceInstanceId(instanceId),
-      [instanceId],
-    );
+  const persistenceInstanceId = useMemo(
+    () => getCriteriaPersistenceInstanceId(instanceId),
+    [instanceId],
+  );
 
-    useEffect(() => {
-      if (!open) return;
+  useEffect(() => {
+    if (!open) return;
 
-      let cancelled = false;
-      setLoading(true);
-      setSaveError(null);
+    let cancelled = false;
+    setLoading(true);
+    setSaveError(null);
 
-      void (async () => {
-        const [allFrameworks, savedAnswers] = await Promise.all([
-          fetchFrameworks(),
-          supabasePersistence.getCriteriaAnswers(userId, persistenceInstanceId),
-        ]);
-        if (cancelled) return;
+    void (async () => {
+      const [allFrameworks, savedAnswers] = await Promise.all([
+        fetchFrameworks(),
+        supabasePersistence.getCriteriaAnswers(userId, persistenceInstanceId),
+      ]);
+      if (cancelled) return;
 
-        setFrameworks(allFrameworks);
-        const idsFromAnswers = savedAnswers?.answers?.selectedFrameworkIds;
-        const selectedIds =
-          Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
+      setFrameworks(allFrameworks);
+
+      const idsFromInitial =
+        initialFrameworkIds?.filter((id) => typeof id === "string" && id.trim()) ?? [];
+      const idsFromAnswers = savedAnswers?.answers?.selectedFrameworkIds;
+      const selectedIds =
+        idsFromInitial.length > 0
+          ? idsFromInitial
+          : Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
             ? idsFromAnswers
             : savedAnswers?.framework_id
               ? [savedAnswers.framework_id]
               : [];
-        setSelectedFrameworkIds(selectedIds);
+      setSelectedFrameworkIds(selectedIds);
 
-        if (savedAnswers?.answers) {
-          setAnswers(savedAnswers.answers);
-        } else {
-          setAnswers({});
-        }
+      if (savedAnswers?.answers) {
+        setAnswers(savedAnswers.answers);
+      } else {
+        setAnswers({});
+      }
 
-        const frameworkSeedId = selectedIds[0] ?? savedAnswers?.framework_id;
-        const criteriaRes = await promptService.getCriteria(
-          userId,
-          frameworkSeedId ?? undefined,
+      const frameworkSeedId = selectedIds[0] ?? savedAnswers?.framework_id;
+      const criteriaRes = await promptService.getCriteria(
+        userId,
+        frameworkSeedId ?? undefined,
+      );
+      if (cancelled) return;
+
+      if (criteriaRes.data) {
+        const criteriaFromDb: CriteriaConfig = {
+          estrutura: criteriaRes.data.estrutura ?? "",
+          spiced: criteriaRes.data.spiced ?? "",
+          solucao: criteriaRes.data.solucao ?? "",
+          objeções: criteriaRes.data.objecoes ?? "",
+          rapport: criteriaRes.data.rapport ?? "",
+        };
+        setFormData(
+          isEmptyCriteria(criteriaFromDb) ? DEFAULT_CRITERIA : criteriaFromDb,
         );
-        if (cancelled) return;
-
-        if (criteriaRes.data) {
-          const criteriaFromDb: CriteriaConfig = {
-            estrutura: criteriaRes.data.estrutura ?? "",
-            spiced: criteriaRes.data.spiced ?? "",
-            solucao: criteriaRes.data.solucao ?? "",
-            objeções: criteriaRes.data.objecoes ?? "",
-            rapport: criteriaRes.data.rapport ?? "",
-          };
-          setFormData(
-            isEmptyCriteria(criteriaFromDb) ? DEFAULT_CRITERIA : criteriaFromDb,
-          );
-          if (criteriaRes.data.generated_prompt?.trim()) {
-            setGeneratedPrompt(criteriaRes.data.generated_prompt.trim());
-            setShowPromptPreview(true);
-          } else {
-            setGeneratedPrompt(null);
-            setShowPromptPreview(false);
-          }
-          setSuggestedFromDb(true);
+        if (criteriaRes.data.generated_prompt?.trim()) {
+          setGeneratedPrompt(criteriaRes.data.generated_prompt.trim());
+          setShowPromptPreview(true);
         } else {
-          setFormData(DEFAULT_CRITERIA);
           setGeneratedPrompt(null);
           setShowPromptPreview(false);
-          setSuggestedFromDb(false);
         }
+        setSuggestedFromDb(true);
+      } else {
+        setFormData(DEFAULT_CRITERIA);
+        setGeneratedPrompt(null);
+        setShowPromptPreview(false);
+        setSuggestedFromDb(false);
+      }
 
-        setStage(selectedIds.length > 0 ? "questions" : "frameworks");
-        setQuestionStepIndex(0);
-        setLoading(false);
-      })().catch((error: unknown) => {
-        if (cancelled) return;
-        setLoading(false);
-        showErrorToUser(error, "Erro ao carregar critérios");
-      });
+      setStage(resolveInitialStage(skipFrameworkStage, selectedIds));
+      setQuestionStepIndex(0);
+      setLoading(false);
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      setLoading(false);
+      showErrorToUser(error, "Erro ao carregar critérios");
+    });
 
-      return () => {
-        cancelled = true;
-      };
-    }, [open, userId, persistenceInstanceId]);
-
-    const selectedFrameworkRows = useMemo(() => {
-      if (selectedFrameworkIds.length === 0) return [];
-      const idSet = new Set(selectedFrameworkIds);
-      return frameworks.filter((f) => idSet.has(f.id));
-    }, [frameworks, selectedFrameworkIds]);
-
-    const questions = useMemo(
-      () => mergeQuestionsFromFrameworks(selectedFrameworkRows, "quick"),
-      [selectedFrameworkRows],
-    );
-
-    const steps = useMemo(() => groupQuestionsByBloco(questions), [questions]);
-    const currentStep = steps[questionStepIndex];
-    const isQuestionFirst = questionStepIndex === 0;
-    const isQuestionLast = questionStepIndex === steps.length - 1;
-    const questionsById = useMemo(() => questionsToById(questions), [questions]);
-
-    const titleLabel = useMemo(() => {
-      if (selectedFrameworkRows.length === 0) return "Critérios de avaliação";
-      return selectedFrameworkRows.map((f) => f.name).join(", ");
-    }, [selectedFrameworkRows]);
-
-    const totalFlowSteps = 2 + Math.max(steps.length, 1);
-    const visualStepIndex =
-      stage === "frameworks"
-        ? 1
-        : stage === "questions"
-          ? questionStepIndex + 2
-          : totalFlowSteps;
-
-    const handleToggleFramework = (id: string) => {
-      setSelectedFrameworkIds((prev) =>
-        prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id],
-      );
+    return () => {
+      cancelled = true;
     };
+  }, [
+    open,
+    userId,
+    persistenceInstanceId,
+    initialFrameworkIds,
+    skipFrameworkStage,
+  ]);
 
-    const handleGeneratePrompt = async () => {
-      setIsGeneratingPrompt(true);
-      setSaveError(null);
-      try {
-        const contextFromAnswers = buildCriteriaFromAnswers({
-          ...answers,
-          selectedFrameworkIds,
-        });
-        const result = await generateCustomPrompt(
+  const selectedFrameworkRows = useMemo(() => {
+    if (selectedFrameworkIds.length === 0) return [];
+    const idSet = new Set(selectedFrameworkIds);
+    return frameworks.filter((f) => idSet.has(f.id));
+  }, [frameworks, selectedFrameworkIds]);
+
+  const universalQuestions = useMemo(
+    () => getSharedQuestionsFromFrameworks(selectedFrameworkRows, "quick"),
+    [selectedFrameworkRows],
+  );
+
+  const exclusiveQuestions = useMemo(
+    () => getExclusiveQuestionsFromFrameworks(selectedFrameworkRows, "quick"),
+    [selectedFrameworkRows],
+  );
+
+  const universalSteps = useMemo(
+    () => groupQuestionsOnePerStep(universalQuestions),
+    [universalQuestions],
+  );
+
+  const exclusiveSteps = useMemo(
+    () => groupQuestionsOnePerStep(exclusiveQuestions),
+    [exclusiveQuestions],
+  );
+
+  const activeSteps =
+    stage === "universal"
+      ? universalSteps
+      : stage === "exclusive"
+        ? exclusiveSteps
+        : [];
+
+  const currentStep = activeSteps[questionStepIndex];
+  const isQuestionFirst = questionStepIndex === 0;
+  const isQuestionLast =
+    activeSteps.length === 0 || questionStepIndex === activeSteps.length - 1;
+
+  const allQuestions = useMemo(
+    () => [...universalQuestions, ...exclusiveQuestions],
+    [universalQuestions, exclusiveQuestions],
+  );
+
+  const questionsById = useMemo(
+    () => questionsToById(allQuestions),
+    [allQuestions],
+  );
+
+  const titleLabel = useMemo(() => {
+    if (selectedFrameworkRows.length === 0) return "Critérios de avaliação";
+    return selectedFrameworkRows.map((f) => f.name).join(", ");
+  }, [selectedFrameworkRows]);
+
+  const questionStepsCount = Math.max(universalSteps.length, 1) + Math.max(exclusiveSteps.length, 1);
+  const frameworkStepCount = skipFrameworkStage ? 0 : 1;
+  const criteriaStepCount = skipCriteriaStage ? 0 : 1;
+  const totalFlowSteps = frameworkStepCount + questionStepsCount + criteriaStepCount;
+
+  const visualStepIndex = useMemo(() => {
+    if (stage === "frameworks") return 1;
+    if (stage === "universal") {
+      return frameworkStepCount + questionStepIndex + 1;
+    }
+    if (stage === "exclusive") {
+      return frameworkStepCount + universalSteps.length + questionStepIndex + 1;
+    }
+    return totalFlowSteps;
+  }, [
+    stage,
+    frameworkStepCount,
+    questionStepIndex,
+    universalSteps.length,
+    totalFlowSteps,
+  ]);
+
+  const stageSubtitle = useMemo(() => {
+    if (stage === "universal") {
+      return `Perguntas universais (${questionStepIndex + 1}/${Math.max(universalSteps.length, 1)})`;
+    }
+    if (stage === "exclusive") {
+      return `Perguntas do framework (${questionStepIndex + 1}/${Math.max(exclusiveSteps.length, 1)})`;
+    }
+    return null;
+  }, [stage, questionStepIndex, universalSteps.length, exclusiveSteps.length]);
+
+  const handleToggleFramework = (id: string) => {
+    setSelectedFrameworkIds((prev) =>
+      prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id],
+    );
+  };
+
+  const handleGeneratePrompt = async () => {
+    setIsGeneratingPrompt(true);
+    setSaveError(null);
+    try {
+      const contextFromAnswers = buildCriteriaFromAnswers({
+        ...answers,
+        selectedFrameworkIds,
+      });
+      const result = await generateCustomPrompt(
+        formData,
+        contextFromAnswers.trim() ? contextFromAnswers : undefined,
+      );
+      setGeneratedPrompt(result.prompt);
+      setShowPromptPreview(true);
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : "Erro ao gerar prompt personalizado.",
+      );
+    } finally {
+      setIsGeneratingPrompt(false);
+    }
+  };
+
+  const handleSaveUnified = async () => {
+    if (selectedFrameworkIds.length === 0) {
+      setSaveError("Selecione pelo menos um framework para continuar.");
+      return;
+    }
+
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      const mergedAnswers: CriteriaOnboardingAnswers = {
+        ...answers,
+        selectedFrameworkIds,
+      };
+      const firstFrameworkId = selectedFrameworkIds[0] ?? null;
+
+      await supabasePersistence.saveCriteriaAnswers(
+        userId,
+        persistenceInstanceId,
+        mergedAnswers,
+        "quick",
+        firstFrameworkId,
+      );
+
+      let promptToPersist = generatedPrompt?.trim() || "";
+      if (!promptToPersist) {
+        const contextFromAnswers = buildCriteriaFromAnswers(mergedAnswers);
+        const generated = await generateCustomPrompt(
           formData,
           contextFromAnswers.trim() ? contextFromAnswers : undefined,
         );
-        setGeneratedPrompt(result.prompt);
-        setShowPromptPreview(true);
-      } catch (error) {
-        setSaveError(
-          error instanceof Error
-            ? error.message
-            : "Erro ao gerar prompt personalizado.",
-        );
-      } finally {
-        setIsGeneratingPrompt(false);
+        promptToPersist = generated.prompt;
+        setGeneratedPrompt(promptToPersist);
       }
-    };
 
-    const handleSaveUnified = async () => {
+      const res = await promptService.saveCriteria(
+        userId,
+        formData,
+        promptToPersist,
+        { frameworkId: firstFrameworkId },
+      );
+      if (res.error) throw new Error(res.error.message);
+
+      onSaved?.({
+        criteria: formData,
+        generatedPrompt: promptToPersist || undefined,
+        selectedFrameworkIds,
+      });
+      onClose();
+    } catch (error) {
+      setSaveError(
+        error instanceof Error ? error.message : "Erro ao salvar questionário.",
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const goToNextAfterExclusive = () => {
+    if (skipCriteriaStage) {
+      void handleSaveUnified();
+      return;
+    }
+    setStage("criteria");
+  };
+
+  const goToNextAfterUniversal = () => {
+    if (exclusiveSteps.length === 0) {
+      goToNextAfterExclusive();
+      return;
+    }
+    setStage("exclusive");
+    setQuestionStepIndex(0);
+  };
+
+  const handleBack = () => {
+    if (loading) return;
+    if (stage === "frameworks") {
+      onClose();
+      return;
+    }
+    if (stage === "universal") {
+      if (isQuestionFirst) {
+        if (skipFrameworkStage) {
+          onClose();
+        } else {
+          setStage("frameworks");
+        }
+      } else {
+        setQuestionStepIndex((i) => i - 1);
+      }
+      return;
+    }
+    if (stage === "exclusive") {
+      if (isQuestionFirst) {
+        setStage("universal");
+        setQuestionStepIndex(Math.max(universalSteps.length - 1, 0));
+      } else {
+        setQuestionStepIndex((i) => i - 1);
+      }
+      return;
+    }
+    if (stage === "criteria") {
+      if (exclusiveSteps.length > 0) {
+        setStage("exclusive");
+        setQuestionStepIndex(exclusiveSteps.length - 1);
+      } else if (universalSteps.length > 0) {
+        setStage("universal");
+        setQuestionStepIndex(universalSteps.length - 1);
+      } else if (!skipFrameworkStage) {
+        setStage("frameworks");
+      } else {
+        onClose();
+      }
+    }
+  };
+
+  const handlePrimaryAction = () => {
+    if (loading) return;
+    if (stage === "frameworks") {
       if (selectedFrameworkIds.length === 0) {
-        setSaveError("Selecione pelo menos um framework para continuar.");
+        setSaveError("Selecione pelo menos um framework.");
         return;
       }
-
-      setIsSaving(true);
       setSaveError(null);
-      try {
-        const mergedAnswers: CriteriaOnboardingAnswers = {
-          ...answers,
-          selectedFrameworkIds,
-        };
-        const firstFrameworkId = selectedFrameworkIds[0] ?? null;
-
-        await supabasePersistence.saveCriteriaAnswers(
-          userId,
-          persistenceInstanceId,
-          mergedAnswers,
-          "quick",
-          firstFrameworkId,
-        );
-
-        let promptToPersist = generatedPrompt?.trim() || "";
-        if (!promptToPersist) {
-          const contextFromAnswers = buildCriteriaFromAnswers(mergedAnswers);
-          const generated = await generateCustomPrompt(
-            formData,
-            contextFromAnswers.trim() ? contextFromAnswers : undefined,
-          );
-          promptToPersist = generated.prompt;
-          setGeneratedPrompt(promptToPersist);
-        }
-
-        const res = await promptService.saveCriteria(
-          userId,
-          formData,
-          promptToPersist,
-          { frameworkId: firstFrameworkId },
-        );
-        if (res.error) throw new Error(res.error.message);
-
-        onSaved?.({
-          criteria: formData,
-          generatedPrompt: promptToPersist || undefined,
-          selectedFrameworkIds,
-        });
-        onClose();
-      } catch (error) {
-        setSaveError(
-          error instanceof Error ? error.message : "Erro ao salvar questionário.",
-        );
-      } finally {
-        setIsSaving(false);
+      setStage("universal");
+      setQuestionStepIndex(0);
+      return;
+    }
+    if (stage === "universal") {
+      if (isQuestionLast) {
+        goToNextAfterUniversal();
+      } else {
+        setQuestionStepIndex((i) => i + 1);
       }
-    };
-
-    const renderQuestionStep = () => {
-      if (!currentStep) {
-        return (
-          <div className="space-y-4">
-            <p className="text-sm text-slate-500">
-              Nenhuma pergunta disponível para os frameworks selecionados.
-            </p>
-            <button
-              type="button"
-              onClick={() => setStage("criteria")}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700"
-            >
-              Ir para critérios finais
-            </button>
-          </div>
-        );
+      return;
+    }
+    if (stage === "exclusive") {
+      if (isQuestionLast) {
+        goToNextAfterExclusive();
+      } else {
+        setQuestionStepIndex((i) => i + 1);
       }
+      return;
+    }
+    void handleSaveUnified();
+  };
 
-      const stepProps = {
-        questionIds: currentStep.questionIds,
-        answers,
-        onChange: (partial: CriteriaOnboardingAnswers) =>
-          setAnswers((prev) => mergeAnswers(prev, partial)),
-        questionsById: questionsById as Record<string, QuestionDefinition>,
-      };
-
-      switch (currentStep.bloco) {
-        case "contexto":
-          return <StepContexto {...stepProps} />;
-        case "qualificacao":
-          return <StepQualificacao {...stepProps} />;
-        case "diagnostico":
-          return <StepDiagnostico {...stepProps} />;
-        case "postura":
-          return <StepPostura {...stepProps} />;
-        case "sucesso":
-          return <StepSucesso {...stepProps} />;
-        default:
-          return null;
-      }
-    };
-
-    if (!open) return null;
+  const renderQuestionStep = () => {
+    if (!currentStep) {
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-slate-500">
+            Nenhuma pergunta disponível nesta etapa.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (stage === "universal") goToNextAfterUniversal();
+              else goToNextAfterExclusive();
+            }}
+            className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700"
+          >
+            Continuar
+          </button>
+        </div>
+      );
+    }
 
     return (
-      <div
-        className="fixed inset-0 z-[160] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
-        style={{ pointerEvents: "auto" }}
-        onClick={onClose}
-      >
-        <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-6 pb-12 sm:items-center sm:py-10">
-          <div
-            className="my-auto flex h-[min(92dvh,calc(100dvh-2rem))] w-full max-w-[min(56rem,calc(100vw-2rem))] min-h-0 min-w-0 shrink flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-6 border-b border-slate-200">
-              <div className="flex min-w-0 items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="text-lg font-black text-slate-800 sm:text-2xl">
-                    Critérios de Avaliação
-                  </h2>
-                  <p className="mt-1 text-xs font-bold uppercase tracking-wide text-emerald-600 break-words">
-                    {titleLabel}
+      <StepMacrotema
+        questionIds={currentStep.questionIds}
+        answers={answers}
+        onChange={(partial) => setAnswers((prev) => mergeAnswers(prev, partial))}
+        questionsById={questionsById as Record<string, QuestionDefinition>}
+        description={
+          stage === "universal"
+            ? "Estas perguntas aplicam-se a qualquer método de vendas e personalizam a análise da IA."
+            : "Perguntas específicas do framework selecionado."
+        }
+      />
+    );
+  };
+
+  const primaryButtonLabel = useMemo(() => {
+    if (stage === "frameworks") return "Continuar";
+    if (stage === "universal") {
+      return isQuestionLast ? "Ir para perguntas do framework" : "Próximo";
+    }
+    if (stage === "exclusive") {
+      if (isQuestionLast) {
+        return skipCriteriaStage ? (isSaving ? "Salvando..." : "Concluir") : "Ir para critérios finais";
+      }
+      return "Próximo";
+    }
+    return isSaving ? "Salvando..." : "Salvar critérios";
+  }, [stage, isQuestionLast, skipCriteriaStage, isSaving]);
+
+  const backButtonLabel = useMemo(() => {
+    if (stage === "frameworks") return "Cancelar";
+    if (stage === "universal" && isQuestionFirst) {
+      return skipFrameworkStage ? "Voltar" : "Voltar";
+    }
+    return "Anterior";
+  }, [stage, isQuestionFirst, skipFrameworkStage]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-[160] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
+      style={{ pointerEvents: "auto" }}
+      onClick={onClose}
+    >
+      <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-6 pb-12 sm:items-center sm:py-10">
+        <div
+          className="my-auto flex h-[min(92dvh,calc(100dvh-2rem))] w-full max-w-[min(56rem,calc(100vw-2rem))] min-h-0 min-w-0 shrink flex-col overflow-hidden rounded-3xl bg-white shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="p-6 border-b border-slate-200">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-lg font-black text-slate-800 sm:text-2xl">
+                  Critérios de Avaliação
+                </h2>
+                <p className="mt-1 text-xs font-bold uppercase tracking-wide text-emerald-600 break-words">
+                  {titleLabel}
+                </p>
+                {stageSubtitle ? (
+                  <p className="text-xs font-bold uppercase tracking-wide text-slate-500 mt-1">
+                    {stageSubtitle}
                   </p>
-                  <p className="text-sm text-slate-500 mt-1">
-                    Etapa {visualStepIndex} de {totalFlowSteps}
+                ) : null}
+                <p className="text-sm text-slate-500 mt-1">
+                  Etapa {visualStepIndex} de {totalFlowSteps}
+                </p>
+                {suggestedFromDb && stage === "criteria" && (
+                  <p className="text-xs text-emerald-700 mt-1">
+                    Critérios existentes carregados como sugestão.
                   </p>
-                  {suggestedFromDb && stage === "criteria" && (
-                    <p className="text-xs text-emerald-700 mt-1">
-                      Critérios existentes carregados como sugestão.
-                    </p>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="p-2 text-slate-400 hover:text-slate-600 transition-colors"
-                  aria-label="Fechar"
-                >
-                  <svg
-                    className="w-6 h-6"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M6 18L18 6M6 6l12 12"
-                    />
-                  </svg>
-                </button>
+                )}
               </div>
-              <div className="flex gap-2 mt-4">
-                {Array.from({ length: totalFlowSteps }).map((_, i) => (
-                  <div
-                    key={i}
-                    className={`h-1.5 flex-1 rounded-full transition-colors ${
-                      i + 1 <= visualStepIndex ? "bg-emerald-500" : "bg-slate-200"
-                    }`}
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 text-slate-400 hover:text-slate-600 transition-colors"
+                aria-label="Fechar"
+              >
+                <svg
+                  className="w-6 h-6"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    d="M6 18L18 6M6 6l12 12"
                   />
-                ))}
+                </svg>
+              </button>
+            </div>
+            <div className="flex gap-2 mt-4">
+              {Array.from({ length: totalFlowSteps }).map((_, i) => (
+                <div
+                  key={i}
+                  className={`h-1.5 flex-1 rounded-full transition-colors ${
+                    i + 1 <= visualStepIndex ? "bg-emerald-500" : "bg-slate-200"
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-6">
+            {loading ? (
+              <div className="h-full flex flex-col items-center justify-center gap-4">
+                <div className="w-10 h-10 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                <p className="text-sm text-slate-600">
+                  Carregando questionário e critérios...
+                </p>
               </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-6">
-              {loading ? (
-                <div className="h-full flex flex-col items-center justify-center gap-4">
-                  <div className="w-10 h-10 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  <p className="text-sm text-slate-600">
-                    Carregando questionário e critérios...
-                  </p>
-                </div>
-              ) : stage === "frameworks" ? (
-                <div className="space-y-5">
-                  <p className="text-sm text-slate-500 leading-relaxed">
-                    Selecione um ou mais frameworks. As perguntas abaixo e os
-                    critérios finais serão salvos juntos no mesmo fluxo.
-                  </p>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {frameworks.map((fw) => {
-                      const selected = selectedFrameworkIds.includes(fw.id);
-                      return (
-                        <button
-                          key={fw.id}
-                          type="button"
-                          onClick={() => handleToggleFramework(fw.id)}
-                          className={`text-left rounded-2xl border-2 p-4 transition-all ${
-                            selected
-                              ? "border-emerald-500 bg-emerald-50"
-                              : "border-slate-200 hover:border-emerald-300"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-sm font-bold text-slate-800">
-                              {fw.name}
-                            </h3>
-                            {selected ? (
-                              <span className="text-emerald-600 text-xs font-black">
-                                Selecionado
-                              </span>
-                            ) : null}
-                          </div>
-                          {fw.description ? (
-                            <p className="mt-1 text-xs text-slate-500">
-                              {fw.description}
-                            </p>
+            ) : stage === "frameworks" ? (
+              <div className="space-y-5">
+                <p className="text-sm text-slate-500 leading-relaxed">
+                  Selecione um ou mais frameworks. Depois você responderá às 14
+                  perguntas universais e, em seguida, às perguntas específicas do
+                  framework escolhido.
+                </p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {frameworks.map((fw) => {
+                    const selected = selectedFrameworkIds.includes(fw.id);
+                    return (
+                      <button
+                        key={fw.id}
+                        type="button"
+                        onClick={() => handleToggleFramework(fw.id)}
+                        className={`text-left rounded-2xl border-2 p-4 transition-all ${
+                          selected
+                            ? "border-emerald-500 bg-emerald-50"
+                            : "border-slate-200 hover:border-emerald-300"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-sm font-bold text-slate-800">{fw.name}</h3>
+                          {selected ? (
+                            <span className="text-emerald-600 text-xs font-black">
+                              Selecionado
+                            </span>
                           ) : null}
-                        </button>
-                      );
-                    })}
-                  </div>
+                        </div>
+                        {fw.description ? (
+                          <p className="mt-1 text-xs text-slate-500">{fw.description}</p>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
-              ) : stage === "questions" ? (
-                <div className="space-y-4">
-                  <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
-                    {STEP_TITLES[currentStep?.bloco ?? "contexto"]}
-                  </p>
-                  {renderQuestionStep()}
+              </div>
+            ) : stage === "universal" || stage === "exclusive" ? (
+              <div className="space-y-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">
+                  {currentStep?.title ?? "Pergunta"}
+                </p>
+                {renderQuestionStep()}
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <p className="text-sm text-slate-500">
+                  Defina os critérios dos pilares do Heatmap. Este conteúdo será
+                  salvo junto das respostas do questionário.
+                </p>
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    Estrutura
+                  </label>
+                  <textarea
+                    value={formData.estrutura}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, estrutura: e.target.value }))
+                    }
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                  />
                 </div>
-              ) : (
-                <div className="space-y-6">
-                  <p className="text-sm text-slate-500">
-                    Defina os critérios dos pilares do Heatmap. Este conteúdo
-                    será salvo junto das respostas do questionário.
-                  </p>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
-                      Estrutura
-                    </label>
-                    <textarea
-                      value={formData.estrutura}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          estrutura: e.target.value,
-                        }))
-                      }
-                      className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
-                      SPICED / Framework
-                    </label>
-                    <textarea
-                      value={formData.spiced}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          spiced: e.target.value,
-                        }))
-                      }
-                      className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
-                      Solução
-                    </label>
-                    <textarea
-                      value={formData.solucao}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          solucao: e.target.value,
-                        }))
-                      }
-                      className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
-                      Objeções
-                    </label>
-                    <textarea
-                      value={formData.objeções}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          objeções: e.target.value,
-                        }))
-                      }
-                      className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
-                      Rapport
-                    </label>
-                    <textarea
-                      value={formData.rapport}
-                      onChange={(e) =>
-                        setFormData((prev) => ({
-                          ...prev,
-                          rapport: e.target.value,
-                        }))
-                      }
-                      className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
-                    />
-                  </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    SPICED / Framework
+                  </label>
+                  <textarea
+                    value={formData.spiced}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, spiced: e.target.value }))
+                    }
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    Solução
+                  </label>
+                  <textarea
+                    value={formData.solucao}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, solucao: e.target.value }))
+                    }
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    Objeções
+                  </label>
+                  <textarea
+                    value={formData.objeções}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, objeções: e.target.value }))
+                    }
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-xs font-black text-slate-700 uppercase tracking-wider">
+                    Rapport
+                  </label>
+                  <textarea
+                    value={formData.rapport}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, rapport: e.target.value }))
+                    }
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                  />
+                </div>
 
-                  {(showPromptPreview || generatedPrompt) && (
-                    <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
-                      <div className="flex items-center justify-between gap-2 mb-2">
-                        <p className="text-xs font-black uppercase tracking-wider text-slate-700">
-                          Prompt gerado
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowPromptPreview((prev) => !prev)
-                          }
-                          className="text-xs text-slate-500 hover:text-slate-700"
-                        >
-                          {showPromptPreview ? "Ocultar" : "Mostrar"}
-                        </button>
-                      </div>
-                      {showPromptPreview && (
-                        <textarea
-                          value={generatedPrompt ?? ""}
-                          onChange={(e) => setGeneratedPrompt(e.target.value)}
-                          className="w-full p-3 border border-slate-200 rounded-lg min-h-[160px] text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
-                        />
-                      )}
+                {(showPromptPreview || generatedPrompt) && (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <p className="text-xs font-black uppercase tracking-wider text-slate-700">
+                        Prompt gerado
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowPromptPreview((prev) => !prev)}
+                        className="text-xs text-slate-500 hover:text-slate-700"
+                      >
+                        {showPromptPreview ? "Ocultar" : "Mostrar"}
+                      </button>
                     </div>
-                  )}
-                </div>
-              )}
+                    {showPromptPreview && (
+                      <textarea
+                        value={generatedPrompt ?? ""}
+                        onChange={(e) => setGeneratedPrompt(e.target.value)}
+                        className="w-full p-3 border border-slate-200 rounded-lg min-h-[160px] text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-              {saveError ? (
-                <div className="mt-5 p-3 rounded-xl border border-red-200 bg-red-50 text-sm text-red-700">
-                  {saveError}
-                </div>
-              ) : null}
-            </div>
+            {saveError ? (
+              <div className="mt-5 p-3 rounded-xl border border-red-200 bg-red-50 text-sm text-red-700">
+                {saveError}
+              </div>
+            ) : null}
+          </div>
 
-            <div className="p-6 border-t border-slate-200 flex flex-wrap gap-3">
+          <div className="p-6 border-t border-slate-200 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleBack}
+              className="px-6 py-3 border border-slate-300 text-slate-700 font-bold rounded-xl hover:bg-slate-50 transition-colors"
+            >
+              {backButtonLabel}
+            </button>
+
+            <div className="flex-1" />
+
+            {allowSkip && onSkip && (
               <button
                 type="button"
-                onClick={() => {
-                  if (loading) return;
-                  if (stage === "frameworks") {
-                    onClose();
-                    return;
-                  }
-                  if (stage === "questions") {
-                    if (isQuestionFirst) {
-                      setStage("frameworks");
-                    } else {
-                      setQuestionStepIndex((i) => i - 1);
-                    }
-                    return;
-                  }
-                  if (stage === "criteria") {
-                    if (steps.length > 0) {
-                      setStage("questions");
-                      setQuestionStepIndex(steps.length - 1);
-                    } else {
-                      setStage("frameworks");
-                    }
-                  }
-                }}
-                className="px-6 py-3 border border-slate-300 text-slate-700 font-bold rounded-xl hover:bg-slate-50 transition-colors"
+                onClick={onSkip}
+                className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
               >
-                {stage === "frameworks"
-                  ? "Cancelar"
-                  : stage === "questions" && isQuestionFirst
-                    ? "Voltar"
-                    : "Anterior"}
+                Pular
               </button>
+            )}
 
-              <div className="flex-1" />
-
-              {allowSkip && onSkip && (
-                <button
-                  type="button"
-                  onClick={onSkip}
-                  className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
-                >
-                  Pular
-                </button>
-              )}
-
-              {stage === "criteria" && (
-                <button
-                  type="button"
-                  onClick={handleGeneratePrompt}
-                  disabled={isGeneratingPrompt || isSaving}
-                  className="px-6 py-3 border-2 border-emerald-500 text-emerald-600 font-bold rounded-xl hover:bg-emerald-50 transition-colors disabled:opacity-50"
-                >
-                  {isGeneratingPrompt ? "Gerando..." : "Gerar Prompt"}
-                </button>
-              )}
-
+            {stage === "criteria" && (
               <button
                 type="button"
-                onClick={() => {
-                  if (loading) return;
-                  if (stage === "frameworks") {
-                    if (selectedFrameworkIds.length === 0) {
-                      setSaveError("Selecione pelo menos um framework.");
-                      return;
-                    }
-                    setSaveError(null);
-                    setStage("questions");
-                    setQuestionStepIndex(0);
-                    return;
-                  }
-                  if (stage === "questions") {
-                    if (isQuestionLast) {
-                      setStage("criteria");
-                    } else {
-                      setQuestionStepIndex((i) => i + 1);
-                    }
-                    return;
-                  }
-                  void handleSaveUnified();
-                }}
-                disabled={isSaving || isGeneratingPrompt}
-                className="px-6 py-3 bg-emerald-500 text-white font-black rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20 transition-all active:scale-[0.98] disabled:opacity-50"
+                onClick={handleGeneratePrompt}
+                disabled={isGeneratingPrompt || isSaving}
+                className="px-6 py-3 border-2 border-emerald-500 text-emerald-600 font-bold rounded-xl hover:bg-emerald-50 transition-colors disabled:opacity-50"
               >
-                {stage === "frameworks"
-                  ? "Continuar"
-                  : stage === "questions"
-                    ? isQuestionLast
-                      ? "Ir para critérios finais"
-                      : "Próximo"
-                    : isSaving
-                      ? "Salvando..."
-                      : "Salvar critérios"}
+                {isGeneratingPrompt ? "Gerando..." : "Gerar Prompt"}
               </button>
-            </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handlePrimaryAction}
+              disabled={isSaving || isGeneratingPrompt}
+              className="px-6 py-3 bg-emerald-500 text-white font-black rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20 transition-all active:scale-[0.98] disabled:opacity-50"
+            >
+              {primaryButtonLabel}
+            </button>
           </div>
         </div>
       </div>
-    );
-  };
+    </div>
+  );
+};

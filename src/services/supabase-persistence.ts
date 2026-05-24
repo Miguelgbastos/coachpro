@@ -1048,6 +1048,30 @@ export const supabasePersistence = {
   // ==================== CRITERIA ====================
 
   /**
+   * Salva apenas a seleção de frameworks (antes do questionário no onboarding).
+   */
+  async saveFrameworkSelections(
+    userId: string,
+    instanceId: string | null | undefined,
+    frameworkIds: string[],
+  ): Promise<void> {
+    if (!supabase) return;
+    const inst = normalizeCriteriaInstanceId(instanceId);
+    const unique = [...new Set(frameworkIds.filter((id) => typeof id === 'string' && id.trim()))];
+    await supabase.from('customer_framework_selections').delete().eq('workspace_id', userId).eq('instance_id', inst);
+    const now = new Date().toISOString();
+    for (const fid of unique) {
+      await supabase.from('customer_framework_selections').insert({
+        workspace_id: userId,
+        instance_id: inst,
+        framework_id: fid,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+  },
+
+  /**
    * Salva respostas do onboarding em `customer_question_answers` + `customer_framework_selections`.
    * `instanceId` vazio/null = critério global (`instance_id` '' na BD).
    */

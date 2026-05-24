@@ -71,6 +71,39 @@ export const mergeQuestionsFromFrameworks = (
   return out;
 };
 
+/** Perguntas universais (macrotemas shared) — iguais em todos os frameworks. */
+export const getSharedQuestionsFromFrameworks = (
+  frameworks: FrameworkRow[],
+  mode: "quick" | "full",
+): QuestionDefinition[] => {
+  if (frameworks.length === 0) return [];
+  const first = frameworks[0];
+  return mode === "quick"
+    ? first.perguntas_base_rapida
+    : first.perguntas_base_completo;
+};
+
+/** Perguntas exclusivas dos frameworks selecionados (dedupe por id). */
+export const getExclusiveQuestionsFromFrameworks = (
+  frameworks: FrameworkRow[],
+  mode: "quick" | "full",
+): QuestionDefinition[] => {
+  const seen = new Set<string>();
+  const out: QuestionDefinition[] = [];
+  for (const fw of frameworks) {
+    const list =
+      mode === "quick"
+        ? fw.perguntas_exclusivas_rapido
+        : fw.perguntas_exclusivas_completo;
+    for (const q of list) {
+      if (seen.has(q.id)) continue;
+      seen.add(q.id);
+      out.push(q);
+    }
+  }
+  return out;
+};
+
 type QuestionGroupRow = {
   id: string;
   scope: string;

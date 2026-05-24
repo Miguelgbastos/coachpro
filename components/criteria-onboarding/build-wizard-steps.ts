@@ -26,3 +26,19 @@ export const groupQuestionsByBloco = (
 
 export const questionsToById = (questions: QuestionDefinition[]): Record<string, QuestionDefinition> =>
   Object.fromEntries(questions.map((q) => [q.id, q]));
+
+export type MacrotemaStep = {
+  answerKey: string;
+  title: string;
+  questionIds: string[];
+};
+
+/** Uma pergunta por etapa (fluxo v2: 14 universais + exclusivas do framework). */
+export const groupQuestionsOnePerStep = (
+  questions: QuestionDefinition[],
+): MacrotemaStep[] =>
+  questions.map((q) => ({
+    answerKey: q.answerKey,
+    title: q.label,
+    questionIds: [q.id],
+  }));
