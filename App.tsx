@@ -2284,7 +2284,7 @@ const App: React.FC = () => {
     );
     if (user?.id) {
       const persist = () =>
-        supabasePersistence.saveHeatmap(user.id, sessionId, heatmap).catch((err) =>
+        supabasePersistence.saveHeatmap(user.id, sessionId, heatmap, session ?? targetSession).catch((err) =>
           console.error("Erro ao salvar heatmap no Supabase:", err),
         );
       if (session) {
@@ -2325,7 +2325,7 @@ const App: React.FC = () => {
     if (user?.id) {
       const payload = { id: analysis.id, timestamp: analysis.timestamp, promptUsed: analysis.promptUsed, result: analysis.result };
       const persist = () =>
-        supabasePersistence.saveAnalysis(user.id, sessionId, payload).catch((err) =>
+        supabasePersistence.saveAnalysis(user.id, sessionId, payload, session ?? targetSession).catch((err) =>
           console.error("Erro ao salvar análise no Supabase:", err),
         );
       if (session) {

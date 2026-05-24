@@ -23,6 +23,9 @@ export interface DashboardProps {
     sourceName: string;
     totalSessions: number;
     totalAnalyses: number;
+    /** Contagens exibidas (inclui usage_events quando BD de métricas está vazio) */
+    displayHeatmapCount: number;
+    displayAnalysisCount: number;
     averageScore: number;
     heatmaps: HeatmapAnalysis[];
     averageHeatmap: {

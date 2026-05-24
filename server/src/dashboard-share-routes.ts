@@ -9,6 +9,10 @@ import {
   searchConversationsForUser,
   getEmbedDashboardDataByTokenWithUserMatch,
 } from "./dashboard-share-service.js";
+import {
+  persistHeatmapForUser,
+  persistAnalysisForUser,
+} from "./conversation-metrics-service.js";
 
 const router = Router();
 
@@ -121,6 +125,70 @@ router.get(
       if (!q) return res.status(200).json({ results: [] });
       const results = await searchConversationsForUser(userId, q, 50);
       return res.status(200).json({ results });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(500).json({ error: message });
+    }
+  },
+);
+
+/**
+ * POST /api/conversations/metrics/heatmap
+ */
+router.post(
+  "/conversations/metrics/heatmap",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) return res.status(401).json({ error: "Não autenticado" });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const heatmap = req.body?.heatmap;
+      if (!sessionId || !heatmap || typeof heatmap !== "object") {
+        return res.status(400).json({ error: "sessionId e heatmap são obrigatórios" });
+      }
+      const result = await persistHeatmapForUser({
+        userId,
+        sessionId,
+        heatmap: heatmap as Record<string, unknown>,
+        session: req.body?.session,
+      });
+      if (!result.ok) {
+        return res.status(500).json({ error: result.error || "Falha ao gravar heatmap" });
+      }
+      return res.status(200).json({ ok: true, conversationId: result.conversationId });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(500).json({ error: message });
+    }
+  },
+);
+
+/**
+ * POST /api/conversations/metrics/analysis
+ */
+router.post(
+  "/conversations/metrics/analysis",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) return res.status(401).json({ error: "Não autenticado" });
+      const sessionId = String(req.body?.sessionId || "").trim();
+      const analysis = req.body?.analysis;
+      if (!sessionId || !analysis || typeof analysis !== "object") {
+        return res.status(400).json({ error: "sessionId e analysis são obrigatórios" });
+      }
+      const result = await persistAnalysisForUser({
+        userId,
+        sessionId,
+        analysis: analysis as Record<string, unknown>,
+        session: req.body?.session,
+      });
+      if (!result.ok) {
+        return res.status(500).json({ error: result.error || "Falha ao gravar análise" });
+      }
+      return res.status(200).json({ ok: true, conversationId: result.conversationId });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       return res.status(500).json({ error: message });

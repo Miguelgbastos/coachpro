@@ -1,4 +1,8 @@
 import { supabaseAdmin } from "./supabase-admin.js";
+import {
+  loadUsageMetricsForUser,
+  type UsageBySource,
+} from "./conversation-metrics-service.js";
 
 const KOMMO_SYNC_COMPLETE_JID = "kommo:__sync_complete__";
 const PAGE_SIZE = 1000;
@@ -7,7 +11,9 @@ export type DashboardSummary = {
   totalSessions: number;
   totalAnalyses: number;
   totalHeatmaps: number;
+  analysesUsedThisMonth: number;
   sessionsBySource: Record<string, number>;
+  usageBySource: Record<string, UsageBySource>;
 };
 
 export type DashboardDataPayload = {
@@ -351,9 +357,10 @@ export async function buildDashboardDataForUser(
 ): Promise<DashboardDataPayload> {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
 
-  const [totalSessions, kommoSessionCount] = await Promise.all([
+  const [totalSessions, kommoSessionCount, usageMetrics] = await Promise.all([
     countConversationsForUser(userId),
     countConversationsForUser(userId, "kommo"),
+    loadUsageMetricsForUser(userId),
   ]);
 
   let heatmaps: HeatmapRow[] = [];
@@ -536,6 +543,17 @@ export async function buildDashboardDataForUser(
     });
   }
 
+  const persistedAnalyses = analyses.length;
+  const persistedHeatmaps = heatmaps.length;
+  const totalAnalyses = Math.max(
+    persistedAnalyses,
+    usageMetrics.totalAnalyses,
+  );
+  const totalHeatmaps = Math.max(
+    persistedHeatmaps,
+    usageMetrics.totalHeatmaps,
+  );
+
   return {
     userId,
     sessions,
@@ -543,9 +561,11 @@ export async function buildDashboardDataForUser(
     hasKommoWebhook,
     summary: {
       totalSessions,
-      totalAnalyses: analyses.length,
-      totalHeatmaps: heatmaps.length,
+      totalAnalyses,
+      totalHeatmaps,
+      analysesUsedThisMonth: usageMetrics.analysesUsedThisMonth,
       sessionsBySource,
+      usageBySource: usageMetrics.bySource,
     },
   };
 }

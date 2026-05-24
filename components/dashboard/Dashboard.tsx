@@ -242,6 +242,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           sourceName: conn.name || `Fonte ${conn.id.slice(-6)}`,
           totalSessions: 0,
           totalAnalyses: 0,
+          displayHeatmapCount: 0,
+          displayAnalysisCount: 0,
           averageScore: 0,
           heatmaps: [],
           averageHeatmap: {
@@ -263,6 +265,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
         sourceName: "Kommo CRM",
         totalSessions: 0,
         totalAnalyses: 0,
+        displayHeatmapCount: 0,
+        displayAnalysisCount: 0,
         averageScore: 0,
         heatmaps: [],
         averageHeatmap: {
@@ -320,6 +324,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
           sourceName,
           totalSessions: 0,
           totalAnalyses: 0,
+          displayHeatmapCount: 0,
+          displayAnalysisCount: 0,
           averageScore: 0,
           heatmaps: [],
           averageHeatmap: {
@@ -433,6 +439,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
         if (countA > 0) stats.avgAutoridade = sumA / countA;
         if (countP > 0) stats.avgProbabilidadeFechamento = sumP / countP;
       }
+
+      const usage = dashboardSummary?.usageBySource?.[sourceId];
+      stats.displayHeatmapCount = Math.max(
+        stats.heatmaps.length,
+        usage?.heatmaps ?? 0,
+      );
+      stats.displayAnalysisCount = Math.max(
+        stats.totalAnalyses,
+        usage?.totalAnalyses ?? 0,
+      );
 
       finalStats.push(stats);
     });
@@ -956,12 +972,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             className="w-1 h-1 rounded-full bg-slate-300"
                             aria-hidden
                           />
-                          <span>{source.heatmaps.length} heatmaps</span>
+                          <span>{source.displayHeatmapCount} heatmaps</span>
                           <span
                             className="w-1 h-1 rounded-full bg-slate-300"
                             aria-hidden
                           />
-                          <span>{source.totalAnalyses} análises completas</span>
+                          <span>{source.displayAnalysisCount} análises completas</span>
                         </div>
                       </div>
                     );

@@ -863,26 +863,70 @@ export const supabasePersistence = {
     return data.id;
   },
 
-  async saveHeatmap(userId: string, sessionId: string, heatmap: HeatmapAnalysis): Promise<void> {
+  async saveHeatmap(userId: string, sessionId: string, heatmap: HeatmapAnalysis, session?: ChatSession): Promise<void> {
+    const { persistHeatmapViaApi } = await import('./conversation-metrics-api');
+    const sessionMeta = session
+      ? {
+          contactName: session.contactName,
+          lastMessage: session.lastMessage,
+          lastMessageTimestamp: session.lastMessageTimestamp,
+          profilePicture: session.profilePicture ?? null,
+          markedAsSale: session.markedAsSale,
+          customPrompt: session.customPrompt ?? null,
+        }
+      : undefined;
+    const ok = await persistHeatmapViaApi({
+      sessionId,
+      heatmap: heatmap as unknown as Record<string, unknown>,
+      session: sessionMeta,
+    });
+    if (ok) return;
+
     if (!supabase) return;
     const conversationId = await this.getConversationId(userId, sessionId);
-    if (!conversationId) return;
-    await supabase.from('conversation_heatmaps').insert({
+    if (!conversationId) {
+      console.warn('[supabase-persistence] saveHeatmap: conversa não encontrada', sessionId);
+      return;
+    }
+    const { error } = await supabase.from('conversation_heatmaps').insert({
       conversation_id: conversationId,
       user_id: userId,
       payload: heatmap as unknown as Record<string, unknown>,
     });
+    if (error) console.warn('[supabase-persistence] saveHeatmap:', error.message);
   },
 
-  async saveAnalysis(userId: string, sessionId: string, entry: AnalysisEntryPayload): Promise<void> {
+  async saveAnalysis(userId: string, sessionId: string, entry: AnalysisEntryPayload, session?: ChatSession): Promise<void> {
+    const { persistAnalysisViaApi } = await import('./conversation-metrics-api');
+    const sessionMeta = session
+      ? {
+          contactName: session.contactName,
+          lastMessage: session.lastMessage,
+          lastMessageTimestamp: session.lastMessageTimestamp,
+          profilePicture: session.profilePicture ?? null,
+          markedAsSale: session.markedAsSale,
+          customPrompt: session.customPrompt ?? null,
+        }
+      : undefined;
+    const ok = await persistAnalysisViaApi({
+      sessionId,
+      analysis: entry as unknown as Record<string, unknown>,
+      session: sessionMeta,
+    });
+    if (ok) return;
+
     if (!supabase) return;
     const conversationId = await this.getConversationId(userId, sessionId);
-    if (!conversationId) return;
-    await supabase.from('conversation_analyses').insert({
+    if (!conversationId) {
+      console.warn('[supabase-persistence] saveAnalysis: conversa não encontrada', sessionId);
+      return;
+    }
+    const { error } = await supabase.from('conversation_analyses').insert({
       conversation_id: conversationId,
       user_id: userId,
       payload: entry as unknown as Record<string, unknown>,
     });
+    if (error) console.warn('[supabase-persistence] saveAnalysis:', error.message);
   },
 
   // ==================== CHAT COM O COACH ====================

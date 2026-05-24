@@ -22,11 +22,20 @@ async function getAuthToken(): Promise<string> {
 /**
  * Gera insights do dashboard via backend (chave Gemini só no servidor).
  */
+export type UsageBySource = {
+  heatmaps: number;
+  classicAnalyses: number;
+  widgetAnalyses: number;
+  totalAnalyses: number;
+};
+
 export type DashboardSummary = {
   totalSessions: number;
   totalAnalyses: number;
   totalHeatmaps: number;
+  analysesUsedThisMonth: number;
   sessionsBySource: Record<string, number>;
+  usageBySource: Record<string, UsageBySource>;
 };
 
 export type DashboardDataPayload = {
