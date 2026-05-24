@@ -113,6 +113,33 @@ export const getExclusiveQuestionsFromFrameworks = (
   return out;
 };
 
+export type ExclusiveFrameworkQuestionGroup = {
+  frameworkId: string;
+  frameworkName: string;
+  questions: QuestionDefinition[];
+};
+
+/** Perguntas exclusivas agrupadas por framework (sem dedupe entre frameworks). */
+export const getExclusiveQuestionsGroupedByFramework = (
+  allFrameworks: FrameworkRow[],
+  selectedIds: string[],
+  mode: "quick" | "full",
+): ExclusiveFrameworkQuestionGroup[] => {
+  const byId = new Map(allFrameworks.map((fw) => [fw.id, fw]));
+  return selectedIds
+    .map((id) => byId.get(id))
+    .filter((fw): fw is FrameworkRow => !!fw)
+    .map((fw) => ({
+      frameworkId: fw.id,
+      frameworkName: fw.name,
+      questions:
+        mode === "quick"
+          ? fw.perguntas_exclusivas_rapido
+          : fw.perguntas_exclusivas_completo,
+    }))
+    .filter((group) => group.questions.length > 0);
+};
+
 type QuestionGroupRow = {
   id: string;
   scope: string;

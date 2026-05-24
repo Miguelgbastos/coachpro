@@ -42,3 +42,39 @@ export const groupQuestionsOnePerStep = (
     title: q.label,
     questionIds: [q.id],
   }));
+
+export type ExclusiveFrameworkStep = MacrotemaStep & {
+  frameworkId: string;
+  frameworkName: string;
+  stepInFramework: number;
+  totalInFramework: number;
+};
+
+/** Etapas exclusivas em sequência: todas do 1º framework, depois do 2º, etc. */
+export const flattenExclusiveStepsByFramework = (
+  groups: Array<{
+    frameworkId: string;
+    frameworkName: string;
+    questions: QuestionDefinition[];
+  }>,
+): ExclusiveFrameworkStep[] => {
+  const out: ExclusiveFrameworkStep[] = [];
+  for (const group of groups) {
+    const steps = groupQuestionsOnePerStep(group.questions);
+    const total = steps.length;
+    steps.forEach((step, index) => {
+      out.push({
+        ...step,
+        frameworkId: group.frameworkId,
+        frameworkName: group.frameworkName,
+        stepInFramework: index + 1,
+        totalInFramework: total,
+      });
+    });
+  }
+  return out;
+};
+
+export const collectQuestionsFromFrameworkGroups = (
+  groups: Array<{ questions: QuestionDefinition[] }>,
+): QuestionDefinition[] => groups.flatMap((group) => group.questions);
