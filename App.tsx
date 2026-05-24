@@ -40,6 +40,7 @@ import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCrite
 import { publishAnalysisToKommoNote, publishSaleCompletedToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
 import { resumeKommoLeadsSyncUntilDone } from "./src/services/kommo-sync-api";
+import { fetchConversationStats } from "./src/services/dashboard-api";
 import {
   isKommoWebhookRowActive,
   isKommoWebhookStatusActive,
@@ -603,6 +604,9 @@ const App: React.FC = () => {
   const profilePictureRetryMsRef = useRef<Map<string, number>>(new Map());
   /** Evita disparar importação Kommo mais de uma vez por sessão de browser. */
   const kommoLeadsSyncSessionRef = useRef(false);
+  const [totalSessionCount, setTotalSessionCount] = useState<number | undefined>(
+    undefined,
+  );
 
   /** Busca fotos de perfil em lote para sessões visíveis e recentes sem avatar. */
   const fillMissingProfilePictures = (
@@ -846,6 +850,21 @@ const App: React.FC = () => {
       window.clearInterval(interval);
     };
   }, [user?.id, hasLoadedFromStorage]);
+
+  useEffect(() => {
+    if (!user?.id) {
+      setTotalSessionCount(undefined);
+      return;
+    }
+    let cancelled = false;
+    void fetchConversationStats().then((stats) => {
+      if (cancelled || !stats) return;
+      setTotalSessionCount(stats.total);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, hasKommoWebhook, sessions.length]);
 
   // Kommo: retoma importação inicial de leads se ainda não concluída (não repete após complete).
   useEffect(() => {
@@ -3026,6 +3045,7 @@ const App: React.FC = () => {
       onBackFromCredits={() => setSettingsSubView("main")}
       onProfilePictureError={handleProfilePictureError}
       historyLoading={isHistoryLoading}
+      totalSessionCount={totalSessionCount}
     >
       {currentView === "kanban" ? (
         <KanbanBoard userId={user?.id ?? ""} />

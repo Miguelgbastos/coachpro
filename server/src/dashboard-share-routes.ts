@@ -5,6 +5,8 @@ import {
   getEmbedLink,
   revokeEmbedLink,
   getDashboardDataForUser,
+  getConversationStatsForUser,
+  searchConversationsForUser,
   getEmbedDashboardDataByTokenWithUserMatch,
 } from "./dashboard-share-service.js";
 
@@ -84,6 +86,46 @@ router.delete(
       res.status(500).json({ error: "Erro ao revogar link de incorporação" });
     }
   }
+);
+
+/**
+ * GET /api/conversations/stats
+ */
+router.get(
+  "/conversations/stats",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) return res.status(401).json({ error: "Não autenticado" });
+      const stats = await getConversationStatsForUser(userId);
+      return res.status(200).json(stats);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(500).json({ error: message });
+    }
+  },
+);
+
+/**
+ * GET /api/conversations/search?q=31911187
+ */
+router.get(
+  "/conversations/search",
+  requireAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.userId;
+      if (!userId) return res.status(401).json({ error: "Não autenticado" });
+      const q = String(req.query.q || "").trim();
+      if (!q) return res.status(200).json({ results: [] });
+      const results = await searchConversationsForUser(userId, q, 50);
+      return res.status(200).json({ results });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      return res.status(500).json({ error: message });
+    }
+  },
 );
 
 /**

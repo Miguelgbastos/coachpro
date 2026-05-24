@@ -349,197 +349,24 @@ const mergeSessionsLikeApp = (
   );
 };
 
-const KOMMO_SYNC_COMPLETE_JID = "kommo:__sync_complete__";
+import {
+  buildDashboardDataForUser,
+  getConversationStatsForUser,
+  searchConversationsForUser,
+  type DashboardDataPayload,
+  type DashboardSummary,
+} from "./dashboard-data-service.js";
 
-export type DashboardDataPayload = {
-  userId: string;
-  sessions: Array<Record<string, unknown>>;
-  connections: Array<Record<string, unknown>>;
-  hasKommoWebhook: boolean;
-};
+export type { DashboardDataPayload, DashboardSummary };
 
-/** Carrega todas as conversas + heatmaps/análises (mesma fonte do embed Kommo). */
+/** @deprecated use buildDashboardDataForUser — mantido para compatibilidade de imports. */
 export async function getDashboardDataForUser(
   userId: string,
 ): Promise<DashboardDataPayload> {
-  if (!supabaseAdmin) throw new Error("Supabase não configurado");
-
-  const conversations = (
-    await fetchAllRows<EmbedConversationRow>(
-    async (from, to) =>
-      await supabaseAdmin
-        .from("conversations")
-        .select(
-          "id, instance_id, contact_jid, contact_name, last_message, last_message_timestamp, profile_picture, marked_as_sale, custom_prompt",
-        )
-        .eq("user_id", userId)
-        .order("last_message_timestamp", { ascending: false })
-        .range(from, to),
-    )
-  ).filter((c) => c.contact_jid !== KOMMO_SYNC_COMPLETE_JID);
-
-  const convIds = conversations.map((c) => c.id);
-  const convIdSet = new Set(convIds);
-
-  let heatmaps: EmbedHeatmapRow[] = [];
-  let analyses: EmbedAnalysisRow[] = [];
-  try {
-    const [allHeatmaps, allAnalyses] = await Promise.all([
-      fetchAllRows<EmbedHeatmapRow>(
-        async (from, to) =>
-          await supabaseAdmin
-            .from("conversation_heatmaps")
-            .select("id, conversation_id, payload, created_at")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .range(from, to),
-      ),
-      fetchAllRows<EmbedAnalysisRow>(
-        async (from, to) =>
-          await supabaseAdmin
-            .from("conversation_analyses")
-            .select("id, conversation_id, payload, created_at")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false })
-            .range(from, to),
-      ),
-    ]);
-    heatmaps = allHeatmaps.filter((row) => convIdSet.has(row.conversation_id));
-    analyses = allAnalyses.filter((row) => convIdSet.has(row.conversation_id));
-  } catch (err) {
-    console.warn(
-      "[dashboard] Falha ao ler heatmaps/analyses; continuando com listas vazias.",
-    );
-  }
-
-  const heatmapsByConversation: Record<string, Array<Record<string, unknown>>> = {};
-  for (const h of heatmaps) {
-    if (!heatmapsByConversation[h.conversation_id]) {
-      heatmapsByConversation[h.conversation_id] = [];
-    }
-    heatmapsByConversation[h.conversation_id].push({
-      id: h.id,
-      timestamp: h.created_at
-        ? new Date(h.created_at).toLocaleString("pt-BR")
-        : "",
-      analysis: h.payload || {},
-      created_at: h.created_at || "",
-    });
-  }
-  for (const conversationId of Object.keys(heatmapsByConversation)) {
-    heatmapsByConversation[conversationId].sort((a, b) =>
-      String((b.created_at as string) || "").localeCompare(
-        String((a.created_at as string) || ""),
-      ),
-    );
-    heatmapsByConversation[conversationId] = heatmapsByConversation[
-      conversationId
-    ]
-      .slice(0, 20)
-      .map(({ created_at, ...rest }) => rest);
-  }
-
-  const analysesByConversation: Record<string, Array<Record<string, unknown>>> = {};
-  for (const a of analyses) {
-    if (!analysesByConversation[a.conversation_id]) {
-      analysesByConversation[a.conversation_id] = [];
-    }
-    const payload = (a.payload || {}) as Record<string, unknown>;
-    const fallbackTimestamp = a.created_at
-      ? new Date(a.created_at).toLocaleString("pt-BR")
-      : "";
-    analysesByConversation[a.conversation_id].push({
-      id: String(payload.id || a.id),
-      timestamp: String(payload.timestamp || fallbackTimestamp),
-      promptUsed: String(payload.promptUsed || ""),
-      result:
-        (payload.result as Record<string, unknown> | undefined) || {
-          score: 0,
-          strengths: [],
-          improvements: [],
-          coachingTips: "",
-        },
-      created_at: a.created_at || "",
-    });
-  }
-  for (const conversationId of Object.keys(analysesByConversation)) {
-    analysesByConversation[conversationId].sort((a, b) =>
-      String((b.created_at as string) || "").localeCompare(
-        String((a.created_at as string) || ""),
-      ),
-    );
-    analysesByConversation[conversationId] = analysesByConversation[
-      conversationId
-    ]
-      .slice(0, 50)
-      .map(({ created_at, ...rest }) => rest);
-  }
-
-  const rawSessions: EmbedSessionPayload[] = conversations.map((conv) => {
-    const timestampMs = Number(conv.last_message_timestamp || 0) || 0;
-    return {
-      id: `${conv.instance_id}-${conv.contact_jid}`,
-      contactName: conv.contact_name || "",
-      lastMessage: conv.last_message || "",
-      timestamp: timestampMs ? toPtTime(timestampMs) : "",
-      lastMessageTimestamp: timestampMs,
-      messages: [],
-      analysisHistory: analysesByConversation[conv.id] || [],
-      heatmapHistory: heatmapsByConversation[conv.id] || [],
-      contactJid: conv.contact_jid || "",
-      profilePicture: conv.profile_picture || undefined,
-      markedAsSale: Boolean(conv.marked_as_sale),
-      customPrompt: conv.custom_prompt || undefined,
-    };
-  });
-  const sessions = mergeSessionsLikeApp(rawSessions);
-
-  let instances: EmbedInstanceRow[] = [];
-  try {
-    const { data: instanceData } = await supabaseAdmin
-      .from("instances")
-      .select("instance_id, name, status, connected_at, phone_number")
-      .eq("user_id", userId);
-    instances = (instanceData || []) as EmbedInstanceRow[];
-  } catch (err) {
-    console.warn(
-      "[dashboard-embed] Falha ao ler instances; continuando com lista vazia.",
-    );
-  }
-  const connections = instances.map((instance) => ({
-    id: String(instance.instance_id || ""),
-    name: String(instance.name || instance.instance_id || "Instância"),
-    status: normalizeConnectionStatus(instance.status),
-    connectedAt: instance.connected_at || undefined,
-    phoneNumber: instance.phone_number || undefined,
-  }));
-
-  let hasKommoWebhook = false;
-  try {
-    const { data: webhookRows } = await supabaseAdmin
-      .from("webhooks_kommo")
-      .select("status, webhook_url")
-      .eq("user_id", userId)
-      .limit(5);
-    const list = Array.isArray(webhookRows) ? webhookRows : [];
-    hasKommoWebhook = list.some(
-      (row) =>
-        String(row?.webhook_url || "").trim().length > 0 &&
-        String(row?.status || "").trim().toLowerCase() === "active",
-    );
-  } catch (err) {
-    console.warn(
-      "[dashboard-embed] Falha ao ler webhooks_kommo; assumindo webhook inativo.",
-    );
-  }
-
-  return {
-    userId,
-    sessions,
-    connections,
-    hasKommoWebhook,
-  };
+  return buildDashboardDataForUser(userId);
 }
+
+export { getConversationStatsForUser, searchConversationsForUser };
 
 export async function getEmbedDashboardDataByToken(token: string): Promise<DashboardDataPayload> {
   return getEmbedDashboardDataByTokenWithUserMatch(token, {});

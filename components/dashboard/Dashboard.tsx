@@ -1,5 +1,5 @@
 import { DashboardProps, SourceStats } from "./types";
-import { fetchDashboardData, fetchDashboardInsights } from "@/src/services/dashboard-api";
+import { fetchDashboardData, fetchDashboardInsights, type DashboardSummary } from "@/src/services/dashboard-api";
 import type {
   DashboardInsightsResult,
   DashboardDataForInsights,
@@ -134,6 +134,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   >({});
   const [frameworksMapVersion, setFrameworksMapVersion] = useState(0);
   const [metricSessions, setMetricSessions] = useState<typeof sessions>(sessions);
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
   const [loadingMetricSessions, setLoadingMetricSessions] = useState(true);
 
   useEffect(() => {
@@ -149,8 +150,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setLoadingMetricSessions(true);
     void fetchDashboardData()
       .then((data) => {
-        if (cancelled || !data?.sessions) return;
-        setMetricSessions(data.sessions);
+        if (cancelled || !data) return;
+        if (data.sessions) setMetricSessions(data.sessions);
+        if (data.summary) setDashboardSummary(data.summary);
       })
       .finally(() => {
         if (!cancelled) setLoadingMetricSessions(false);
@@ -332,7 +334,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
       }
 
       const stats = statsMap.get(sourceId)!;
-      stats.totalSessions++;
 
       // Coletar heatmaps
       if (session.heatmapHistory && session.heatmapHistory.length > 0) {
@@ -350,6 +351,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
     // Calcular médias
     const finalStats: SourceStats[] = [];
     statsMap.forEach((stats, sourceId) => {
+      if (dashboardSummary?.sessionsBySource?.[sourceId] != null) {
+        stats.totalSessions = dashboardSummary.sessionsBySource[sourceId];
+      }
+
       // Calcular média de score das análises clássicas
       let totalScore = 0;
       let scoreCount = 0;
@@ -435,7 +440,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return finalStats.sort(
       (a, b) => b.averageHeatmap.nota_final - a.averageHeatmap.nota_final,
     );
-  }, [metricSessions, connections, hasKommoWebhook]);
+  }, [metricSessions, connections, hasKommoWebhook, dashboardSummary]);
 
   const instanceIdsForFrameworks = useMemo(() => {
     const ids = new Set<string>();
@@ -733,7 +738,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   Total de Sessões
                 </p>
                 <h2 className="text-4xl font-bold text-slate-900">
-                  {metricSessions.length}
+                  {dashboardSummary?.totalSessions ?? metricSessions.length}
                 </h2>
               </div>
               <div

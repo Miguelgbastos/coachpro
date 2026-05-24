@@ -1,7 +1,13 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import type { ChatSession } from "@/types";
 import { getDisplayContactName } from "@/src/utils/contact-display";
 import { formatDisplayName } from "@/src/utils/name-format";
+import {
+  extractKommoLeadId,
+  kommoLeadAvatarLabel,
+  sessionMatchesLeadSearch,
+} from "@/src/utils/kommo-lead-id";
+import { searchConversations } from "@/src/services/dashboard-api";
 
 type LeadListPanelProps = {
   sessions: ChatSession[];
@@ -10,6 +16,7 @@ type LeadListPanelProps = {
   userName: string;
   historyLoading?: boolean;
   onProfilePictureError?: (sessionId: string) => void;
+  totalSessionCount?: number;
 };
 
 const MAX_DISPLAYED = 100;
@@ -20,10 +27,34 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
   onSelectSession,
   userName,
   historyLoading = false,
-  onProfilePictureError,
+  totalSessionCount,
 }) => {
   const [searchFilter, setSearchFilter] = useState("");
+  const [remoteResults, setRemoteResults] = useState<ChatSession[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
   const displayUserName = formatDisplayName(userName) || "Usuário";
+
+  useEffect(() => {
+    const term = searchFilter.trim();
+    if (term.length < 2) {
+      setRemoteResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      void searchConversations(term).then((rows) => {
+        if (cancelled) return;
+        setRemoteResults(rows);
+        setSearchLoading(false);
+      });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchFilter]);
 
   const { filteredSessions, totalSessions } = useMemo(() => {
     const validSessions = sessions.filter((session) => {
@@ -45,36 +76,30 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
       (a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0),
     );
 
-    const limited = sorted.slice(0, MAX_DISPLAYED);
-    const totalSessions = sorted.length;
+    const totalSessions = totalSessionCount ?? sorted.length;
+    const term = searchFilter.trim();
 
-    if (!searchFilter.trim()) {
-      return { filteredSessions: limited, totalSessions };
+    if (!term) {
+      return { filteredSessions: sorted.slice(0, MAX_DISPLAYED), totalSessions };
     }
 
-    const term = searchFilter.trim().toLowerCase();
-    const termDigitsOnly = /^\d+$/.test(term);
-
-    const filtered = limited.filter((session) => {
-      if (session.contactName.toLowerCase().includes(term)) return true;
-      if (getDisplayContactName(session.contactName).toLowerCase().includes(term)) return true;
-      if (session.lastMessage.toLowerCase().includes(term)) return true;
-      if (session.id.toLowerCase().includes(term)) return true;
-      const jid = session.contactJid;
-      if (jid && /^kommo:\d+$/i.test(jid)) {
-        const leadDigits = jid.replace(/^kommo:/i, "");
-        if (termDigitsOnly && leadDigits.includes(term)) return true;
+    if (term.length >= 2 && remoteResults.length > 0) {
+      const seen = new Set<string>();
+      const merged: ChatSession[] = [];
+      for (const s of [...remoteResults, ...sorted]) {
+        if (seen.has(s.id)) continue;
+        if (!sessionMatchesLeadSearch(s, term)) continue;
+        seen.add(s.id);
+        merged.push(s);
       }
-      return false;
-    });
+      return { filteredSessions: merged.slice(0, 50), totalSessions };
+    }
 
+    const filtered = sorted
+      .filter((s) => sessionMatchesLeadSearch(s, term))
+      .slice(0, 50);
     return { filteredSessions: filtered, totalSessions };
-  }, [sessions, searchFilter]);
-
-  const extractLeadDigits = (session: ChatSession): string => {
-    const match = String(session.contactJid || session.id || "").match(/\d{5,}/);
-    return match ? match[0].slice(-2) : getDisplayContactName(session.contactName).charAt(0);
-  };
+  }, [sessions, searchFilter, remoteResults, totalSessionCount]);
 
   return (
     <aside
@@ -124,7 +149,8 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
       <div className="flex-1 overflow-y-auto min-h-0">
         {filteredSessions.length === 0 ? (
           <div className="p-6 text-center text-slate-500 text-sm">
-            {historyLoading && !searchFilter.trim() ? (
+            {(historyLoading && !searchFilter.trim()) ||
+            (searchLoading && searchFilter.trim().length >= 2) ? (
               <span className="flex items-center justify-center gap-2">
                 <span className="w-4 h-4 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
                 Carregando…
@@ -156,7 +182,7 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
                       isActive ? "bg-emerald-500 text-[#0a0d12]" : "bg-slate-700 text-slate-300"
                     }`}
                   >
-                    {extractLeadDigits(session)}
+                    {kommoLeadAvatarLabel(session)}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex justify-between gap-1 mb-0.5">
@@ -166,7 +192,9 @@ export const LeadListPanel: React.FC<LeadListPanelProps> = ({
                       <span className="text-[10px] text-slate-500 shrink-0">{session.timestamp}</span>
                     </div>
                     <p className="text-[11px] text-slate-500 truncate leading-snug">
-                      {session.lastMessage || "Sem prévia"}
+                      {extractKommoLeadId(session)
+                        ? `Lead #${extractKommoLeadId(session)} · ${session.lastMessage || "Sem prévia"}`
+                        : session.lastMessage || "Sem prévia"}
                     </p>
                     {(score != null || heatmapScore != null) && (
                       <div className="flex flex-wrap gap-1.5 mt-1.5">

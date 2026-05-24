@@ -22,12 +22,87 @@ async function getAuthToken(): Promise<string> {
 /**
  * Gera insights do dashboard via backend (chave Gemini só no servidor).
  */
+export type DashboardSummary = {
+  totalSessions: number;
+  totalAnalyses: number;
+  totalHeatmaps: number;
+  sessionsBySource: Record<string, number>;
+};
+
 export type DashboardDataPayload = {
   userId: string;
   sessions: ChatSession[];
   connections: ConnectionInstance[];
   hasKommoWebhook: boolean;
+  summary: DashboardSummary;
 };
+
+export async function fetchConversationStats(): Promise<{
+  total: number;
+  kommo: number;
+} | null> {
+  try {
+    const token = await getAuthToken();
+    const base = apiBase();
+    const res = await fetch(`${base}/api/conversations/stats`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { total: number; kommo: number };
+  } catch {
+    return null;
+  }
+}
+
+export async function searchConversations(
+  query: string,
+): Promise<ChatSession[]> {
+  const term = query.trim();
+  if (!term) return [];
+  try {
+    const token = await getAuthToken();
+    const base = apiBase();
+    const res = await fetch(
+      `${base}/api/conversations/search?q=${encodeURIComponent(term)}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (!res.ok) return [];
+    const body = (await res.json()) as {
+      results?: Array<{
+        instance_id: string;
+        contact_jid: string;
+        contact_name: string;
+        last_message: string | null;
+        last_message_timestamp: number | null;
+      }>;
+    };
+    return (body.results || []).map((row) => {
+      const ts = Number(row.last_message_timestamp || 0) || 0;
+      const canonicalId =
+        row.instance_id === "kommo" && /^kommo:\d+$/i.test(row.contact_jid)
+          ? `kommo-kommo:${row.contact_jid.replace(/^kommo:/i, "")}`
+          : `${row.instance_id}-${row.contact_jid}`;
+      return {
+        id: canonicalId,
+        contactName: row.contact_name || "",
+        lastMessage: row.last_message || "",
+        timestamp: ts
+          ? new Date(ts).toLocaleTimeString("pt-BR", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : "",
+        lastMessageTimestamp: ts,
+        messages: [],
+        analysisHistory: [],
+        heatmapHistory: [],
+        contactJid: row.contact_jid,
+      } satisfies ChatSession;
+    });
+  } catch {
+    return [];
+  }
+}
 
 export async function fetchDashboardData(): Promise<DashboardDataPayload | null> {
   try {

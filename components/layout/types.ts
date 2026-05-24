@@ -24,4 +24,5 @@ export interface MainLayoutProps {
     onBackFromCredits?: () => void;
     /** Chamado quando a foto de perfil do contato falha ao carregar (ex.: URL expirada); refaz a busca. */
     onProfilePictureError?: (sessionId: string) => void;
+    totalSessionCount?: number;
   }
