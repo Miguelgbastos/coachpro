@@ -26,7 +26,7 @@ export const QuestionTextLong: React.FC<QuestionTextLongProps> = ({
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
       rows={3}
-      className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm resize-y min-h-[80px]"
+      className="w-full px-4 py-3 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm text-slate-900 placeholder:text-slate-400 resize-y min-h-[80px]"
       aria-required={required}
     />
   </div>

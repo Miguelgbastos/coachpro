@@ -782,7 +782,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, estrutura: e.target.value }))
                     }
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm text-slate-900 placeholder:text-slate-400"
                   />
                 </div>
                 <div className="space-y-2">
@@ -794,7 +794,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, spiced: e.target.value }))
                     }
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm text-slate-900 placeholder:text-slate-400"
                   />
                 </div>
                 <div className="space-y-2">
@@ -806,7 +806,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, solucao: e.target.value }))
                     }
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm text-slate-900 placeholder:text-slate-400"
                   />
                 </div>
                 <div className="space-y-2">
@@ -818,7 +818,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, objeções: e.target.value }))
                     }
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm text-slate-900 placeholder:text-slate-400"
                   />
                 </div>
                 <div className="space-y-2">
@@ -830,7 +830,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                     onChange={(e) =>
                       setFormData((prev) => ({ ...prev, rapport: e.target.value }))
                     }
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm"
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none min-h-[90px] text-sm text-slate-900 placeholder:text-slate-400"
                   />
                 </div>
 
@@ -852,7 +852,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                       <textarea
                         value={generatedPrompt ?? ""}
                         onChange={(e) => setGeneratedPrompt(e.target.value)}
-                        className="w-full p-3 border border-slate-200 rounded-lg min-h-[160px] text-sm focus:ring-2 focus:ring-emerald-500 outline-none"
+                        className="w-full p-3 border border-slate-200 rounded-lg min-h-[160px] text-sm text-slate-900 placeholder:text-slate-400 focus:ring-2 focus:ring-emerald-500 outline-none"
                       />
                     )}
                   </div>
