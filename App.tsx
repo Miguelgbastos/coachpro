@@ -37,9 +37,7 @@ import {
 import { KommoWebhookModal } from "./components/kommo/KommoWebhookModal";
 import { publishNotice } from "./src/utils/notice-bus";
 import { DashboardCriteriaEditFlow } from "./components/dashboard/DashboardCriteriaEditFlow";
-import { CriteriaFrameworkPicker } from "./components/criteria-onboarding/CriteriaFrameworkPicker";
 import { WORKSPACE_CRITERIA_FLOW_ID } from "./constants/workspace-criteria";
-import type { FrameworkRow } from "./src/services/framework-service";
 import { publishAnalysisToKommoNote, publishSaleCompletedToKommoNote } from "./src/services/coachpro-analysis-webhook";
 import { fetchKommoLeadNotesAsMessages } from "./src/services/kommo-lead-notes-api";
 import { resumeKommoLeadsSyncUntilDone } from "./src/services/kommo-sync-api";
@@ -52,7 +50,7 @@ import { isKommoSyncDebug, kommoSyncLog } from "./src/utils/kommo-sync-debug";
 
 type AuthPage = "login" | "register" | "reset";
 
-type OnboardingPhase = "idle" | "framework" | "instance" | "questions";
+type OnboardingPhase = "idle" | "instance" | "questions";
 
 // Constantes para localStorage
 const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
@@ -595,9 +593,8 @@ const App: React.FC = () => {
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
-  /** Fluxo de 1º login: framework → instância → questionário. */
+  /** Fluxo de 1º login: instância → universais → framework → exclusivas. */
   const [onboardingPhase, setOnboardingPhase] = useState<OnboardingPhase>("idle");
-  const [onboardingFrameworkIds, setOnboardingFrameworkIds] = useState<string[]>([]);
 
   /**
    * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
@@ -735,7 +732,7 @@ const App: React.FC = () => {
     run();
   }, [user, loadingConnections]);
 
-  // 1º login sem critérios: framework → instância → questionário
+  // 1º login sem critérios: instância → questionário (universais → framework → exclusivas)
   useEffect(() => {
     if (!user?.id || loadingConnections || !hasLoadedFromStorage) return;
     let cancelled = false;
@@ -748,16 +745,8 @@ const App: React.FC = () => {
         return;
       }
 
-      const fwIds = await supabasePersistence.getWorkspaceFrameworkSelections(user.id);
-      if (cancelled) return;
-
-      if (fwIds.length > 0) {
-        setOnboardingFrameworkIds(fwIds);
-        setOnboardingPhase("instance");
-        setForceShowWelcome(true);
-      } else {
-        setOnboardingPhase("framework");
-      }
+      setOnboardingPhase("instance");
+      setForceShowWelcome(true);
     })();
 
     return () => {
@@ -2176,24 +2165,9 @@ const App: React.FC = () => {
     setCurrentView("chats");
     setIsConnected(false);
     setForceShowWelcome(true);
-    if (onboardingFrameworkIds.length > 0) {
+    if (onboardingPhase === "questions") {
       setOnboardingPhase("instance");
     }
-  };
-
-  const handleFrameworkOnboardingConfirm = async (frameworks: FrameworkRow[]) => {
-    const ids = frameworks.map((f) => f.id);
-    setOnboardingFrameworkIds(ids);
-    if (user?.id) {
-      try {
-        await supabasePersistence.saveFrameworkSelections(user.id, "", ids);
-      } catch (err) {
-        console.error("Erro ao salvar frameworks:", err);
-      }
-    }
-    setOnboardingPhase("instance");
-    setForceShowWelcome(true);
-    setIsConnected(false);
   };
 
   const handleAdvanceToQuestions = () => {
@@ -2977,26 +2951,14 @@ const App: React.FC = () => {
         userId={user.id}
         instanceId={targetInstanceId}
         open
-        allowSkip
-        initialFrameworkIds={
-          onboardingFrameworkIds.length > 0 ? onboardingFrameworkIds : undefined
-        }
-        skipFrameworkStage={onboardingFrameworkIds.length > 0}
+        allowSkip={false}
+        requireAllAnswers
         skipCriteriaStage={onboardingPhase === "questions"}
         onSkip={handleSkipCriteriaSetup}
         onClose={handleBackToConnectionSelection}
         onSaved={({ criteria, generatedPrompt }) => {
           handleInitialCriteriaSave(criteria, generatedPrompt);
         }}
-      />
-    );
-  }
-
-  if (onboardingPhase === "framework") {
-    return (
-      <CriteriaFrameworkPicker
-        onConfirm={(frameworks) => void handleFrameworkOnboardingConfirm(frameworks)}
-        onCancel={handleLogout}
       />
     );
   }

@@ -83,6 +83,15 @@ export const getSharedQuestionsFromFrameworks = (
     : first.perguntas_base_completo;
 };
 
+/** Perguntas universais a partir do catálogo (não exige framework selecionado). */
+export const getSharedQuestionsFromCatalog = (
+  allFrameworks: FrameworkRow[],
+  mode: "quick" | "full",
+): QuestionDefinition[] => {
+  if (allFrameworks.length === 0) return [];
+  return getSharedQuestionsFromFrameworks([allFrameworks[0]], mode);
+};
+
 /** Perguntas exclusivas dos frameworks selecionados (dedupe por id). */
 export const getExclusiveQuestionsFromFrameworks = (
   frameworks: FrameworkRow[],

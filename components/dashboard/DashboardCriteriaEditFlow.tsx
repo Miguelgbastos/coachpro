@@ -7,7 +7,7 @@ import type {
 import {
   fetchFrameworks,
   getExclusiveQuestionsFromFrameworks,
-  getSharedQuestionsFromFrameworks,
+  getSharedQuestionsFromCatalog,
   type FrameworkRow,
 } from "@/src/services/framework-service";
 import {
@@ -15,6 +15,7 @@ import {
   questionsToById,
 } from "@/components/criteria-onboarding/build-wizard-steps";
 import { StepMacrotema } from "@/components/criteria-onboarding/steps/StepMacrotema";
+import { validateQuestionsAnswered } from "@/components/criteria-onboarding/validate-onboarding-answers";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { promptService } from "@/src/services/prompt-service";
 import { buildCriteriaFromAnswers } from "@/src/services/criteria-builder";
@@ -34,9 +35,11 @@ type DashboardCriteriaEditFlowProps = {
   }) => void;
   onSkip?: () => void;
   allowSkip?: boolean;
+  /** Pré-seleciona frameworks ao retomar (após perguntas universais). */
   initialFrameworkIds?: string[];
-  skipFrameworkStage?: boolean;
   skipCriteriaStage?: boolean;
+  /** Exige resposta em cada pergunta antes de avançar. */
+  requireAllAnswers?: boolean;
 };
 
 type ModalStage = "frameworks" | "universal" | "exclusive" | "criteria";
@@ -73,13 +76,47 @@ const mergeAnswers = (
   ...(partial.sucesso && { sucesso: { ...prev.sucesso, ...partial.sucesso } }),
 });
 
-const resolveInitialStage = (
-  skipFrameworkStage: boolean,
+const resolveInitialFlowState = (
+  allFrameworks: FrameworkRow[],
+  savedAnswers: CriteriaOnboardingAnswers | null,
   selectedIds: string[],
-): ModalStage => {
-  if (skipFrameworkStage && selectedIds.length > 0) return "universal";
-  if (selectedIds.length > 0) return "universal";
-  return "frameworks";
+): { stage: ModalStage; stepIndex: number } => {
+  const universalQuestions = getSharedQuestionsFromCatalog(allFrameworks, "quick");
+  const universalSteps = groupQuestionsOnePerStep(universalQuestions);
+  const universalById = questionsToById(universalQuestions);
+
+  if (!savedAnswers || universalSteps.length === 0) {
+    return { stage: "universal", stepIndex: 0 };
+  }
+
+  for (let i = 0; i < universalSteps.length; i += 1) {
+    const err = validateQuestionsAnswered(
+      universalSteps[i].questionIds,
+      savedAnswers,
+      universalById,
+    );
+    if (err) return { stage: "universal", stepIndex: i };
+  }
+
+  if (selectedIds.length === 0) {
+    return { stage: "frameworks", stepIndex: 0 };
+  }
+
+  const selectedRows = allFrameworks.filter((f) => selectedIds.includes(f.id));
+  const exclusiveQuestions = getExclusiveQuestionsFromFrameworks(selectedRows, "quick");
+  const exclusiveSteps = groupQuestionsOnePerStep(exclusiveQuestions);
+  const allById = questionsToById([...universalQuestions, ...exclusiveQuestions]);
+
+  for (let i = 0; i < exclusiveSteps.length; i += 1) {
+    const err = validateQuestionsAnswered(
+      exclusiveSteps[i].questionIds,
+      savedAnswers,
+      allById,
+    );
+    if (err) return { stage: "exclusive", stepIndex: i };
+  }
+
+  return { stage: "criteria", stepIndex: 0 };
 };
 
 export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps> = ({
@@ -91,8 +128,8 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   onSkip,
   allowSkip = false,
   initialFrameworkIds,
-  skipFrameworkStage = false,
   skipCriteriaStage = false,
+  requireAllAnswers = true,
 }) => {
   const [loading, setLoading] = useState(false);
   const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
@@ -181,8 +218,13 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         setSuggestedFromDb(false);
       }
 
-      setStage(resolveInitialStage(skipFrameworkStage, selectedIds));
-      setQuestionStepIndex(0);
+      const { stage: initialStage, stepIndex } = resolveInitialFlowState(
+        allFrameworks,
+        savedAnswers?.answers ?? null,
+        selectedIds,
+      );
+      setStage(initialStage);
+      setQuestionStepIndex(stepIndex);
       setLoading(false);
     })().catch((error: unknown) => {
       if (cancelled) return;
@@ -198,19 +240,18 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     userId,
     persistenceInstanceId,
     initialFrameworkIds,
-    skipFrameworkStage,
   ]);
+
+  const universalQuestions = useMemo(
+    () => getSharedQuestionsFromCatalog(frameworks, "quick"),
+    [frameworks],
+  );
 
   const selectedFrameworkRows = useMemo(() => {
     if (selectedFrameworkIds.length === 0) return [];
     const idSet = new Set(selectedFrameworkIds);
     return frameworks.filter((f) => idSet.has(f.id));
   }, [frameworks, selectedFrameworkIds]);
-
-  const universalQuestions = useMemo(
-    () => getSharedQuestionsFromFrameworks(selectedFrameworkRows, "quick"),
-    [selectedFrameworkRows],
-  );
 
   const exclusiveQuestions = useMemo(
     () => getExclusiveQuestionsFromFrameworks(selectedFrameworkRows, "quick"),
@@ -250,27 +291,28 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   );
 
   const titleLabel = useMemo(() => {
+    if (stage === "universal") return "Perguntas universais";
+    if (stage === "frameworks") return "Escolha o framework";
     if (selectedFrameworkRows.length === 0) return "Critérios de avaliação";
     return selectedFrameworkRows.map((f) => f.name).join(", ");
-  }, [selectedFrameworkRows]);
+  }, [stage, selectedFrameworkRows]);
 
-  const questionStepsCount = Math.max(universalSteps.length, 1) + Math.max(exclusiveSteps.length, 1);
-  const frameworkStepCount = skipFrameworkStage ? 0 : 1;
+  const questionStepsCount =
+    universalSteps.length + Math.max(exclusiveSteps.length, 0);
+  const frameworkStepCount = 1;
   const criteriaStepCount = skipCriteriaStage ? 0 : 1;
-  const totalFlowSteps = frameworkStepCount + questionStepsCount + criteriaStepCount;
+  const totalFlowSteps =
+    questionStepsCount + frameworkStepCount + criteriaStepCount;
 
   const visualStepIndex = useMemo(() => {
-    if (stage === "frameworks") return 1;
-    if (stage === "universal") {
-      return frameworkStepCount + questionStepIndex + 1;
-    }
+    if (stage === "universal") return questionStepIndex + 1;
+    if (stage === "frameworks") return universalSteps.length + 1;
     if (stage === "exclusive") {
-      return frameworkStepCount + universalSteps.length + questionStepIndex + 1;
+      return universalSteps.length + 1 + questionStepIndex + 1;
     }
     return totalFlowSteps;
   }, [
     stage,
-    frameworkStepCount,
     questionStepIndex,
     universalSteps.length,
     totalFlowSteps,
@@ -279,6 +321,9 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   const stageSubtitle = useMemo(() => {
     if (stage === "universal") {
       return `Perguntas universais (${questionStepIndex + 1}/${Math.max(universalSteps.length, 1)})`;
+    }
+    if (stage === "frameworks") {
+      return "Seleção de framework";
     }
     if (stage === "exclusive") {
       return `Perguntas do framework (${questionStepIndex + 1}/${Math.max(exclusiveSteps.length, 1)})`;
@@ -323,13 +368,27 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       return;
     }
 
+    const mergedAnswers: CriteriaOnboardingAnswers = {
+      ...answers,
+      selectedFrameworkIds,
+    };
+
+    if (requireAllAnswers) {
+      const allById = questionsToById(allQuestions) as Record<string, QuestionDefinition>;
+      const validationError = validateQuestionsAnswered(
+        allQuestions.map((q) => q.id),
+        mergedAnswers,
+        allById,
+      );
+      if (validationError) {
+        setSaveError(validationError);
+        return;
+      }
+    }
+
     setIsSaving(true);
     setSaveError(null);
     try {
-      const mergedAnswers: CriteriaOnboardingAnswers = {
-        ...answers,
-        selectedFrameworkIds,
-      };
       const firstFrameworkId = selectedFrameworkIds[0] ?? null;
 
       await supabasePersistence.saveCriteriaAnswers(
@@ -383,27 +442,41 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   };
 
   const goToNextAfterUniversal = () => {
+    setStage("frameworks");
+    setQuestionStepIndex(0);
+    setSaveError(null);
+  };
+
+  const goToNextAfterFrameworks = () => {
     if (exclusiveSteps.length === 0) {
       goToNextAfterExclusive();
       return;
     }
     setStage("exclusive");
     setQuestionStepIndex(0);
+    setSaveError(null);
+  };
+
+  const validateCurrentStep = (): string | null => {
+    if (!requireAllAnswers || !currentStep) return null;
+    return validateQuestionsAnswered(
+      currentStep.questionIds,
+      answers,
+      questionsById as Record<string, QuestionDefinition>,
+    );
   };
 
   const handleBack = () => {
     if (loading) return;
+    setSaveError(null);
     if (stage === "frameworks") {
-      onClose();
+      setStage("universal");
+      setQuestionStepIndex(Math.max(universalSteps.length - 1, 0));
       return;
     }
     if (stage === "universal") {
       if (isQuestionFirst) {
-        if (skipFrameworkStage) {
-          onClose();
-        } else {
-          setStage("frameworks");
-        }
+        onClose();
       } else {
         setQuestionStepIndex((i) => i - 1);
       }
@@ -411,8 +484,8 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     }
     if (stage === "exclusive") {
       if (isQuestionFirst) {
-        setStage("universal");
-        setQuestionStepIndex(Math.max(universalSteps.length - 1, 0));
+        setStage("frameworks");
+        setQuestionStepIndex(0);
       } else {
         setQuestionStepIndex((i) => i - 1);
       }
@@ -422,13 +495,9 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       if (exclusiveSteps.length > 0) {
         setStage("exclusive");
         setQuestionStepIndex(exclusiveSteps.length - 1);
-      } else if (universalSteps.length > 0) {
-        setStage("universal");
-        setQuestionStepIndex(universalSteps.length - 1);
-      } else if (!skipFrameworkStage) {
-        setStage("frameworks");
       } else {
-        onClose();
+        setStage("frameworks");
+        setQuestionStepIndex(0);
       }
     }
   };
@@ -441,19 +510,24 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         return;
       }
       setSaveError(null);
-      setStage("universal");
-      setQuestionStepIndex(0);
+      goToNextAfterFrameworks();
       return;
     }
-    if (stage === "universal") {
-      if (isQuestionLast) {
-        goToNextAfterUniversal();
-      } else {
-        setQuestionStepIndex((i) => i + 1);
+    if (stage === "universal" || stage === "exclusive") {
+      const validationError = validateCurrentStep();
+      if (validationError) {
+        setSaveError(validationError);
+        return;
       }
-      return;
-    }
-    if (stage === "exclusive") {
+      setSaveError(null);
+      if (stage === "universal") {
+        if (isQuestionLast) {
+          goToNextAfterUniversal();
+        } else {
+          setQuestionStepIndex((i) => i + 1);
+        }
+        return;
+      }
       if (isQuestionLast) {
         goToNextAfterExclusive();
       } else {
@@ -501,13 +575,17 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   };
 
   const primaryButtonLabel = useMemo(() => {
-    if (stage === "frameworks") return "Continuar";
+    if (stage === "frameworks") return "Ir para perguntas do framework";
     if (stage === "universal") {
-      return isQuestionLast ? "Ir para perguntas do framework" : "Próximo";
+      return isQuestionLast ? "Escolher framework" : "Próximo";
     }
     if (stage === "exclusive") {
       if (isQuestionLast) {
-        return skipCriteriaStage ? (isSaving ? "Salvando..." : "Concluir") : "Ir para critérios finais";
+        return skipCriteriaStage
+          ? isSaving
+            ? "Salvando..."
+            : "Concluir"
+          : "Ir para critérios finais";
       }
       return "Próximo";
     }
@@ -515,12 +593,10 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   }, [stage, isQuestionLast, skipCriteriaStage, isSaving]);
 
   const backButtonLabel = useMemo(() => {
-    if (stage === "frameworks") return "Cancelar";
-    if (stage === "universal" && isQuestionFirst) {
-      return skipFrameworkStage ? "Voltar" : "Voltar";
-    }
+    if (stage === "universal" && isQuestionFirst) return "Voltar";
+    if (stage === "frameworks") return "Anterior";
     return "Anterior";
-  }, [stage, isQuestionFirst, skipFrameworkStage]);
+  }, [stage, isQuestionFirst]);
 
   if (!open) return null;
 
@@ -599,13 +675,12 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                   Carregando questionário e critérios...
                 </p>
               </div>
-            ) : stage === "frameworks" ? (
-              <div className="space-y-5">
-                <p className="text-sm text-slate-500 leading-relaxed">
-                  Selecione um ou mais frameworks. Depois você responderá às 14
-                  perguntas universais e, em seguida, às perguntas específicas do
-                  framework escolhido.
-                </p>
+              ) : stage === "frameworks" ? (
+                <div className="space-y-5">
+                  <p className="text-sm text-slate-500 leading-relaxed">
+                    Você concluiu as perguntas universais. Agora selecione um ou
+                    mais frameworks para responder às perguntas específicas.
+                  </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {frameworks.map((fw) => {
                     const selected = selectedFrameworkIds.includes(fw.id);
