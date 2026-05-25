@@ -401,15 +401,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     return session.messages || [];
   };
 
-  const handleAnalyze = async (messagesOverride?: Message[]) => {
-    if (!session) return;
+  const handleAnalyze = async (
+    messagesOverride?: Message[],
+    options?: { recordUsage?: boolean },
+  ): Promise<AnalysisEntry | null> => {
+    if (!session) return null;
     if (!canAnalyze) {
       publishNotice({
         title: "Limite de análises",
         message:
           "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais.",
       });
-      return;
+      return null;
     }
     setIsAnalyzing(true);
     try {
@@ -423,7 +426,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               ? "Não há notas do CRM carregadas para analisar. Aguarde ou selecione o lead novamente."
               : "Não há mensagens suficientes para analisar esta conversa.",
         });
-        return;
+        return null;
       }
       const result = await analyzeConversation(messagesForAnalysis, currentPrompt);
       const newEntry: AnalysisEntry = {
@@ -434,12 +437,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       };
       onSaveAnalysis(session.id, newEntry, session);
       setSelectedHistoryId(newEntry.id);
-      await onIncrementUsage?.({
-        source: "app_classic",
-        instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
-        idempotencyKey: `classic:${session.id}:${newEntry.id}`,
-        metadata: { session_id: session.id },
-      });
+      if (options?.recordUsage !== false) {
+        await onIncrementUsage?.({
+          source: "app_classic",
+          instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+          idempotencyKey: `classic:${session.id}:${newEntry.id}`,
+          metadata: { session_id: session.id },
+        });
+      }
+      return newEntry;
     } catch (error) {
       const fallbackEntry = createFallbackAnalysisEntry(
         `${currentPrompt} (fallback por indisponibilidade)`,
@@ -448,20 +454,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       onSaveAnalysis(session.id, fallbackEntry, session);
       setSelectedHistoryId(fallbackEntry.id);
       showErrorToUser(error, "Erro ao analisar conversa");
+      return fallbackEntry;
     } finally {
       setIsAnalyzing(false);
     }
   };
 
-  const handleAnalyzeHeatmap = async (messagesOverride?: Message[]) => {
-    if (!session) return;
+  const handleAnalyzeHeatmap = async (
+    messagesOverride?: Message[],
+    options?: { recordUsage?: boolean },
+  ): Promise<HeatmapAnalysis | null> => {
+    if (!session) return null;
     if (!canAnalyze) {
       publishNotice({
         title: "Limite de análises",
         message:
           "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais.",
       });
-      return;
+      return null;
     }
 
     // Usar critérios já resolvidos para esta sessão (session ou instanceCriteria)
@@ -480,7 +490,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         message:
           "Configure os frameworks e perguntas em Ajustes > Critérios de Avaliação (cartão Kommo CRM ou WhatsApp), ou use Refinar critérios.",
       });
-      return;
+      return null;
     }
 
     setIsAnalyzingHeatmap(true);
@@ -495,7 +505,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               ? "Não há notas do CRM carregadas para analisar. Aguarde ou selecione o lead novamente."
               : "Não há mensagens suficientes para analisar esta conversa.",
         });
-        return;
+        return null;
       }
 
       const criteriaTextOverride = saved
@@ -585,31 +595,34 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       // Selecionar o heatmap recém-criado
       const newHeatmapId = Date.now().toString();
       setSelectedHeatmapId(newHeatmapId);
-      await onIncrementUsage?.({
-        source: "app_heatmap",
-        instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
-        idempotencyKey: `heatmap:${session.id}:${newHeatmapId}`,
-        metadata: {
-          session_id: session.id,
-          heatmap_summary: {
-            nota_final: result.nota_final,
-            performance_status: result.performance_status,
-            analise: {
-              estrutura: { nota: result.analise.estrutura?.nota ?? 0 },
-              spiced: { nota: result.analise.spiced?.nota ?? 0 },
-              solucao: { nota: result.analise.solucao?.nota ?? 0 },
-              objeções: {
-                nota:
-                  result.analise.objeções?.nota ??
-                  (result.analise as { objecoes?: { nota?: number } }).objecoes
-                    ?.nota ??
-                  0,
+      if (options?.recordUsage !== false) {
+        await onIncrementUsage?.({
+          source: "app_heatmap",
+          instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+          idempotencyKey: `heatmap:${session.id}:${newHeatmapId}`,
+          metadata: {
+            session_id: session.id,
+            heatmap_summary: {
+              nota_final: result.nota_final,
+              performance_status: result.performance_status,
+              analise: {
+                estrutura: { nota: result.analise.estrutura?.nota ?? 0 },
+                spiced: { nota: result.analise.spiced?.nota ?? 0 },
+                solucao: { nota: result.analise.solucao?.nota ?? 0 },
+                objeções: {
+                  nota:
+                    result.analise.objeções?.nota ??
+                    (result.analise as { objecoes?: { nota?: number } }).objecoes
+                      ?.nota ??
+                    0,
+                },
+                rapport: { nota: result.analise.rapport?.nota ?? 0 },
               },
-              rapport: { nota: result.analise.rapport?.nota ?? 0 },
             },
           },
-        },
-      });
+        });
+      }
+      return result;
     } catch (error) {
       if (onSaveAnalysis) {
         const fallbackEntry = createFallbackAnalysisEntry(
@@ -620,13 +633,42 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         setSelectedHistoryId(fallbackEntry.id);
       }
       showErrorToUser(error, "Erro ao gerar Heatmap Score");
+      return null;
     } finally {
       setIsAnalyzingHeatmap(false);
     }
   };
 
+  const buildHeatmapUsageMetadata = (result: HeatmapAnalysis, sessionId: string) => ({
+    session_id: sessionId,
+    heatmap_summary: {
+      nota_final: result.nota_final,
+      performance_status: result.performance_status,
+      analise: {
+        estrutura: { nota: result.analise.estrutura?.nota ?? 0 },
+        spiced: { nota: result.analise.spiced?.nota ?? 0 },
+        solucao: { nota: result.analise.solucao?.nota ?? 0 },
+        objeções: {
+          nota:
+            result.analise.objeções?.nota ??
+            (result.analise as { objecoes?: { nota?: number } }).objecoes?.nota ??
+            0,
+        },
+        rapport: { nota: result.analise.rapport?.nota ?? 0 },
+      },
+    },
+  });
+
   const handleFullAnalysis = async () => {
     if (!session || isAnalyzing || isAnalyzingHeatmap) return;
+    if (!canAnalyze) {
+      publishNotice({
+        title: "Limite de análises",
+        message:
+          "Você atingiu o limite de análises deste mês. Acesse Ajustes > Meu Plano e Créditos para comprar mais.",
+      });
+      return;
+    }
     const messagesForAnalysis = await getMessagesForAnalysis();
     if (!messagesForAnalysis.length) {
       publishNotice({
@@ -638,8 +680,19 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       });
       return;
     }
-    await handleAnalyze(messagesForAnalysis);
-    await handleAnalyzeHeatmap(messagesForAnalysis);
+    const runId = Date.now().toString();
+    await handleAnalyze(messagesForAnalysis, { recordUsage: false });
+    const heatmapResult = await handleAnalyzeHeatmap(messagesForAnalysis, {
+      recordUsage: false,
+    });
+    await onIncrementUsage?.({
+      source: "app_full_analysis",
+      instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+      idempotencyKey: `full:${session.id}:${runId}`,
+      metadata: heatmapResult
+        ? buildHeatmapUsageMetadata(heatmapResult, session.id)
+        : { session_id: session.id },
+    });
   };
 
   const isKommoCrmSession = session

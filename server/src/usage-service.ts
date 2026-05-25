@@ -3,6 +3,7 @@ import { supabaseAdmin } from "./supabase-admin.js";
 type UsageSource =
   | "app_classic"
   | "app_heatmap"
+  | "app_full_analysis"
   | "kommo_widget"
   | "kommo_note"
   | "unknown";
@@ -40,6 +41,7 @@ const normalizeSource = (source?: string): UsageSource => {
   if (
     value === "app_classic" ||
     value === "app_heatmap" ||
+    value === "app_full_analysis" ||
     value === "kommo_widget" ||
     value === "kommo_note"
   ) {

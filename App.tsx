@@ -732,7 +732,7 @@ const App: React.FC = () => {
     run();
   }, [user, loadingConnections]);
 
-  // 1º login sem critérios: instância → questionário (universais → framework → exclusivas)
+  // 1º login: questionário → instância; utilizador já configurado entra direto no app
   useEffect(() => {
     if (!user?.id || loadingConnections || !hasLoadedFromStorage) return;
     let cancelled = false;
@@ -740,13 +740,34 @@ const App: React.FC = () => {
     void (async () => {
       const hasCriteria = await supabasePersistence.hasSavedCriteria(user.id);
       if (cancelled) return;
-      if (hasCriteria) {
-        setOnboardingPhase("idle");
+
+      if (!hasCriteria) {
+        setOnboardingPhase("questions");
+        setShowCriteriaSetup(true);
+        setForceShowWelcome(false);
         return;
       }
 
-      setOnboardingPhase("instance");
-      setForceShowWelcome(true);
+      const [savedInstances, kommoRow] = await Promise.all([
+        supabasePersistence.getInstances(user.id),
+        supabasePersistence.getKommoWebhook(user.id),
+      ]);
+      if (cancelled) return;
+
+      const hasChannel =
+        (savedInstances?.length ?? 0) > 0 ||
+        isKommoWebhookRowActive(kommoRow);
+
+      if (hasChannel) {
+        setOnboardingPhase("idle");
+        setForceShowWelcome(false);
+        setShowCriteriaSetup(false);
+        setIsConnected(true);
+      } else {
+        setOnboardingPhase("instance");
+        setForceShowWelcome(true);
+        setShowCriteriaSetup(false);
+      }
     })();
 
     return () => {
@@ -1784,10 +1805,13 @@ const App: React.FC = () => {
           : false;
 
         if (hasWorkspaceCriteria) {
-          // Já existe critério salvo no workspace: não reabrir formulário.
           setShowCriteriaSetup(false);
           setNewConnectedInstanceId(null);
           void refreshCriteriaFromSupabase();
+          if (onboardingPhase === "instance") {
+            setOnboardingPhase("idle");
+            setForceShowWelcome(false);
+          }
         } else if (onboardingPhase !== "instance") {
           setNewConnectedInstanceId(targetId);
           setShowCriteriaSetup(true);
@@ -2145,9 +2169,9 @@ const App: React.FC = () => {
     }
     setShowCriteriaSetup(false);
     setNewConnectedInstanceId(null);
-    setForceShowWelcome(false);
-    setOnboardingPhase("idle");
-    setIsConnected(true);
+    setOnboardingPhase("instance");
+    setForceShowWelcome(true);
+    setIsConnected(false);
   };
 
   const handleSkipCriteriaSetup = () => {
@@ -2160,30 +2184,23 @@ const App: React.FC = () => {
   };
 
   const handleBackToConnectionSelection = () => {
+    if (onboardingPhase === "questions") {
+      return;
+    }
     setShowCriteriaSetup(false);
     setNewConnectedInstanceId(null);
     setCurrentView("chats");
     setIsConnected(false);
     setForceShowWelcome(true);
-    if (onboardingPhase === "questions") {
+    if (onboardingPhase === "instance") {
       setOnboardingPhase("instance");
     }
   };
 
-  const handleAdvanceToQuestions = () => {
-    setOnboardingPhase("questions");
+  const handleCompleteInstanceOnboarding = () => {
+    setOnboardingPhase("idle");
     setForceShowWelcome(false);
-    const fallbackInstanceId =
-      newConnectedInstanceId ||
-      connections[0]?.id ||
-      (hasKommoWebhook ? "kommo" : null) ||
-      WORKSPACE_CRITERIA_FLOW_ID;
-    if (fallbackInstanceId !== WORKSPACE_CRITERIA_FLOW_ID) {
-      setNewConnectedInstanceId(fallbackInstanceId);
-    } else {
-      setNewConnectedInstanceId(null);
-    }
-    setShowCriteriaSetup(true);
+    setIsConnected(true);
   };
 
   const handleDisconnectInstance = async (id: string) => {
@@ -2988,7 +3005,12 @@ const App: React.FC = () => {
               setNewConnectedInstanceId(null);
               setShowCriteriaSetup(false);
               void refreshCriteriaFromSupabase();
-            } else if (onboardingPhase !== "instance") {
+              setOnboardingPhase("idle");
+              setForceShowWelcome(false);
+            } else if (onboardingPhase === "instance") {
+              setOnboardingPhase("idle");
+              setForceShowWelcome(false);
+            } else {
               setNewConnectedInstanceId("kommo");
               setShowCriteriaSetup(true);
             }
@@ -3007,7 +3029,10 @@ const App: React.FC = () => {
               }
             }
             await loadInstances();
-            if (onboardingPhase !== "instance") {
+            if (onboardingPhase === "instance") {
+              setOnboardingPhase("idle");
+              setForceShowWelcome(false);
+            } else if (onboardingPhase !== "instance") {
               setNewConnectedInstanceId("kommo");
               setShowCriteriaSetup(true);
             }
@@ -3016,11 +3041,8 @@ const App: React.FC = () => {
       />
     ) : null;
 
-  // Tela de boas-vindas (sem conexão ou onboarding de instância)
-  if (
-    onboardingPhase === "instance" ||
-    (!isConnected && (forceShowWelcome || !hasKommoWebhook || kommoConnect.open))
-  ) {
+  // Tela de conexão de instância (após critérios no 1º login)
+  if (onboardingPhase === "instance") {
     return (
       <>
         <WelcomeScreen
@@ -3028,29 +3050,8 @@ const App: React.FC = () => {
           onLogout={handleLogout}
           onConnect={handleAddConnection}
           onConnectKommo={handleConnectKommo}
-          onConnectAPI={() => {
-            publishNotice({
-              title: "Em breve",
-              message: "Conexão via WhatsApp API será implementada em breve.",
-            });
-          }}
-          advanceLabel={onboardingPhase === "instance" ? "Avançar" : "Pular"}
-          onSkip={
-            onboardingPhase === "instance"
-              ? handleAdvanceToQuestions
-              : () => {
-                  setForceShowWelcome(false);
-                  const fallbackInstanceId =
-                    newConnectedInstanceId ||
-                    connections[0]?.id ||
-                    (hasKommoWebhook ? "kommo" : null) ||
-                    WORKSPACE_CRITERIA_FLOW_ID;
-                  if (fallbackInstanceId !== WORKSPACE_CRITERIA_FLOW_ID) {
-                    setNewConnectedInstanceId(fallbackInstanceId);
-                  }
-                  setShowCriteriaSetup(true);
-                }
-          }
+          advanceLabel="Avançar"
+          onSkip={handleCompleteInstanceOnboarding}
         />
         {kommoWebhookOverlay}
       </>

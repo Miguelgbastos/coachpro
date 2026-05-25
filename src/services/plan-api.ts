@@ -52,7 +52,7 @@ export async function fetchPlan(): Promise<UserPlan | null> {
 }
 
 type IncrementUsageParams = {
-  source?: "app_classic" | "app_heatmap" | "kommo_widget" | "kommo_note";
+  source?: "app_classic" | "app_heatmap" | "app_full_analysis" | "kommo_widget" | "kommo_note";
   conversationId?: string;
   leadId?: string | number;
   instanceId?: string;

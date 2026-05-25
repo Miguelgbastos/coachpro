@@ -19,7 +19,7 @@ export interface ChatWindowProps {
     plan?: UserPlan | null;
     canAnalyze?: boolean;
     onIncrementUsage?: (params?: {
-      source?: "app_classic" | "app_heatmap" | "kommo_widget" | "kommo_note";
+      source?: "app_classic" | "app_heatmap" | "app_full_analysis" | "kommo_widget" | "kommo_note";
       idempotencyKey?: string;
       leadId?: string | number;
       conversationId?: string;

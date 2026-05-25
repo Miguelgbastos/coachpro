@@ -173,7 +173,13 @@ const aggregateUsageEvents = (events: UsageEventRow[]): UsageMetrics => {
     }
     const bucket = bySource[sourceKey];
 
-    if (event.source === "app_heatmap") {
+    if (event.source === "app_full_analysis") {
+      bucket.heatmaps += 1;
+      bucket.classicAnalyses += 1;
+      bucket.totalAnalyses += 1;
+      totalHeatmaps += 1;
+      totalClassicAnalyses += 1;
+    } else if (event.source === "app_heatmap") {
       bucket.heatmaps += 1;
       totalHeatmaps += 1;
     } else if (event.source === "app_classic") {
