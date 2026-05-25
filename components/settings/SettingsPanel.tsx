@@ -120,6 +120,48 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     null,
   );
   const [deactivatingKommo, setDeactivatingKommo] = useState(false);
+  const [activeTab, setActiveTab] = useState<
+    "plano" | "conexoes" | "criterios" | "automacao"
+  >("plano");
+
+  const settingsTabs = [
+    {
+      id: "plano" as const,
+      label: "Plano e Créditos",
+      icon: (
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+        </svg>
+      ),
+    },
+    {
+      id: "conexoes" as const,
+      label: "Conexões",
+      icon: (
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+        </svg>
+      ),
+    },
+    {
+      id: "criterios" as const,
+      label: "Critérios de Avaliação",
+      icon: (
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+        </svg>
+      ),
+    },
+    {
+      id: "automacao" as const,
+      label: "Automação Kanban",
+      icon: (
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+        </svg>
+      ),
+    },
+  ];
 
   /** URL guardada para copiar (inclui canal inativo até «Ativar»). */
   const kommoUrlToShow = React.useMemo(
@@ -244,144 +286,146 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [userId, connections, instanceCriteria, kommoRow?.webhook_url, kommoRow?.secret]);
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="p-3 sm:p-4 border-b bg-slate-900 text-white shrink-0">
-        <h3 className="font-bold flex items-center gap-2 text-sm sm:text-base">
-          <svg
-            className="w-5 h-5 text-emerald-400 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-            />
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-            />
-          </svg>
-          Ajustes
-        </h3>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-4 space-y-6 pb-20">
-        {/* Meu plano e créditos em destaque no topo */}
-        {onOpenCredits && (
-          <div className="space-y-3">
-            <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
-              Meu plano e créditos
-            </h5>
-            <button
-              type="button"
-              onClick={onOpenCredits}
-              className="w-full p-5 bg-linear-to-br from-emerald-50 to-white border-2 border-emerald-200 rounded-2xl shadow-sm flex items-center justify-between gap-4 hover:border-emerald-300 hover:from-emerald-50/80 transition-all text-left"
-              aria-label="Meu Plano e Créditos"
+    <div className="flex flex-col h-full min-h-0 bg-gray-50/50">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-10 pb-24">
+        <div className="max-w-5xl mx-auto w-full">
+          <div className="flex items-center mb-6 sm:mb-8 gap-3">
+            <svg
+              className="w-7 h-7 text-emerald-500 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
             >
-              <div className="flex items-center gap-4">
-                <div className="w-14 h-14 bg-emerald-500 rounded-2xl flex items-center justify-center text-white shadow-md">
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+              />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2"
+                d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+              />
+            </svg>
+            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Ajustes</h1>
+          </div>
+
+          <div className="flex flex-wrap gap-2 sm:gap-3 mb-6" role="tablist" aria-label="Secções de ajustes">
+            {settingsTabs.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-medium transition-all duration-200 rounded-full border shadow-sm ${
+                    isActive
+                      ? "bg-emerald-500 border-emerald-500 text-white shadow-emerald-500/20 -translate-y-0.5"
+                      : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900 hover:border-gray-300"
+                  }`}
+                >
+                  <span className={`mr-2 ${isActive ? "text-white" : "text-gray-400"}`}>
+                    {tab.icon}
+                  </span>
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-5 sm:p-6 md:p-8 min-h-[400px]">
+            {activeTab === "plano" && onOpenCredits && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                  Meu plano e créditos
+                </h3>
+                <button
+                  type="button"
+                  onClick={onOpenCredits}
+                  className="w-full flex items-center justify-between p-4 bg-white border border-emerald-300 rounded-xl hover:shadow-md transition-shadow group text-left"
+                  aria-label="Meu Plano e Créditos"
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div className="bg-emerald-500 p-3 rounded-lg text-white shrink-0">
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+                      </svg>
+                    </div>
+                    <div className="min-w-0">
+                      {planLoading ? (
+                        <p className="text-sm text-gray-500">Carregando plano...</p>
+                      ) : plan?.hasPlan ? (
+                        <>
+                          <h4 className="text-base sm:text-lg font-bold text-gray-800">
+                            {plan.channelsLimit} canal(is) · {plan.analysesPerMonth} análises/mês
+                          </h4>
+                          <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                            {plan.analysesUsedThisMonth} de {plan.analysesPerMonth} análises usadas
+                            este mês · {plan.currentUsages} disponíveis
+                            {plan.periodEnd && (
+                              <>
+                                {" "}
+                                · Renovação:{" "}
+                                {new Date(plan.periodEnd).toLocaleDateString("pt-BR")}
+                              </>
+                            )}
+                          </p>
+                        </>
+                      ) : (
+                        <h4 className="text-base sm:text-lg font-bold text-gray-800">
+                          Ver plano e créditos
+                        </h4>
+                      )}
+                    </div>
+                  </div>
                   <svg
-                    className="w-8 h-8"
+                    className="w-5 h-5 text-emerald-500 shrink-0 group-hover:translate-x-1 transition-transform"
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
                   >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth="2"
-                      d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z"
-                    />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
                   </svg>
-                </div>
-                <div>
-                  {planLoading ? (
-                    <p className="text-sm text-slate-500">
-                      Carregando plano...
-                    </p>
-                  ) : plan?.hasPlan ? (
-                    <>
-                      <p className="font-bold text-slate-800 text-base">
-                        {plan.channelsLimit} canal(is) · {plan.analysesPerMonth}{" "}
-                        análises/mês
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {plan.analysesUsedThisMonth} de {plan.analysesPerMonth}{" "}
-                        análises usadas este mês
-                        {" · "}
-                        {plan.currentUsages} disponíveis
-                        {plan.periodEnd && (
-                          <>
-                            {" "}
-                            · Renovação:{" "}
-                            {new Date(plan.periodEnd).toLocaleDateString(
-                              "pt-BR",
-                            )}
-                          </>
-                        )}
-                      </p>
-                    </>
-                  ) : (
-                    <p className="font-bold text-slate-800 text-base">
-                      Ver plano e créditos
-                    </p>
-                  )}
-                </div>
+                </button>
               </div>
-              <svg
-                className="w-6 h-6 text-emerald-500 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M9 5l7 7-7 7"
-                />
-              </svg>
-            </button>
-          </div>
-        )}
+            )}
 
-        <div className="space-y-3">
-          <div className="flex justify-between items-center px-1">
-            <div>
-              <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                Conexões
-              </h5>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                WhatsApp e Kommo CRM
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={onAddWhatsAppConnection}
-                className="text-[10px] font-bold px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-1"
-              >
-                + Adicionar WhatsApp
-              </button>
-              <button
-                type="button"
-                onClick={() => void onPrepareKommoWebhook()}
-                className="text-[10px] font-bold px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-1"
-              >
-                + Adicionar Kommo CRM
-              </button>
-            </div>
-          </div>
-          <div className="space-y-2">
+            {activeTab === "conexoes" && (
+              <div className="space-y-6">
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4 mb-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                      Conexões
+                    </h3>
+                    <p className="text-sm text-gray-500 mt-1">WhatsApp e Kommo CRM</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 sm:gap-3">
+                    <button
+                      type="button"
+                      onClick={onAddWhatsAppConnection}
+                      className="px-4 py-2 text-sm font-medium text-emerald-600 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
+                    >
+                      + Adicionar WhatsApp
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onPrepareKommoWebhook()}
+                      className="px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+                    >
+                      + Adicionar Kommo CRM
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-3">
             {connections.map((conn) => (
               <div
                 key={conn.id}
-                className="p-3 bg-white border border-slate-200 rounded-xl shadow-sm"
+                className="p-4 sm:p-5 bg-white border border-gray-200 rounded-xl shadow-sm"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -479,7 +523,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             ))}
 
             {/* Kommo CRM — mesma lista visual que uma instância */}
-            <div className="p-3 bg-white border border-blue-200 rounded-xl shadow-sm">
+            <div className="p-4 sm:p-5 bg-white border border-gray-200 rounded-xl shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
@@ -592,30 +636,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <>
                   {kommoUrlToShow ? (
                     <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <input
-                        value={kommoUrlToShow}
-                        readOnly
-                        className="w-full flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-800 text-[11px] font-mono break-all"
-                        aria-label="URL do webhook Kommo"
-                      />
-                      <div className="flex gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(kommoUrlToShow);
-                              setKommoWebhookCopied(true);
-                              window.setTimeout(() => setKommoWebhookCopied(false), 2000);
-                            } catch {
-                              setKommoWebhookCopied(true);
-                              window.setTimeout(() => setKommoWebhookCopied(false), 2000);
-                            }
-                          }}
-                          className="px-3 py-2 rounded-lg bg-blue-600 text-white text-[11px] font-black hover:bg-blue-700 min-w-[120px]"
-                        >
-                          {kommoWebhookCopied ? "Copiado" : "Copiar"}
-                        </button>
+                      <div className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-4 py-2 text-sm font-mono text-gray-600 overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
+                        {kommoUrlToShow}
                       </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(kommoUrlToShow);
+                            setKommoWebhookCopied(true);
+                            window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                          } catch {
+                            setKommoWebhookCopied(true);
+                            window.setTimeout(() => setKommoWebhookCopied(false), 2000);
+                          }
+                        }}
+                        className="flex items-center justify-center px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-colors shadow-sm shrink-0"
+                      >
+                        {kommoWebhookCopied ? "Copiado" : "Copiar"}
+                      </button>
                     </div>
                   ) : null}
                   {kommoIsInactiveConfigured ? (
@@ -642,9 +681,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             {connections.length === 0 && !kommoUrlToShow && (
-              <div className="p-6 text-center bg-slate-50 rounded-xl border-2 border-dashed border-slate-200">
+              <div className="p-6 text-center bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
                 <svg
-                  className="w-8 h-8 mx-auto text-slate-300 mb-2"
+                  className="w-8 h-8 mx-auto text-gray-300 mb-2"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -656,7 +695,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
                   />
                 </svg>
-                <p className="text-xs text-slate-400">Nenhuma conexão WhatsApp ativa</p>
+                <p className="text-xs text-gray-400">Nenhuma conexão WhatsApp ativa</p>
                 <button
                   onClick={onAddWhatsAppConnection}
                   className="mt-2 text-xs font-bold text-emerald-600 hover:text-emerald-700"
@@ -665,90 +704,96 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </button>
               </div>
             )}
-          </div>
-        </div>
+                </div>
+              </div>
+            )}
 
-        <div className="space-y-3">
-          <div className="px-1">
-            <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-              Critérios de Avaliação
-            </h5>
-          </div>
-          <p className="text-[11px] text-slate-500 px-1 leading-relaxed">
-            Um único questionário, pilares e frameworks para o seu workspace aplicam-se a todas as
-            conexões (WhatsApp e Kommo CRM).
-          </p>
-          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 space-y-3">
+            {activeTab === "criterios" && (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                    Critérios de Avaliação
+                  </h3>
+                  <p className="text-sm text-gray-600">
+                    Um único questionário, pilares e frameworks para o seu workspace aplicam-se a
+                    todas as conexões (WhatsApp e Kommo CRM).
+                  </p>
+                </div>
+                <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
             {workspaceCritSummary ? (
-              <p className="text-[11px] text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="font-black text-slate-800">Critérios da conta</span>
-                <span className="text-slate-400">-</span>
+              <p className="text-sm font-medium text-gray-800 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>Critérios da conta</span>
+                <span className="text-gray-300">—</span>
                 <span>
-                  Questionário:{" "}
+                  <span className="text-gray-500">Questionário:</span>{" "}
                   <span
                     className={
                       workspaceCritSummary.questionnaireDone
-                        ? "text-emerald-700 font-bold"
-                        : "text-amber-700 font-bold"
+                        ? "text-emerald-600 font-semibold"
+                        : "text-orange-500 font-semibold"
                     }
                   >
                     {workspaceCritSummary.questionnaireDone ? "preenchido" : "pendente"}
                   </span>
                 </span>
-                <span className="text-slate-400">-</span>
+                <span className="text-gray-300">—</span>
                 <span>
-                  Pilares:{" "}
+                  <span className="text-gray-500">Pilares:</span>{" "}
                   <span
                     className={
                       workspaceCritSummary.pillarsDone
-                        ? "text-emerald-700 font-bold"
-                        : "text-amber-700 font-bold"
+                        ? "text-emerald-600 font-semibold"
+                        : "text-orange-500 font-semibold"
                     }
                   >
                     {workspaceCritSummary.pillarsDone ? "configurados" : "pendentes"}
                   </span>
                 </span>
-                <span className="text-slate-400">-</span>
-                <span className="text-slate-500">
-                  Frameworks:{" "}
+                <span className="text-gray-300">—</span>
+                <span>
+                  <span className="text-gray-500">Frameworks:</span>{" "}
                   {workspaceCritSummary.frameworks.length > 0
                     ? workspaceCritSummary.frameworks.join(", ")
                     : "nenhum selecionado"}
                 </span>
               </p>
             ) : (
-              <p className="text-[11px] text-slate-500">
-                Nenhuma fonte disponível para configurar critérios. Conecte Kommo CRM ou WhatsApp acima.
+              <p className="text-sm text-gray-500">
+                Nenhuma fonte disponível para configurar critérios. Conecte Kommo CRM ou WhatsApp na
+                aba Conexões.
               </p>
             )}
-          </div>
+                </div>
           <button
             type="button"
             onClick={handleConfigureCriteriaShortcut}
-            className="w-full px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-[11px] font-black uppercase tracking-wide hover:bg-emerald-700 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+            className="w-full py-3 bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl font-bold tracking-wide transition-colors shadow-sm uppercase text-sm"
             aria-label="Configurar critérios"
           >
             Configurar critérios
           </button>
-        </div>
+              </div>
+            )}
 
-        {/* Automação por IA — Kanban */}
-        <div className="space-y-3">
-          <h5 className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
-            Automação por IA — Kanban
-          </h5>
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-            <AutomationPanel />
+            {activeTab === "automacao" && (
+              <div className="space-y-6">
+                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                  Automação por IA — Kanban
+                </h3>
+                <div className="border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+                  <AutomationPanel />
+                </div>
+                <div className="border border-gray-200 rounded-xl shadow-sm p-4">
+                  <AutomationSettings />
+                </div>
+              </div>
+            )}
           </div>
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4">
-            <AutomationSettings />
-          </div>
-        </div>
 
-        <div className="pt-6 border-t space-y-2">
+          <div className="mt-6 pt-4 border-t border-gray-200">
           <button
             onClick={onLogout}
-            className="w-full py-3 px-4 bg-slate-100 text-slate-600 font-bold rounded-xl hover:bg-red-50 hover:text-red-600 transition-all flex items-center justify-center gap-2 text-xs"
+            className="w-full py-3 px-4 bg-white border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-red-50 hover:text-red-600 hover:border-red-100 transition-all flex items-center justify-center gap-2 text-xs"
             aria-label="Encerrar Sessão"
           >
             <svg
@@ -766,6 +811,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </svg>
             Encerrar Sessão
           </button>
+          </div>
         </div>
       </div>
 
