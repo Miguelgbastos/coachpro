@@ -462,8 +462,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const handleAnalyzeHeatmap = async (
     messagesOverride?: Message[],
-    options?: { recordUsage?: boolean },
+    options?: { recordUsage?: boolean; saveToAnalysisHistory?: boolean },
   ): Promise<HeatmapAnalysis | null> => {
+    const shouldSaveToAnalysisHistory = options?.saveToAnalysisHistory === true;
     if (!session) return null;
     if (!canAnalyze) {
       publishNotice({
@@ -574,14 +575,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         onSaveHeatmap(session.id, result, session);
       }
 
-      // Também criar uma entrada de análise para compatibilidade
-      if (onSaveAnalysis) {
+      if (shouldSaveToAnalysisHistory && onSaveAnalysis) {
         const analysisEntry: AnalysisEntry = {
           id: Date.now().toString(),
           timestamp: new Date().toLocaleString("pt-BR"),
           promptUsed: "Análise Heatmap Score",
           result: {
-            score: result.nota_final * 10, // Converter para 0-100
+            score: result.nota_final * 10,
             strengths: Object.values(result.analise).map(
               (p) => p.justificativa,
             ),
@@ -624,7 +624,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       }
       return result;
     } catch (error) {
-      if (onSaveAnalysis) {
+      if (shouldSaveToAnalysisHistory && onSaveAnalysis) {
         const fallbackEntry = createFallbackAnalysisEntry(
           "Análise Heatmap Score (fallback por indisponibilidade)",
           error,
@@ -684,6 +684,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     await handleAnalyze(messagesForAnalysis, { recordUsage: false });
     const heatmapResult = await handleAnalyzeHeatmap(messagesForAnalysis, {
       recordUsage: false,
+      saveToAnalysisHistory: false,
     });
     await onIncrementUsage?.({
       source: "app_full_analysis",
