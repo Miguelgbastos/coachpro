@@ -2252,6 +2252,11 @@ const App: React.FC = () => {
 
   const handleBackToConnectionSelection = () => {
     if (onboardingPhase === "questions") {
+      setShowCriteriaSetup(false);
+      setOnboardingPhase("idle");
+      setOnboardingReady(false);
+      setForceShowWelcome(false);
+      void handleLogout();
       return;
     }
     setShowCriteriaSetup(false);
