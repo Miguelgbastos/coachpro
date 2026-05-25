@@ -593,8 +593,9 @@ const App: React.FC = () => {
   const [showCriteriaSetup, setShowCriteriaSetup] = useState(false);
   // ID da instância que acabou de conectar (para associar critérios)
   const [newConnectedInstanceId, setNewConnectedInstanceId] = useState<string | null>(null);
-  /** Fluxo de 1º login: instância → universais → framework → exclusivas. */
+  /** Fluxo de 1º login: critérios → instância (se necessário). */
   const [onboardingPhase, setOnboardingPhase] = useState<OnboardingPhase>("idle");
+  const [onboardingReady, setOnboardingReady] = useState(false);
 
   /**
    * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
@@ -732,48 +733,60 @@ const App: React.FC = () => {
     run();
   }, [user, loadingConnections]);
 
-  // 1º login: questionário → instância; utilizador já configurado entra direto no app
+  // Pós-login: instância → critérios (se faltarem) → app
   useEffect(() => {
-    if (!user?.id || loadingConnections || !hasLoadedFromStorage) return;
+    if (!user?.id) {
+      setOnboardingReady(false);
+      return;
+    }
+    if (loadingConnections || !hasLoadedFromStorage) {
+      setOnboardingReady(false);
+      return;
+    }
+
     let cancelled = false;
 
     void (async () => {
-      const hasCriteria = await supabasePersistence.hasSavedCriteria(user.id);
-      if (cancelled) return;
-
-      if (!hasCriteria) {
-        setOnboardingPhase("questions");
-        setShowCriteriaSetup(true);
-        setForceShowWelcome(false);
-        return;
-      }
-
-      const [savedInstances, kommoRow] = await Promise.all([
+      const [savedInstances, kommoRow, hasCriteria] = await Promise.all([
         supabasePersistence.getInstances(user.id),
         supabasePersistence.getKommoWebhook(user.id),
+        supabasePersistence.hasSavedCriteria(user.id),
       ]);
       if (cancelled) return;
 
-      const hasChannel =
+      const hasKommo = isKommoWebhookRowActive(kommoRow);
+      const hasInstance =
+        connections.length > 0 ||
         (savedInstances?.length ?? 0) > 0 ||
-        isKommoWebhookRowActive(kommoRow);
+        hasKommo;
 
-      if (hasChannel) {
+      if (hasKommo) {
+        setHasKommoWebhook(true);
+      }
+
+      if (hasInstance && hasCriteria) {
         setOnboardingPhase("idle");
         setForceShowWelcome(false);
         setShowCriteriaSetup(false);
         setIsConnected(true);
+      } else if (!hasCriteria) {
+        setOnboardingPhase("questions");
+        setShowCriteriaSetup(true);
+        setForceShowWelcome(false);
       } else {
         setOnboardingPhase("instance");
         setForceShowWelcome(true);
         setShowCriteriaSetup(false);
+        setIsConnected(false);
       }
+
+      setOnboardingReady(true);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [user?.id, loadingConnections, hasLoadedFromStorage]);
+  }, [user?.id, loadingConnections, hasLoadedFromStorage, connections]);
 
   // Ao logar: usar cache (localStorage), critérios do Supabase e conversas persistidas (widget Kommo / uso geral)
   useEffect(() => {
@@ -2162,13 +2175,32 @@ const App: React.FC = () => {
     }
   };
 
-  const handleInitialCriteriaSave = (criteria: CriteriaConfig, generatedPrompt?: string) => {
+  const handleInitialCriteriaSave = async (
+    criteria: CriteriaConfig,
+    generatedPrompt?: string,
+  ) => {
     const targetId = newConnectedInstanceId || connections[0]?.id;
     if (targetId) {
       updateInstanceCriteria(targetId, criteria, generatedPrompt);
     }
     setShowCriteriaSetup(false);
     setNewConnectedInstanceId(null);
+
+    const savedInstances = user?.id
+      ? await supabasePersistence.getInstances(user.id)
+      : [];
+    const hasInstance =
+      connections.length > 0 ||
+      (savedInstances?.length ?? 0) > 0 ||
+      hasKommoWebhook;
+
+    if (hasInstance) {
+      setOnboardingPhase("idle");
+      setForceShowWelcome(false);
+      setIsConnected(true);
+      return;
+    }
+
     setOnboardingPhase("instance");
     setForceShowWelcome(true);
     setIsConnected(false);
@@ -2949,8 +2981,8 @@ const App: React.FC = () => {
     );
   }
 
-  // Tela de carregamento enquanto verifica conexões existentes
-  if (loadingConnections) {
+  // Tela de carregamento enquanto verifica instâncias e onboarding
+  if (loadingConnections || !onboardingReady) {
     return <LoadingScreen />;
   }
 
@@ -2974,7 +3006,7 @@ const App: React.FC = () => {
         onSkip={handleSkipCriteriaSetup}
         onClose={handleBackToConnectionSelection}
         onSaved={({ criteria, generatedPrompt }) => {
-          handleInitialCriteriaSave(criteria, generatedPrompt);
+          void handleInitialCriteriaSave(criteria, generatedPrompt);
         }}
       />
     );
