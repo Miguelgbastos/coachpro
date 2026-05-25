@@ -747,6 +747,9 @@ const App: React.FC = () => {
     let cancelled = false;
 
     void (async () => {
+      await supabasePersistence.syncKommoInstanceRecord(user.id);
+      await supabasePersistence.syncWhatsappInstanceRecords(user.id, connections);
+
       const [savedInstances, kommoRow, hasCriteria] = await Promise.all([
         supabasePersistence.getInstances(user.id),
         supabasePersistence.getKommoWebhook(user.id),
@@ -1050,6 +1053,7 @@ const App: React.FC = () => {
             const hasActiveKommo = isKommoWebhookRowActive(kommoRow);
             if (hasActiveKommo) {
               setIsConnected(true);
+              await supabasePersistence.syncKommoInstanceRecord(user.id);
               setInstanceIdsWithSessions((prev) => {
                 const next = new Set(prev);
                 next.add("kommo");
@@ -1457,6 +1461,17 @@ const App: React.FC = () => {
     };
 
     const handleInstanceConnected = (data: { instanceId?: string }) => {
+      if (data?.instanceId && user?.id) {
+        const instId = data.instanceId;
+        const conn = connections.find((c) => c.id === instId);
+        void supabasePersistence.saveInstance(
+          user.id,
+          instId,
+          conn?.name?.trim() || instId,
+          conn?.phoneNumber,
+          "connected",
+        );
+      }
       loadInstances();
       // Quando a instância fica conectada, solicitar histórico (evita erro "não conectada" ao abrir antes do socket estar pronto)
       if (data?.instanceId) {
@@ -1466,21 +1481,26 @@ const App: React.FC = () => {
         });
       }
     };
-    const handleInstanceDisconnected = () => {
+    const handleInstanceDisconnected = (data: { instanceId?: string }) => {
+      const disconnectedId = data?.instanceId?.trim();
       loadInstances();
-      setSessions((prev) => prev.filter((s) => s.id.startsWith("kommo-")));
-      setInstanceCriteria((prev) => {
-        const next = new Map(prev);
-        for (const key of next.keys()) {
-          if (key !== "kommo") next.delete(key);
+      if (disconnectedId) {
+        setSessions((prev) =>
+          prev.filter((s) => {
+            const sessInstId = s.id.substring(0, s.id.lastIndexOf("-"));
+            return sessInstId === "kommo" || sessInstId !== disconnectedId;
+          }),
+        );
+        if (user?.id) {
+          void supabasePersistence.setInstanceStatus(
+            user.id,
+            disconnectedId,
+            "disconnected",
+          );
         }
-        return next;
-      });
-      if (user) {
-        supabasePersistence.deleteAllConversations(user.id).catch(() => {});
-        supabasePersistence.removeAllInstances(user.id).catch(() => {});
+        return;
       }
-      console.log("🧹 Dados limpos por desconexão de instância");
+      setSessions((prev) => prev.filter((s) => s.id.startsWith("kommo-")));
     };
 
     const handleHistoryBatch = (data: {
@@ -1703,6 +1723,10 @@ const App: React.FC = () => {
         merged.some((c) => c.status === "active" || c.status === "connecting") ||
           hasKommoWebhook,
       );
+      if (user?.id) {
+        await supabasePersistence.syncKommoInstanceRecord(user.id);
+        await supabasePersistence.syncWhatsappInstanceRecords(user.id, merged);
+      }
       return merged;
     } catch (error) {
       if (import.meta.env.DEV) {
@@ -1802,9 +1826,13 @@ const App: React.FC = () => {
       // Salvar instância no Supabase (status connected)
       if (user && instanceId) {
         const inst = instances.find((i) => i.id === instanceId);
-        supabasePersistence.saveInstance(
-          user.id, instanceId, inst?.name || instanceId, inst?.phoneNumber,
-        ).catch(() => {});
+        await supabasePersistence.saveInstance(
+          user.id,
+          instanceId,
+          inst?.name || instanceId,
+          inst?.phoneNumber,
+          "connected",
+        );
       }
 
       if (instanceId) {
@@ -1936,7 +1964,14 @@ const App: React.FC = () => {
       await whatsappAPI.restoreSession(instanceId);
       scheduleWhatsAppHistoryAfterReconnect(instanceId);
       if (user?.id) {
-        await supabasePersistence.setInstanceStatus(user.id, instanceId, "connected");
+        const conn = connections.find((c) => c.id === instanceId);
+        await supabasePersistence.saveInstance(
+          user.id,
+          instanceId,
+          conn?.name?.trim() || instanceId,
+          conn?.phoneNumber,
+          "connected",
+        );
       }
       // Restaurar pode demorar alguns segundos até o backend ficar "connected".
       await loadInstances();

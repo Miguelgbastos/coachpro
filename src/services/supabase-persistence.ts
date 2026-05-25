@@ -10,6 +10,10 @@ import type {
 
 const PLAYBOOK_GLOBAL_INSTANCE_ID = '';
 
+/** ID canónico da instância Kommo CRM na tabela `instances`. */
+export const KOMMO_CHANNEL_INSTANCE_ID = 'kommo';
+export const KOMMO_CHANNEL_INSTANCE_NAME = 'Kommo CRM';
+
 const normalizeCriteriaInstanceId = (instanceId?: string | null) =>
   instanceId === null || instanceId === undefined ? '' : instanceId;
 
@@ -223,11 +227,13 @@ export const supabasePersistence = {
       },
       { onConflict: 'user_id' },
     );
+    await this.syncKommoInstanceRecord(userId);
   },
 
   async removeKommoWebhook(userId: string): Promise<void> {
     if (!supabase) return;
     await supabase.from('webhooks_kommo').delete().eq('user_id', userId);
+    await this.removeInstance(userId, KOMMO_CHANNEL_INSTANCE_ID);
   },
 
   async getKommoWebhookEvents(
@@ -286,16 +292,78 @@ export const supabasePersistence = {
 
   // ==================== INSTANCES ====================
 
-  async saveInstance(userId: string, instanceId: string, name: string, phoneNumber?: string) {
+  async saveInstance(
+    userId: string,
+    instanceId: string,
+    name: string,
+    phoneNumber?: string,
+    status: 'connected' | 'disconnected' = 'connected',
+  ) {
     if (!supabase) return;
-    await supabase.from('instances').upsert({
-      user_id: userId,
-      instance_id: instanceId,
-      name,
-      status: 'connected',
-      phone_number: phoneNumber || null,
-      connected_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,instance_id' });
+    const now = new Date().toISOString();
+    const { error } = await supabase.from('instances').upsert(
+      {
+        user_id: userId,
+        instance_id: instanceId,
+        name,
+        status,
+        phone_number: phoneNumber || null,
+        connected_at: status === 'connected' ? now : null,
+        updated_at: now,
+      },
+      { onConflict: 'user_id,instance_id' },
+    );
+    if (error && import.meta.env.DEV) {
+      console.warn('[supabasePersistence] saveInstance:', error.message);
+    }
+  },
+
+  /**
+   * Garante registo em `instances` alinhado ao webhook Kommo (activo → connected, inactivo → disconnected).
+   */
+  async syncKommoInstanceRecord(userId: string): Promise<void> {
+    const row = await this.getKommoWebhook(userId);
+    if (!row?.webhook_url?.trim()) return;
+
+    const active = isKommoWebhookRowActive(row);
+    await this.saveInstance(
+      userId,
+      KOMMO_CHANNEL_INSTANCE_ID,
+      KOMMO_CHANNEL_INSTANCE_NAME,
+      undefined,
+      active ? 'connected' : 'disconnected',
+    );
+  },
+
+  /** Persiste instâncias WhatsApp visíveis na app que ainda não existem na BD. */
+  async syncWhatsappInstanceRecords(
+    userId: string,
+    connections: Array<{
+      id: string;
+      name?: string;
+      phoneNumber?: string;
+      status?: string;
+    }>,
+  ): Promise<void> {
+    await Promise.all(
+      connections
+        .filter((conn) => conn.id && conn.id !== KOMMO_CHANNEL_INSTANCE_ID)
+        .filter(
+          (conn) =>
+            conn.status === 'active' ||
+            conn.status === 'connecting' ||
+            conn.status === 'connected',
+        )
+        .map((conn) =>
+          this.saveInstance(
+            userId,
+            conn.id,
+            conn.name?.trim() || conn.id,
+            conn.phoneNumber,
+            conn.status === 'inactive' ? 'disconnected' : 'connected',
+          ),
+        ),
+    );
   },
 
   async setInstanceStatus(
@@ -1290,7 +1358,7 @@ export const supabasePersistence = {
     const kommoRow = await this.getKommoWebhook(userId);
     const hasKommo = isKommoWebhookRowActive(kommoRow);
     if (hasKommo) {
-      map.set("kommo", config);
+      map.set(KOMMO_CHANNEL_INSTANCE_ID, config);
     }
 
     return map;
