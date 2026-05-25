@@ -88,7 +88,7 @@ export const AutomationSettings: React.FC = () => {
 
   return (
     <div className="space-y-4">
-      <h3 className="text-sm font-bold text-slate-800">
+      <h3 className="text-sm font-bold text-slate-100">
         Configurar Política de Transição
       </h3>
 
@@ -98,7 +98,7 @@ export const AutomationSettings: React.FC = () => {
           <select
             value={selectedFrom}
             onChange={(e) => setSelectedFrom(e.target.value)}
-            className="w-full bg-slate-50 text-slate-700 text-xs rounded-lg p-2 outline-none border border-slate-200 focus:border-emerald-400"
+            className="w-full bg-[#0a0d12] text-slate-200 text-xs rounded-lg p-2 outline-none border border-slate-700/80 focus:border-emerald-500/50"
             aria-label="Estágio de origem"
           >
             <option value="">Selecionar...</option>
@@ -112,7 +112,7 @@ export const AutomationSettings: React.FC = () => {
           <select
             value={selectedTo}
             onChange={(e) => setSelectedTo(e.target.value)}
-            className="w-full bg-slate-50 text-slate-700 text-xs rounded-lg p-2 outline-none border border-slate-200 focus:border-emerald-400"
+            className="w-full bg-[#0a0d12] text-slate-200 text-xs rounded-lg p-2 outline-none border border-slate-700/80 focus:border-emerald-500/50"
             aria-label="Estágio de destino"
           >
             <option value="">Selecionar...</option>
@@ -131,8 +131,8 @@ export const AutomationSettings: React.FC = () => {
       </div>
 
       {editPolicy && (
-        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-          <h4 className="text-xs font-bold text-slate-700">
+        <div className="bg-[#11161d] border border-slate-800/80 rounded-xl p-4 space-y-3">
+          <h4 className="text-xs font-bold text-slate-200">
             {stages.find((s) => s.id === selectedFrom)?.name} →{" "}
             {stages.find((s) => s.id === selectedTo)?.name}
           </h4>
@@ -145,7 +145,7 @@ export const AutomationSettings: React.FC = () => {
                 onChange={(e) =>
                   setEditPolicy({ ...editPolicy, mode: e.target.value as AutomationPolicy["mode"] })
                 }
-                className="w-full bg-white text-slate-700 text-xs rounded-lg p-2 outline-none border border-slate-200"
+                className="w-full bg-[#0a0d12] text-slate-200 text-xs rounded-lg p-2 outline-none border border-slate-700/80"
                 aria-label="Modo de automação"
               >
                 <option value="manual_only">Apenas manual</option>
@@ -191,7 +191,7 @@ export const AutomationSettings: React.FC = () => {
                     min_review_count: parseInt(e.target.value) || 30,
                   })
                 }
-                className="w-full bg-white text-slate-700 text-xs rounded-lg p-2 outline-none border border-slate-200"
+                className="w-full bg-[#0a0d12] text-slate-200 text-xs rounded-lg p-2 outline-none border border-slate-700/80"
                 aria-label="Mínimo de revisões"
               />
             </div>
@@ -251,7 +251,7 @@ export const AutomationSettings: React.FC = () => {
                 }
                 className="rounded border-slate-300 accent-emerald-500"
               />
-              <label htmlFor="always_human_settings" className="text-xs text-slate-600">
+              <label htmlFor="always_human_settings" className="text-xs text-slate-400">
                 Sempre exigir humano
               </label>
             </div>
@@ -286,9 +286,9 @@ export const AutomationSettings: React.FC = () => {
             return (
               <div
                 key={p.id}
-                className="bg-slate-50 border border-slate-100 rounded-lg p-2.5 flex items-center justify-between text-[11px]"
+                className="bg-[#11161d] border border-slate-800/60 rounded-lg p-2.5 flex items-center justify-between text-[11px]"
               >
-                <span className="text-slate-600 font-medium">
+                <span className="text-slate-300 font-medium">
                   {from?.name ?? "?"} → {to?.name ?? "?"}
                 </span>
                 <span className="text-slate-400">

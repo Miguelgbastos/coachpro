@@ -33,16 +33,16 @@ const PILARES = [
 
 const getScoreColor = (nota: number, max = 10): string => {
   const pct = (nota / max) * 100;
-  if (pct < 30) return "text-red-600 bg-red-100 border-red-200";
-  if (pct < 70) return "text-amber-600 bg-amber-100 border-amber-200";
-  return "text-emerald-600 bg-emerald-100 border-emerald-200";
+  if (pct < 30) return "text-red-400 bg-red-500/15 border-red-500/30";
+  if (pct < 70) return "text-amber-400 bg-amber-500/100/15 border-amber-500/30";
+  return "text-emerald-400 bg-emerald-500/100/15 border-emerald-500/30";
 };
 
 const getBarColor = (nota: number, max = 10): string => {
   const pct = (nota / max) * 100;
   if (pct < 30) return "bg-red-500";
-  if (pct < 70) return "bg-amber-500";
-  return "bg-emerald-500";
+  if (pct < 70) return "bg-amber-500/100";
+  return "bg-emerald-500/100";
 };
 
 const sessionMatchesSource = (
@@ -67,18 +67,18 @@ const getConnectionStatusLabel = (status: ConnectionInstance["status"] | undefin
 
 const getConnectionStatusBadgeClass = (status: ConnectionInstance["status"] | undefined) => {
   if (status === "active")
-    return "bg-emerald-100 text-emerald-800 border border-emerald-200";
+    return "bg-emerald-500/100/15 text-emerald-400 border border-emerald-500/30";
   if (status === "connecting")
-    return "bg-amber-100 text-amber-800 border border-amber-200";
+    return "bg-amber-500/100/15 text-amber-400 border border-amber-500/30";
   if (status === "inactive")
-    return "bg-slate-100 text-slate-600 border border-slate-200";
-  return "bg-amber-50 text-amber-800 border border-amber-200";
+    return "bg-slate-700/40 text-slate-400 border border-slate-600/50";
+  return "bg-amber-500/100/15 text-amber-400 border border-amber-500/30";
 };
 
 /** Cor para percentual 0-100 (bloco sólido com texto branco) */
 const getScoreColor100 = (value: number): string => {
-  if (value >= 70) return "bg-emerald-500";
-  if (value >= 40) return "bg-amber-500";
+  if (value >= 70) return "bg-emerald-500/100";
+  if (value >= 40) return "bg-amber-500/100";
   return "bg-red-500";
 };
 
@@ -106,6 +106,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   sessions,
   connections,
   hasKommoWebhook,
+  initialSummary,
   onRenameConnection,
   onDisconnectInstance,
   onReconnect,
@@ -134,20 +135,33 @@ export const Dashboard: React.FC<DashboardProps> = ({
   >({});
   const [frameworksMapVersion, setFrameworksMapVersion] = useState(0);
   const [metricSessions, setMetricSessions] = useState<typeof sessions>(sessions);
-  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
-  const [loadingMetricSessions, setLoadingMetricSessions] = useState(true);
+  const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(
+    initialSummary ?? null,
+  );
+  const [loadingMetricSessions, setLoadingMetricSessions] = useState(!initialSummary);
 
   useEffect(() => {
     setMetricSessions(sessions);
   }, [sessions]);
 
   useEffect(() => {
+    if (initialSummary) {
+      setDashboardSummary(initialSummary);
+    }
+  }, [initialSummary]);
+
+  useEffect(() => {
     if (!userId) {
       setLoadingMetricSessions(false);
       return;
     }
+    if (initialSummary) {
+      setLoadingMetricSessions(false);
+    }
     let cancelled = false;
-    setLoadingMetricSessions(true);
+    if (!initialSummary) {
+      setLoadingMetricSessions(true);
+    }
     void fetchDashboardData()
       .then((data) => {
         if (cancelled || !data) return;
@@ -160,7 +174,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, initialSummary]);
 
   const formatPhoneNumber = (raw?: string): string => {
     if (!raw) return "Sem telefone";
@@ -677,13 +691,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-slate-50 p-6">
+    <div className="h-full w-full overflow-y-auto bg-[#0f1419] p-6 text-slate-200">
       <div className="max-w-7xl mx-auto space-y-6">
         {/* Header */}
         <div className="mb-8 flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
-            <p className="text-sm text-slate-500 mt-1">
+            <h1 className="text-2xl font-bold text-slate-100">Dashboard</h1>
+            <p className="text-sm text-slate-400 mt-1">
               Visão consolidada de performance por fonte
             </p>
           </div>
@@ -692,7 +706,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <button
                 type="button"
                 onClick={() => void onLogout()}
-                className="px-4 py-2 rounded-lg bg-white text-slate-700 text-sm font-bold border border-slate-200 hover:bg-slate-50 transition-colors"
+                className="px-4 py-2 rounded-lg bg-[#161b22] text-slate-300 text-sm font-bold border border-slate-800/80 hover:bg-[#11161d] transition-colors"
                 aria-label="Sair da conta"
                 title="Sair"
               >
@@ -711,9 +725,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Top KPIs - cards com barra lateral e ícone */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-          <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
+          <div className="bg-[#161b22] rounded-xl p-5 border border-slate-800/80 shadow-sm relative overflow-hidden">
             <div
-              className="absolute top-0 left-0 w-1 h-full bg-emerald-500"
+              className="absolute top-0 left-0 w-1 h-full bg-emerald-500/100"
               aria-hidden
             />
             <div className="flex justify-between items-start">
@@ -721,7 +735,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
                   Média Geral
                 </p>
-                <h2 className="text-4xl font-bold text-slate-900">
+                <h2 className="text-4xl font-bold text-slate-100">
                   {overallAverage != null ? overallAverage.toFixed(1) : "0.0"}
                   <span className="text-base font-normal text-slate-400 ml-1">
                     /10
@@ -729,7 +743,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </h2>
               </div>
               <div
-                className="p-2 bg-emerald-50 rounded-lg text-emerald-600"
+                className="p-2 bg-emerald-500/10 rounded-lg text-emerald-400"
                 aria-hidden
               >
                 <svg
@@ -751,9 +765,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Nota média de todas as fontes (heatmap)
             </div>
           </div>
-          <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
+          <div className="bg-[#161b22] rounded-xl p-5 border border-slate-800/80 shadow-sm relative overflow-hidden">
             <div
-              className="absolute top-0 left-0 w-1 h-full bg-blue-500"
+              className="absolute top-0 left-0 w-1 h-full bg-blue-500/100"
               aria-hidden
             />
             <div className="flex justify-between items-start">
@@ -761,12 +775,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
                   Total de Sessões
                 </p>
-                <h2 className="text-4xl font-bold text-slate-900">
+                <h2 className="text-4xl font-bold text-slate-100">
                   {dashboardSummary?.totalSessions ?? metricSessions.length}
                 </h2>
               </div>
               <div
-                className="p-2 bg-blue-50 rounded-lg text-blue-600"
+                className="p-2 bg-blue-500/10 rounded-lg text-blue-400"
                 aria-hidden
               >
                 <svg
@@ -788,9 +802,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               Conversas monitoradas
             </div>
           </div>
-          <div className="bg-white rounded-xl p-5 border border-slate-200 shadow-sm relative overflow-hidden">
+          <div className="bg-[#161b22] rounded-xl p-5 border border-slate-800/80 shadow-sm relative overflow-hidden">
             <div
-              className="absolute top-0 left-0 w-1 h-full bg-purple-500"
+              className="absolute top-0 left-0 w-1 h-full bg-purple-500/100"
               aria-hidden
             />
             <div className="flex justify-between items-start">
@@ -798,12 +812,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">
                   Conexões ligadas
                 </p>
-                <h2 className="text-4xl font-bold text-slate-900">
+                <h2 className="text-4xl font-bold text-slate-100">
                   {connectedLiveCount}
                 </h2>
               </div>
               <div
-                className="p-2 bg-purple-50 rounded-lg text-purple-600"
+                className="p-2 bg-purple-500/10 rounded-lg text-purple-400"
                 aria-hidden
               >
                 <svg
@@ -827,7 +841,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
         {/* Instâncias Ativas */}
         {sourceStats.length === 0 ? (
-          <div className="bg-white rounded-2xl p-12 border border-slate-200 text-center">
+          <div className="bg-[#161b22] rounded-2xl p-12 border border-slate-800/80 text-center">
             <svg
               className="w-16 h-16 mx-auto text-slate-300 mb-4"
               fill="none"
@@ -852,7 +866,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         ) : (
           <div className="space-y-6">
-            <h2 className="text-lg font-bold text-slate-900">
+            <h2 className="text-lg font-bold text-slate-100">
               Desempenho por instância
             </h2>
             <p className="text-xs text-slate-500 mb-2">
@@ -871,10 +885,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
               return (
               <div
                 key={source.sourceId}
-                className="bg-white rounded-2xl border border-slate-200 shadow-sm"
+                className="bg-[#161b22] rounded-2xl border border-slate-800/80 shadow-sm"
               >
                 {/* Instance Header */}
-                <div className="p-6 border-b border-slate-100 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div className="p-6 border-b border-slate-800/60 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                   {(() => {
                     const conn = connectionById.get(source.sourceId);
                     const isKommoSource = source.sourceId === "kommo";
@@ -895,21 +909,21 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         : "Sem registo de ligação";
                     const statusClass = isKommoSource
                       ? hasKommoWebhook
-                        ? "bg-blue-50 text-blue-800 border border-blue-200"
-                        : "bg-slate-100 text-slate-600 border border-slate-200"
+                        ? "bg-blue-500/10 text-blue-800 border border-blue-200"
+                        : "bg-slate-100 text-slate-400 border border-slate-800/80"
                       : conn
                         ? getConnectionStatusBadgeClass(status)
-                        : "bg-amber-50 text-amber-900 border border-amber-200";
+                        : "bg-amber-500/10 text-amber-900 border border-amber-200";
                     return (
                       <div>
                         <div className="flex items-center gap-3 flex-wrap">
                           {!isEditing ? (
-                            <h3 className="text-xl font-bold text-slate-900">
+                            <h3 className="text-xl font-bold text-slate-100">
                               {isKommoSource ? "Kommo CRM" : `${phoneLabel} - ${displayName}`}
                             </h3>
                           ) : (
                             <div className="flex items-center gap-2 flex-wrap">
-                              <span className="text-sm font-semibold text-slate-700">
+                              <span className="text-sm font-semibold text-slate-300">
                                 {isKommoSource ? "Kommo CRM" : phoneLabel}
                               </span>
                               <span className="text-slate-300">-</span>
@@ -933,7 +947,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 type="button"
                                 onClick={cancelEditingName}
                                 disabled={isSaving}
-                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-300 hover:bg-slate-700"
                               >
                                 Cancelar
                               </button>
@@ -958,7 +972,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => onReconnect(source.sourceId)}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200"
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-500/10 text-amber-400 hover:bg-amber-100 border border-amber-200"
                             >
                               Reconectar
                             </button>
@@ -967,7 +981,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => startEditingName(source.sourceId)}
-                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-500/10 text-emerald-700 hover:bg-emerald-100"
                             >
                               Editar nome
                             </button>
@@ -992,7 +1006,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   })()}
                   <div className="flex flex-col items-end">
                     <div className="flex items-baseline gap-1">
-                      <span className="text-4xl font-black text-slate-900">
+                      <span className="text-4xl font-black text-slate-100">
                         {source.averageHeatmap.nota_final.toFixed(1)}
                       </span>
                       <span className="text-sm font-medium text-slate-400">
@@ -1008,7 +1022,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="p-6">
                   {/* Análise de Pilares */}
                   <div className="mb-8">
-                    <h4 className="text-sm font-semibold text-slate-800 mb-4 flex items-center">
+                    <h4 className="text-sm font-semibold text-slate-200 mb-4 flex items-center">
                       Análise de Pilares
                       <div
                         className="h-px bg-slate-100 flex-grow ml-4"
@@ -1026,10 +1040,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         return (
                           <div
                             key={pilar.key}
-                            className="bg-slate-50 rounded-xl border border-slate-100 p-4 hover:border-slate-300 transition-colors"
+                            className="bg-[#11161d] rounded-xl border border-slate-800/60 p-4 hover:border-slate-300 transition-colors"
                           >
                             <div className="flex justify-between items-start mb-3">
-                              <div className="flex items-center gap-2 text-slate-600">
+                              <div className="flex items-center gap-2 text-slate-400">
                                 <span>{pilar.emoji}</span>
                                 <span className="text-sm font-semibold">
                                   {pilar.label}
@@ -1041,7 +1055,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                                 {nota.toFixed(1)}
                               </div>
                             </div>
-                            <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="w-full h-2 bg-slate-700 rounded-full overflow-hidden">
                               <div
                                 className={`h-full ${getBarColor(nota)} transition-all duration-500`}
                                 style={{
@@ -1057,7 +1071,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                   {/* Aderência a Metodologias */}
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-800 mb-4 flex items-center">
+                    <h4 className="text-sm font-semibold text-slate-200 mb-4 flex items-center">
                       Aderência a Metodologias
                       <div
                         className="h-px bg-slate-100 flex-grow ml-4"
@@ -1073,25 +1087,25 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           numValue === 0
                             ? "border-red-50 text-red-600"
                             : numValue >= 70
-                              ? "border-emerald-50 text-emerald-600"
+                              ? "border-emerald-50 text-emerald-400"
                               : numValue >= 40
                                 ? "border-amber-50 text-amber-600"
                                 : "border-red-50 text-red-600";
                         return (
                           <div
                             key={idx}
-                            className="flex items-center justify-between p-4 rounded-xl border border-slate-100 bg-white shadow-[0_2px_10px_-4px_rgba(0,0,0,0.05)]"
+                            className="flex items-center justify-between p-4 rounded-xl border border-slate-800/60 bg-[#161b22] shadow-[0_2px_10px_-4px_rgba(0,0,0,0.05)]"
                           >
                             <div>
                               <p className="text-xs text-slate-400 font-medium uppercase tracking-wider">
                                 {adMetric.subtitle}
                               </p>
-                              <p className="text-sm font-bold text-slate-800 mt-0.5">
+                              <p className="text-sm font-bold text-slate-200 mt-0.5">
                                 {adMetric.title}
                               </p>
                             </div>
                             <div
-                              className={`flex items-center justify-center w-12 h-12 rounded-full border-4 ${circleColor} bg-white`}
+                              className={`flex items-center justify-center w-12 h-12 rounded-full border-4 ${circleColor} bg-[#161b22]`}
                             >
                               <span className="text-sm font-bold">
                                 {numValue}%
@@ -1105,12 +1119,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
 
                 {/* Card Footer */}
-                <div className="px-6 py-4 bg-slate-50 border-t border-slate-100 rounded-b-2xl flex flex-wrap justify-between items-center gap-3">
+                <div className="px-6 py-4 bg-[#11161d] border-t border-slate-800/60 rounded-b-2xl flex flex-wrap justify-between items-center gap-3">
                   <span className="text-sm text-slate-500 font-medium">
                     Score Médio (Análises Clássicas)
                   </span>
                   <div className="flex items-center gap-4">
-                    <span className="text-sm font-bold text-slate-900 bg-white px-3 py-1 rounded-md border border-slate-200 shadow-sm">
+                    <span className="text-sm font-bold text-slate-100 bg-[#161b22] px-3 py-1 rounded-md border border-slate-800/80 shadow-sm">
                       {source.averageScore > 0
                         ? `${source.averageScore.toFixed(1)}%`
                         : "—"}
@@ -1127,10 +1141,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
 
         {/* Radar de Objeções */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div className="bg-[#161b22] rounded-xl border border-slate-800/80 shadow-sm p-6">
           <div className="flex items-center gap-3 mb-2">
             <div
-              className="p-2 bg-amber-50 rounded-lg text-amber-600"
+              className="p-2 bg-amber-500/10 rounded-lg text-amber-600"
               aria-hidden
             >
               <svg
@@ -1148,7 +1162,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </svg>
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-100">
                 Radar de Objeções
               </h2>
               <p className="text-sm text-slate-500">
@@ -1167,7 +1181,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 {objectionRadar.list.map(({ tipo, count }) => (
                   <li key={tipo} className="flex flex-col gap-1">
                     <div className="flex justify-between items-baseline text-sm">
-                      <span className="font-medium text-slate-700">{tipo}</span>
+                      <span className="font-medium text-slate-300">{tipo}</span>
                       <span className="text-slate-500">
                         {count} {count === 1 ? "ocorrência" : "ocorrências"}
                       </span>
@@ -1180,7 +1194,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       aria-valuemax={objectionRadar.maxCount}
                     >
                       <div
-                        className="h-full rounded-full bg-amber-500"
+                        className="h-full rounded-full bg-amber-500/100"
                         style={{
                           width: `${objectionRadar.maxCount ? (count / objectionRadar.maxCount) * 100 : 0}%`,
                         }}
@@ -1189,7 +1203,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </li>
                 ))}
               </ul>
-              <div className="mt-5 pt-4 border-t border-slate-100">
+              <div className="mt-5 pt-4 border-t border-slate-800/60">
                 <a
                   href="#"
                   className="text-sm font-medium text-amber-600 hover:text-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 rounded"
@@ -1204,10 +1218,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {/* Script ideal (a partir de vendas fechadas) */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div className="bg-[#161b22] rounded-xl border border-slate-800/80 shadow-sm p-6">
           <div className="flex items-center gap-3 mb-2">
             <div
-              className="p-2 bg-emerald-50 rounded-lg text-emerald-600"
+              className="p-2 bg-emerald-500/10 rounded-lg text-emerald-400"
               aria-hidden
             >
               <svg
@@ -1225,7 +1239,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </svg>
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">Script ideal</h2>
+              <h2 className="text-lg font-bold text-slate-100">Script ideal</h2>
               <p className="text-sm text-slate-500">
                 Baseado nas conversas marcadas como vendas fechadas
               </p>
@@ -1236,7 +1250,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <p className="text-sm text-slate-400 py-4">Carregando...</p>
           ) : idealScript ? (
             <div className="py-2">
-              <p className="text-sm font-bold text-slate-700 mb-2">
+              <p className="text-sm font-bold text-slate-300 mb-2">
                 {idealScript.titulo}
               </p>
               <p className="text-xs text-slate-500 line-clamp-2 mb-3">
@@ -1245,7 +1259,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <button
                 type="button"
                 onClick={() => setShowIdealScriptModal(true)}
-                className="text-sm font-semibold text-emerald-600 hover:text-emerald-700"
+                className="text-sm font-semibold text-emerald-400 hover:text-emerald-700"
               >
                 Ver script completo
               </button>
@@ -1261,7 +1275,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             type="button"
             onClick={handleGenerateIdealScript}
             disabled={closedSalesSessions.length < 1 || generatingIdealScript}
-            className="mt-3 w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="mt-3 w-full py-2.5 px-4 text-sm font-semibold rounded-lg bg-emerald-500/10 text-emerald-400 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {generatingIdealScript
               ? "Gerando..."
@@ -1272,7 +1286,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {/* Insights do Coach (IA) */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+        <div className="bg-[#161b22] rounded-xl border border-slate-800/80 shadow-sm p-6">
           <div className="flex items-center gap-3 mb-4">
             <div
               className="p-2 bg-violet-50 rounded-lg text-violet-600"
@@ -1293,7 +1307,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </svg>
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">
+              <h2 className="text-lg font-bold text-slate-100">
                 Insights do Coach
               </h2>
               <p className="text-sm text-slate-500">
@@ -1329,7 +1343,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
                   Diagnóstico
                 </h4>
-                <p className="text-sm text-slate-700 leading-relaxed">
+                <p className="text-sm text-slate-300 leading-relaxed">
                   {aiInsights.diagnostico}
                 </p>
               </div>
@@ -1337,23 +1351,23 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">
                   Ações para esta semana
                 </h4>
-                <ol className="list-decimal list-inside space-y-2 text-sm text-slate-700">
+                <ol className="list-decimal list-inside space-y-2 text-sm text-slate-300">
                   {(aiInsights.acoes ?? []).map((acao, i) => (
                     <li key={i}>{acao}</li>
                   ))}
                 </ol>
               </div>
-              <div className="pt-4 border-t border-slate-100">
+              <div className="pt-4 border-t border-slate-800/60">
                 <h4 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">
                   Recomendações
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {aiInsights.recomendacoes?.livro && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
+                    <div className="p-3 rounded-lg bg-[#11161d] border border-slate-800/60">
                       <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">
                         Livro
                       </p>
-                      <p className="text-sm font-medium text-slate-800">
+                      <p className="text-sm font-medium text-slate-200">
                         {aiInsights.recomendacoes.livro.titulo}
                       </p>
                       <p className="text-xs text-slate-500">
@@ -1362,11 +1376,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   )}
                   {aiInsights.recomendacoes?.podcast && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
+                    <div className="p-3 rounded-lg bg-[#11161d] border border-slate-800/60">
                       <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">
                         Podcast
                       </p>
-                      <p className="text-sm font-medium text-slate-800">
+                      <p className="text-sm font-medium text-slate-200">
                         {aiInsights.recomendacoes.podcast.programa}
                       </p>
                       <p className="text-xs text-slate-500">
@@ -1375,11 +1389,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     </div>
                   )}
                   {aiInsights.recomendacoes?.video && (
-                    <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
+                    <div className="p-3 rounded-lg bg-[#11161d] border border-slate-800/60">
                       <p className="text-[10px] font-bold text-slate-400 uppercase mb-1">
                         Vídeo
                       </p>
-                      <p className="text-sm font-medium text-slate-800">
+                      <p className="text-sm font-medium text-slate-200">
                         {aiInsights.recomendacoes.video.titulo}
                       </p>
                       <p className="text-xs text-slate-500 mb-2">

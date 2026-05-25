@@ -101,36 +101,36 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
     : false;
 
   return (
-    <div className="h-full flex flex-col p-6 overflow-auto">
+    <div className="h-full flex flex-col p-6 overflow-auto bg-[#0f1419] text-slate-200">
       <div className="max-w-2xl mx-auto w-full">
-        <h1 className="text-2xl font-bold text-slate-800 mb-6">Meu Plano e Créditos</h1>
+        <h1 className="text-2xl font-bold text-slate-100 mb-6">Meu Plano e Créditos</h1>
 
         <div className="space-y-4 mb-8">
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-[#161b22] rounded-xl border border-slate-800/80 p-6 shadow-sm">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 bg-emerald-100 rounded-xl flex items-center justify-center text-emerald-600">
+              <div className="w-12 h-12 bg-emerald-500/15 rounded-xl flex items-center justify-center text-emerald-400">
                 <IconMessageSquare />
               </div>
               <div>
-                <h2 className="font-semibold text-slate-800">Canais WhatsApp</h2>
-                <p className="text-sm text-slate-500">
+                <h2 className="font-semibold text-slate-100">Canais WhatsApp</h2>
+                <p className="text-sm text-slate-400">
                   {plan?.channelsLimit ?? 0} de {plan?.channelsLimit ?? 0} utilizados
                 </p>
               </div>
             </div>
-            <p className="text-slate-600 text-sm">
+            <p className="text-slate-400 text-sm">
               {connectionsCount} canal(is) conectado(s).{" "}
               {!canAddChannel && plan && "Você atingiu o limite. Compre mais canais para conectar mais números."}
             </p>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+          <div className="bg-[#161b22] rounded-xl border border-slate-800/80 p-6 shadow-sm">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 bg-amber-100 rounded-xl flex items-center justify-center text-amber-600">
+              <div className="w-12 h-12 bg-amber-500/15 rounded-xl flex items-center justify-center text-amber-400">
                 <IconBarChart />
               </div>
               <div>
-                <h2 className="font-semibold text-slate-800">
+                <h2 className="font-semibold text-slate-100">
                   Análises usadas este mês
                 </h2>
                 <p className="text-sm text-slate-500">
@@ -141,7 +141,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
                 </p>
               </div>
             </div>
-            <p className="text-slate-600 text-sm">
+            <p className="text-slate-400 text-sm">
               {!canAnalyzeMore && plan
                 ? "Você atingiu o limite de análises. Compre mais créditos para continuar."
                 : "Cada análise de conversa consome 1 crédito."}
@@ -166,10 +166,10 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
           </div>
         ) : null}
 
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm">
+        <div className="bg-[#161b22] rounded-xl border border-slate-800/80 p-6 shadow-sm">
           <div className="flex items-center gap-3 mb-4">
             <span className="text-emerald-600"><IconCreditCard /></span>
-            <h2 className="font-semibold text-slate-800">Comprar mais créditos ou canais</h2>
+            <h2 className="font-semibold text-slate-100">Comprar mais créditos ou canais</h2>
           </div>
 
           <div className="grid gap-4 mb-6">
@@ -185,7 +185,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
                 onChange={(e) => setChannels(Number(e.target.value))}
                 className="w-full h-2 bg-emerald-200 rounded-lg accent-emerald-600"
               />
-              <p className="text-sm text-slate-600 mt-1">{channels} canais × R$99 = R${channels * 99}/mês</p>
+              <p className="text-sm text-slate-400 mt-1">{channels} canais × R$99 = R${channels * 99}/mês</p>
             </div>
 
             <div>
@@ -201,7 +201,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
                 onChange={(e) => setAnalysesPerMonth(Number(e.target.value))}
                 className="w-full h-2 bg-amber-200 rounded-lg accent-amber-500"
               />
-              <p className="text-sm text-slate-600 mt-1">
+              <p className="text-sm text-slate-400 mt-1">
                 {analysesPerMonth} análises × R$1 = R${analysesPerMonth}/mês
               </p>
             </div>

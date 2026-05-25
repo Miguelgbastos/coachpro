@@ -127,11 +127,11 @@ export const AutomationPanel: React.FC = () => {
 
   return (
     <div className="overflow-hidden">
-      <div className="px-4 py-3 border-b border-slate-100">
-        <h3 className="text-sm font-bold text-slate-800">
+      <div className="px-4 py-3 border-b border-slate-800/80">
+        <h3 className="text-sm font-bold text-slate-100">
           Transições do Pipeline
         </h3>
-        <p className="text-[10px] text-slate-400 mt-0.5">
+        <p className="text-[10px] text-slate-500 mt-0.5">
           Métricas de performance da IA por transição.
         </p>
       </div>
@@ -139,7 +139,7 @@ export const AutomationPanel: React.FC = () => {
       <div className="overflow-x-auto">
         <table className="w-full text-[11px]">
           <thead>
-            <tr className="text-slate-400 border-b border-slate-100">
+            <tr className="text-slate-500 border-b border-slate-800/60">
               <th className="text-left px-3 py-2 font-semibold">De → Para</th>
               <th className="text-center px-2 py-2 font-semibold">Modo</th>
               <th className="text-center px-2 py-2 font-semibold">Conf.</th>
@@ -160,9 +160,9 @@ export const AutomationPanel: React.FC = () => {
               return (
                 <tr
                   key={key}
-                  className="border-b border-slate-50 hover:bg-slate-50/50"
+                  className="border-b border-slate-800/40 hover:bg-slate-800/30"
                 >
-                  <td className="px-3 py-2 text-slate-700">
+                  <td className="px-3 py-2 text-slate-300">
                     <span style={{ color: row.fromStage.color }} className="font-medium">
                       {row.fromStage.name}
                     </span>
@@ -182,7 +182,7 @@ export const AutomationPanel: React.FC = () => {
                         )
                       }
                       disabled={savingId === key}
-                      className="bg-slate-50 text-slate-700 text-[10px] rounded px-1.5 py-1 outline-none border border-slate-200 focus:border-emerald-400"
+                      className="bg-[#0a0d12] text-slate-200 text-[10px] rounded px-1.5 py-1 outline-none border border-slate-700/80 focus:border-emerald-500/50"
                       aria-label={`Modo de automação ${row.fromStage.name} para ${row.toStage.name}`}
                     >
                       {Object.entries(MODE_LABELS).map(([value, label]) => (
@@ -192,16 +192,16 @@ export const AutomationPanel: React.FC = () => {
                       ))}
                     </select>
                   </td>
-                  <td className="text-center px-2 py-2 text-slate-600">
+                  <td className="text-center px-2 py-2 text-slate-400">
                     {m ? `${Math.round(Number(m.average_confidence) * 100)}%` : "—"}
                   </td>
-                  <td className="text-center px-2 py-2 text-slate-600">
+                  <td className="text-center px-2 py-2 text-slate-400">
                     {m ? `${Math.round(Number(m.approval_rate) * 100)}%` : "—"}
                   </td>
-                  <td className="text-center px-2 py-2 text-slate-600">
+                  <td className="text-center px-2 py-2 text-slate-400">
                     {m ? `${Math.round(Number(m.reversal_rate) * 100)}%` : "—"}
                   </td>
-                  <td className="text-center px-2 py-2 text-slate-600">
+                  <td className="text-center px-2 py-2 text-slate-400">
                     {totalReviewed || "—"}
                   </td>
                   <td className="text-center px-2 py-2">

@@ -23,7 +23,7 @@ const getStatusColor = (status: ConnectionInstance["status"]) => {
     case "connecting":
       return "bg-amber-500 animate-pulse";
     case "inactive":
-      return "bg-slate-300";
+      return "bg-slate-600";
   }
 };
 
@@ -286,7 +286,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   }, [userId, connections, instanceCriteria, kommoRow?.webhook_url, kommoRow?.secret]);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-gray-50/50">
+    <div className="flex flex-col h-full min-h-0 bg-[#0f1419] text-slate-200">
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-10 pb-24">
         <div className="max-w-5xl mx-auto w-full">
           <div className="flex items-center mb-6 sm:mb-8 gap-3">
@@ -309,7 +309,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
               />
             </svg>
-            <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Ajustes</h1>
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-100">Ajustes</h1>
           </div>
 
           <div className="flex flex-wrap gap-2 sm:gap-3 mb-6" role="tablist" aria-label="Secções de ajustes">
@@ -325,10 +325,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   className={`flex items-center px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-medium transition-all duration-200 rounded-full border shadow-sm ${
                     isActive
                       ? "bg-emerald-500 border-emerald-500 text-white shadow-emerald-500/20 -translate-y-0.5"
-                      : "bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-900 hover:border-gray-300"
+                      : "bg-[#11161d] border-slate-700/80 text-slate-400 hover:bg-[#161b22] hover:text-slate-200 hover:border-slate-600"
                   }`}
                 >
-                  <span className={`mr-2 ${isActive ? "text-white" : "text-gray-400"}`}>
+                  <span className={`mr-2 ${isActive ? "text-white" : "text-slate-500"}`}>
                     {tab.icon}
                   </span>
                   {tab.label}
@@ -337,16 +337,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             })}
           </div>
 
-          <div className="bg-white border border-gray-200 rounded-2xl shadow-sm p-5 sm:p-6 md:p-8 min-h-[400px]">
+          <div className="bg-[#161b22] border border-slate-800/80 rounded-2xl shadow-sm p-5 sm:p-6 md:p-8 min-h-[400px]">
             {activeTab === "plano" && onOpenCredits && (
               <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
                   Meu plano e créditos
                 </h3>
                 <button
                   type="button"
                   onClick={onOpenCredits}
-                  className="w-full flex items-center justify-between p-4 bg-white border border-emerald-300 rounded-xl hover:shadow-md transition-shadow group text-left"
+                  className="w-full flex items-center justify-between p-4 bg-[#161b22] border border-emerald-500/40 rounded-xl hover:shadow-md transition-shadow group text-left"
                   aria-label="Meu Plano e Créditos"
                 >
                   <div className="flex items-center gap-4 min-w-0">
@@ -357,13 +357,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </div>
                     <div className="min-w-0">
                       {planLoading ? (
-                        <p className="text-sm text-gray-500">Carregando plano...</p>
+                        <p className="text-sm text-slate-400">Carregando plano...</p>
                       ) : plan?.hasPlan ? (
                         <>
-                          <h4 className="text-base sm:text-lg font-bold text-gray-800">
+                          <h4 className="text-base sm:text-lg font-bold text-slate-200">
                             {plan.channelsLimit} canal(is) · {plan.analysesPerMonth} análises/mês
                           </h4>
-                          <p className="text-xs sm:text-sm text-gray-500 mt-1">
+                          <p className="text-xs sm:text-sm text-slate-400 mt-1">
                             {plan.analysesUsedThisMonth} de {plan.analysesPerMonth} análises usadas
                             este mês · {plan.currentUsages} disponíveis
                             {plan.periodEnd && (
@@ -376,7 +376,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           </p>
                         </>
                       ) : (
-                        <h4 className="text-base sm:text-lg font-bold text-gray-800">
+                        <h4 className="text-base sm:text-lg font-bold text-slate-200">
                           Ver plano e créditos
                         </h4>
                       )}
@@ -398,23 +398,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4 mb-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                    <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
                       Conexões
                     </h3>
-                    <p className="text-sm text-gray-500 mt-1">WhatsApp e Kommo CRM</p>
+                    <p className="text-sm text-slate-400 mt-1">WhatsApp e Kommo CRM</p>
                   </div>
                   <div className="flex flex-wrap gap-2 sm:gap-3">
                     <button
                       type="button"
                       onClick={onAddWhatsAppConnection}
-                      className="px-4 py-2 text-sm font-medium text-emerald-600 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors"
+                      className="px-4 py-2 text-sm font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-lg hover:bg-emerald-500/20 transition-colors"
                     >
                       + Adicionar WhatsApp
                     </button>
                     <button
                       type="button"
                       onClick={() => void onPrepareKommoWebhook()}
-                      className="px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors"
+                      className="px-4 py-2 text-sm font-medium text-blue-400 bg-blue-500/10 border border-blue-500/30 rounded-lg hover:bg-blue-500/20 transition-colors"
                     >
                       + Adicionar Kommo CRM
                     </button>
@@ -425,7 +425,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {connections.map((conn) => (
               <div
                 key={conn.id}
-                className="p-4 sm:p-5 bg-white border border-gray-200 rounded-xl shadow-sm"
+                className="p-4 sm:p-5 bg-[#161b22] border border-slate-800/80 rounded-xl shadow-sm"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
@@ -433,7 +433,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       className={`w-2 h-2 rounded-full ${getStatusColor(conn.status)}`}
                     />
                     <div>
-                      <span className="text-xs font-bold text-slate-700">
+                      <span className="text-xs font-bold text-slate-200">
                         {conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name}
                       </span>
                       {conn.connectedAt && (
@@ -450,7 +450,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           ? "bg-emerald-50 text-emerald-600"
                           : conn.status === "connecting"
                             ? "bg-amber-50 text-amber-600"
-                            : "bg-slate-100 text-slate-500"
+                            : "bg-slate-700/50 text-slate-400"
                       }`}
                     >
                       {getStatusText(conn.status)}
@@ -523,12 +523,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             ))}
 
             {/* Kommo CRM — mesma lista visual que uma instância */}
-            <div className="p-4 sm:p-5 bg-white border border-gray-200 rounded-xl shadow-sm">
+            <div className="p-4 sm:p-5 bg-[#161b22] border border-slate-800/80 rounded-xl shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
                   <div className="min-w-0">
-                    <span className="text-xs font-bold text-slate-700">
+                    <span className="text-xs font-bold text-slate-200">
                       Kommo CRM
                     </span>
                     <p className="text-[10px] text-slate-400 mt-0.5">
@@ -543,7 +543,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         ? "bg-blue-50 text-blue-700"
                         : kommoIsInactiveConfigured
                           ? "bg-amber-50 text-amber-700"
-                          : "bg-slate-100 text-slate-500"
+                          : "bg-slate-700/50 text-slate-400"
                     }`}
                   >
                     {kommoChannelActive
@@ -636,7 +636,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <>
                   {kommoUrlToShow ? (
                     <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                      <div className="flex-1 bg-gray-50 border border-gray-200 rounded-lg px-4 py-2 text-sm font-mono text-gray-600 overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
+                      <div className="flex-1 bg-[#0a0d12] border border-slate-700/80 rounded-lg px-4 py-2 text-sm font-mono text-slate-400 overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
                         {kommoUrlToShow}
                       </div>
                       <button
@@ -681,9 +681,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             {connections.length === 0 && !kommoUrlToShow && (
-              <div className="p-6 text-center bg-gray-50 rounded-xl border-2 border-dashed border-gray-200">
+              <div className="p-6 text-center bg-[#0a0d12] rounded-xl border-2 border-dashed border-slate-800/80">
                 <svg
-                  className="w-8 h-8 mx-auto text-gray-300 mb-2"
+                  className="w-8 h-8 mx-auto text-slate-600 mb-2"
                   fill="none"
                   stroke="currentColor"
                   viewBox="0 0 24 24"
@@ -695,7 +695,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
                   />
                 </svg>
-                <p className="text-xs text-gray-400">Nenhuma conexão WhatsApp ativa</p>
+                <p className="text-xs text-slate-500">Nenhuma conexão WhatsApp ativa</p>
                 <button
                   onClick={onAddWhatsAppConnection}
                   className="mt-2 text-xs font-bold text-emerald-600 hover:text-emerald-700"
@@ -711,21 +711,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {activeTab === "criterios" && (
               <div className="space-y-6">
                 <div>
-                  <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                  <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">
                     Critérios de Avaliação
                   </h3>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-slate-300">
                     Um único questionário, pilares e frameworks para o seu workspace aplicam-se a
                     todas as conexões (WhatsApp e Kommo CRM).
                   </p>
                 </div>
-                <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                <div className="rounded-xl border border-slate-800/80 bg-[#161b22] px-4 py-3 shadow-sm">
             {workspaceCritSummary ? (
-              <p className="text-sm font-medium text-gray-800 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <p className="text-sm font-medium text-slate-200 flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span>Critérios da conta</span>
-                <span className="text-gray-300">—</span>
+                <span className="text-slate-600">—</span>
                 <span>
-                  <span className="text-gray-500">Questionário:</span>{" "}
+                  <span className="text-slate-400">Questionário:</span>{" "}
                   <span
                     className={
                       workspaceCritSummary.questionnaireDone
@@ -736,9 +736,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     {workspaceCritSummary.questionnaireDone ? "preenchido" : "pendente"}
                   </span>
                 </span>
-                <span className="text-gray-300">—</span>
+                <span className="text-slate-600">—</span>
                 <span>
-                  <span className="text-gray-500">Pilares:</span>{" "}
+                  <span className="text-slate-400">Pilares:</span>{" "}
                   <span
                     className={
                       workspaceCritSummary.pillarsDone
@@ -749,16 +749,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     {workspaceCritSummary.pillarsDone ? "configurados" : "pendentes"}
                   </span>
                 </span>
-                <span className="text-gray-300">—</span>
+                <span className="text-slate-600">—</span>
                 <span>
-                  <span className="text-gray-500">Frameworks:</span>{" "}
+                  <span className="text-slate-400">Frameworks:</span>{" "}
                   {workspaceCritSummary.frameworks.length > 0
                     ? workspaceCritSummary.frameworks.join(", ")
                     : "nenhum selecionado"}
                 </span>
               </p>
             ) : (
-              <p className="text-sm text-gray-500">
+              <p className="text-sm text-slate-400">
                 Nenhuma fonte disponível para configurar critérios. Conecte Kommo CRM ou WhatsApp na
                 aba Conexões.
               </p>
@@ -777,23 +777,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
             {activeTab === "automacao" && (
               <div className="space-y-6">
-                <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
+                <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
                   Automação por IA — Kanban
                 </h3>
-                <div className="border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+                <div className="border border-slate-800/80 rounded-xl shadow-sm overflow-hidden">
                   <AutomationPanel />
                 </div>
-                <div className="border border-gray-200 rounded-xl shadow-sm p-4">
+                <div className="border border-slate-800/80 rounded-xl shadow-sm p-4">
                   <AutomationSettings />
                 </div>
               </div>
             )}
           </div>
 
-          <div className="mt-6 pt-4 border-t border-gray-200">
+          <div className="mt-6 pt-4 border-t border-slate-800/80">
           <button
             onClick={onLogout}
-            className="w-full py-3 px-4 bg-white border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-red-50 hover:text-red-600 hover:border-red-100 transition-all flex items-center justify-center gap-2 text-xs"
+            className="w-full py-3 px-4 bg-[#161b22] border border-slate-800/80 text-slate-300 font-bold rounded-xl hover:bg-red-500/10 hover:text-red-400 hover:border-red-500/30 transition-all flex items-center justify-center gap-2 text-xs"
             aria-label="Encerrar Sessão"
           >
             <svg
