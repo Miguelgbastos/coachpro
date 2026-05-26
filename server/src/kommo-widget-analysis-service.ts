@@ -1,7 +1,4 @@
-import {
-  GEMINI_MODELS,
-  buildGeminiGenerationConfig,
-} from "./gemini-config.js";
+import { generateAnalysisJson } from "./llm-analysis-service.js";
 import { kommoWidgetOutputJsonSchema } from "./llm-response-schemas.js";
 
 type BantBlock = {
@@ -20,14 +17,6 @@ export type KommoWidgetOutput = {
 };
 
 const HISTORICO_MAX_CHARS = 35_000;
-
-const getGeminiKey = (): string => {
-  const key = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  if (!key?.trim()) {
-    throw new Error("GEMINI_API_KEY não configurada no backend.");
-  }
-  return key.trim();
-};
 
 const sanitizeHistorico = (raw: string): string => {
   const cleaned = raw.replace(/\u0000/g, "").trim();
@@ -97,73 +86,33 @@ const parseWidgetOutput = (raw: unknown): KommoWidgetOutput => {
   };
 };
 
-const callGeminiWidgetAnalysis = async (
-  leadId: number,
-  historicoBruto: string,
-): Promise<KommoWidgetOutput> => {
-  const apiKey = getGeminiKey();
-  const historico = sanitizeHistorico(historicoBruto);
-
-  const prompt = `Você é um consultor sênior de vendas em turismo.
-Analise o histórico bruto de conversa de um lead no Kommo CRM e retorne JSON ESTRITAMENTE no formato abaixo:
-{
-  "perfil_disc": "D/I/S/C predominante",
-  "bant": {
-    "budget": "texto curto",
-    "authority": "texto curto",
-    "need": "texto curto",
-    "timeline": "texto curto"
-  },
-  "dor_real": "resumo curto da dor real",
-  "erros_conversao": "principais erros de condução comercial",
-  "proxima_acao": "próxima ação prática para aumentar chance de avanço"
-}
+const WIDGET_SYSTEM_INSTRUCTION = `Você é um consultor sênior de vendas em turismo.
+Analise o histórico bruto de conversa de um lead no Kommo CRM.
 
 Regras:
 - Seja específico e objetivo.
 - Não use markdown.
-- Não inclua campos extras.
 - Se faltar informação, indique "Não identificado" nos campos relevantes.
+- perfil_disc: perfil DISC predominante (D/I/S/C).
+- bant: budget, authority, need e timeline em textos curtos.
+- dor_real: resumo curto da dor real do cliente.
+- erros_conversao: principais erros de condução comercial.
+- proxima_acao: próxima ação prática para aumentar chance de avanço.`;
 
-Lead ID: ${leadId}
-
-Histórico bruto:
-${historico}`;
-
-  let lastError: Error | null = null;
-  for (const model of GEMINI_MODELS) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: buildGeminiGenerationConfig({
-            json: true,
-            responseJsonSchema: kommoWidgetOutputJsonSchema,
-          }),
-        }),
-      });
-      if (!response.ok) {
-        const body = await response.text();
-        if (response.status === 404 || body.includes("NOT_FOUND")) continue;
-        throw new Error(`Gemini ${model}: ${response.status} ${body}`);
-      }
-      const data = (await response.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-      if (!text) throw new Error("Resposta vazia do Gemini para widget.");
-      const cleaned = text.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
-      const parsed = JSON.parse(cleaned);
-      return parseWidgetOutput(parsed);
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      continue;
-    }
-  }
-  throw lastError ?? new Error("Nenhum modelo Gemini disponível.");
+const callWidgetAnalysis = async (
+  leadId: number,
+  historicoBruto: string,
+): Promise<KommoWidgetOutput> => {
+  const historico = sanitizeHistorico(historicoBruto);
+  const userText = `Lead ID: ${leadId}\n\nHistórico bruto:\n${historico}`;
+  const raw = await generateAnalysisJson(
+    WIDGET_SYSTEM_INSTRUCTION,
+    userText,
+    kommoWidgetOutputJsonSchema,
+  );
+  const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/g, "").trim();
+  const parsed = JSON.parse(cleaned) as unknown;
+  return parseWidgetOutput(parsed);
 };
 
 export const analyzeKommoWidgetPayload = async (
@@ -171,7 +120,7 @@ export const analyzeKommoWidgetPayload = async (
   historicoBruto: string,
 ): Promise<{ output: KommoWidgetOutput; usedFallback: boolean; fallbackReason?: string }> => {
   try {
-    const output = await callGeminiWidgetAnalysis(leadId, historicoBruto);
+    const output = await callWidgetAnalysis(leadId, historicoBruto);
     return { output, usedFallback: false };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

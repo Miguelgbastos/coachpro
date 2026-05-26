@@ -1,0 +1,32 @@
+{
+  "widget": {
+    "name": "widget.name",
+    "description": "widget.description",
+    "short_description": "widget.short_description",
+    "version": "2.5.7",
+    "interface_version": 2,
+    "init_once": false,
+    "locale": ["pt", "en", "es"],
+    "installation": true,
+    "support": {
+      "link": "https://coachpro.ia.br/contato",
+      "email": "suporte@coachpro.ia.br"
+    }
+  },
+  "locations": ["lcard-1", "settings", "advanced_settings"],
+  "settings": {
+    "kommo_instance_webhook_url": {
+      "name": "settings.kommo_instance_webhook_url",
+      "type": "text",
+      "required": true
+    },
+    "coachpro_auth": {
+      "name": "settings.coachpro_auth",
+      "type": "custom",
+      "required": false
+    }
+  },
+  "advanced": {
+    "title": "advanced.title"
+  }
+}
