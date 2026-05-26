@@ -1209,312 +1209,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           </div>
         )}
 
-        {showConversationHistory && (
-        <section
-          aria-label={isKommoCrmSession ? "Notas do CRM Kommo" : "Histórico da conversa"}
-          className={`shrink-0 overflow-hidden flex flex-col border-b border-slate-800/80 bg-[#0a0d12] ${
-            isKommoCrmSession ? "min-h-[280px] max-h-[38vh]" : "max-h-[220px]"
-          }`}
-        >
-          {isKommoCrmSession && (
-            <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                Notas do CRM (Kommo)
-              </p>
-              {messagesLoading && session.messages.length === 0 && (
-                <span className="text-[10px] text-slate-500 flex items-center gap-1.5">
-                  <span className="w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  Carregando notas…
-                </span>
-              )}
-            </div>
-          )}
-        <div
-          ref={messagesContainerRef}
-          className="flex-1 overflow-y-auto p-3 space-y-3 flex flex-col min-h-0"
-        >
-          {/* Barra de paginação: Ver mais / Voltar / Carregar mais */}
-          {session.messages.length > 0 && (
-            <div className="flex-shrink-0 flex flex-wrap items-center gap-2 mb-4 pb-2 border-b border-slate-200">
-              {messagesLoading ? (
-                <span className="text-sm text-slate-500 flex items-center gap-2">
-                  <svg className="animate-spin h-4 w-4 text-emerald-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden>
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                  Carregando mensagens…
-                </span>
-              ) : (
-                <>
-                  {showFromTop > MESSAGES_PAGE_SIZE && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFromTop(MESSAGES_PAGE_SIZE)}
-                      className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                    >
-                      Voltar às primeiras 500
-                    </button>
-                  )}
-                  {showFromTop < session.messages.length && (
-                    <button
-                      type="button"
-                      onClick={() => setShowFromTop(session.messages.length)}
-                      className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
-                    >
-                      Exibir mais ({session.messages.length - showFromTop} carregadas)
-                    </button>
-                  )}
-                  {session.messagesHasMore && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const oldest = visibleMessages[0];
-                        const before = oldest?.rawTimestamp ?? 0;
-                        if (before && onLoadMoreMessages) onLoadMoreMessages(session.id, before);
-                      }}
-                      className="px-3 py-1.5 text-sm font-medium text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors"
-                    >
-                      {showFromTop > MESSAGES_PAGE_SIZE ? "Carregar mais 500" : "Ver mais"}
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-
-          {messagesLoading && session.messages.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-slate-500">
-              <span className="flex items-center gap-2">
-                <svg className="animate-spin h-6 w-6 text-emerald-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                </svg>
-                {isKommoCrmSession ? "Carregando notas do CRM…" : "Carregando mensagens…"}
-              </span>
-            </div>
-          ) : session.messages.length === 0 && isKommoCrmSession ? (
-            <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-500 px-6 py-8">
-              <p className="text-sm font-medium text-slate-400">
-                Nenhuma nota do Kommo encontrada para este lead.
-              </p>
-              <p className="text-xs text-slate-500 mt-2 max-w-md">
-                As notas do CRM aparecem aqui quando existirem no Kommo. Use o botão Analisar no topo para gerar heatmap e diagnóstico clássico.
-              </p>
-            </div>
-          ) : (
-          visibleMessages.map((m) => {
-            const instanceId = session.id.includes("-")
-              ? session.id.substring(0, session.id.lastIndexOf("-"))
-              : session.id;
-            const rawContactJid =
-              session.contactJid ||
-              (session.id.includes("-")
-                ? session.id.substring(session.id.lastIndexOf("-") + 1)
-                : "");
-            // Garantir JID completo para a API de mídia (backend espera ex: 5511999999999@s.whatsapp.net)
-            const contactJid = (() => {
-              if (!rawContactJid) return rawContactJid;
-              if (rawContactJid.includes("@")) return rawContactJid;
-              if (rawContactJid.includes(":")) return rawContactJid; // participante em grupo ou sufixo
-              const digits = rawContactJid.replace(/\D/g, "");
-              if (digits.length >= 10 && digits.length <= 15 && /^\d+$/.test(digits))
-                return digits + "@s.whatsapp.net";
-              return rawContactJid;
-            })();
-            const isKommoCrmNote = isKommoNoteMessageId(m.id);
-            const noteDisplayText = isKommoCrmNote
-              ? normalizeKommoNoteText(m.text)
-              : m.text;
-            const noteParts = isKommoCrmNote
-              ? parseKommoNoteDisplayParts(noteDisplayText)
-              : [];
-
-            const isAudio =
-              !isKommoCrmNote &&
-              (m.mediaType === "audio" ||
-              /[♫🎵]?\s*Áudio\s*\(\d+s\)/.test(m.text.trim()));
-            const audioSrc =
-              isAudio && contactJid
-                ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
-                : null;
-            const isImage = m.mediaType === "image" || m.mediaType === "sticker";
-            const isVideo = m.mediaType === "video";
-            const isDocument = m.mediaType === "document";
-            const mediaSrc =
-              contactJid && (isImage || isVideo || isDocument)
-                ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
-                : null;
-
-            const shouldAlignLeft = isKommoCrmNote || m.sender !== "agent";
-
-            return (
-              <div
-                key={m.id}
-                className={`flex ${shouldAlignLeft ? "justify-start" : "justify-end"} animate-fade-in`}
-              >
-                <div
-                  className={`${
-                    isKommoCrmNote
-                      ? "max-w-[min(94vw,36rem)] w-full min-w-0"
-                      : "max-w-[70%]"
-                  } p-3 rounded-xl shadow-sm ${
-                    shouldAlignLeft ? "bg-white" : "bg-[#dcf8c6]"
-                  } ${isKommoCrmNote ? "border border-emerald-200/70" : ""}`}
-                >
-                  {isKommoCrmNote ? (
-                    <div className="space-y-1.5 min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 mb-2">
-                        Nota Kommo CRM
-                      </p>
-                      <div className="text-sm text-slate-800 leading-relaxed space-y-2 min-w-0">
-                        {noteParts.map((part) => {
-                          if (!part.label && !part.value) {
-                            return (
-                              <div
-                                key={part.key}
-                                className="h-1"
-                                aria-hidden
-                              />
-                            );
-                          }
-                          if (part.label) {
-                            return (
-                              <div
-                                key={part.key}
-                                className="min-w-0 break-words [overflow-wrap:anywhere]"
-                              >
-                                <span className="font-semibold text-emerald-900">
-                                  {part.label}:
-                                </span>{" "}
-                                <span className="font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                                  {part.value}
-                                </span>
-                              </div>
-                            );
-                          }
-                          return (
-                            <div
-                              key={part.key}
-                              className="min-w-0 font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-                            >
-                              {part.value}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <p className="text-[10px] text-slate-500 mt-2 text-right">
-                        {m.timestamp}
-                      </p>
-                    </div>
-                  ) : audioSrc ? (
-                    <div className="audio-message-wrap space-y-2">
-                      <audio
-                        controls
-                        preload="metadata"
-                        className="w-full max-w-[280px] h-10"
-                        src={audioSrc}
-                        aria-label={`Áudio ${m.timestamp}`}
-                        onError={(e) => {
-                          const el = e.currentTarget;
-                          const wrap = el.closest(".audio-message-wrap");
-                          if (wrap) {
-                            const fallback = wrap.querySelector(".audio-fallback");
-                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
-                            el.classList.add("hidden");
-                          }
-                        }}
-                      >
-                        Seu navegador não suporta áudio.{" "}
-                        <a href={audioSrc} target="_blank" rel="noopener noreferrer">
-                          Baixar áudio
-                        </a>
-                      </audio>
-                      <p className="audio-fallback hidden text-sm font-normal text-slate-800">
-                        {m.text}
-                      </p>
-                      <p className="text-[10px] text-slate-400 text-right">
-                        {m.timestamp}
-                      </p>
-                    </div>
-                  ) : mediaSrc && isImage ? (
-                    <div className="space-y-2">
-                      <img
-                        src={mediaSrc}
-                        alt={m.text || "Imagem"}
-                        className="max-w-full max-h-[280px] rounded-lg object-contain"
-                        loading="lazy"
-                        onError={(e) => {
-                          const el = e.currentTarget;
-                          const wrap = el.closest(".space-y-2");
-                          if (wrap) {
-                            const fallback = wrap.querySelector(".media-fallback");
-                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
-                            el.classList.add("hidden");
-                          }
-                        }}
-                      />
-                      <p className="media-fallback hidden text-sm font-normal text-slate-800">{m.text || "[Imagem]"}</p>
-                      {m.text && <p className="text-sm font-normal text-slate-700">{m.text}</p>}
-                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
-                    </div>
-                  ) : mediaSrc && isVideo ? (
-                    <div className="space-y-2">
-                      <video
-                        controls
-                        preload="metadata"
-                        className="max-w-full max-h-[280px] rounded-lg"
-                        src={mediaSrc}
-                        onError={(e) => {
-                          const el = e.currentTarget;
-                          const wrap = el.closest(".space-y-2");
-                          if (wrap) {
-                            const fallback = wrap.querySelector(".media-fallback");
-                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
-                            el.classList.add("hidden");
-                          }
-                        }}
-                      >
-                        <a href={mediaSrc} target="_blank" rel="noopener noreferrer" className="text-sm text-emerald-600">
-                          Abrir vídeo
-                        </a>
-                      </video>
-                      <p className="media-fallback hidden text-sm font-normal text-slate-800">{m.text || "[Vídeo]"}</p>
-                      {m.text && <p className="text-sm font-normal text-slate-700">{m.text}</p>}
-                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
-                    </div>
-                  ) : mediaSrc && isDocument ? (
-                    <div className="space-y-2">
-                      <a
-                        href={mediaSrc}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm font-medium text-emerald-600 hover:underline"
-                      >
-                        📄 {m.text || "Abrir documento"}
-                      </a>
-                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
-                    </div>
-                  ) : (
-                    <>
-                      <p className="text-sm font-normal text-slate-800">{m.text}</p>
-                      <p className="text-[10px] text-slate-400 mt-1 text-right">
-                        {m.timestamp}
-                      </p>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })
-          )}
-        </div>
-        </section>
-        )}
-
         {rightPanel ? (
           <div className="flex-1 overflow-y-auto min-h-0 p-4">{rightPanel}</div>
         ) : (
-        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-3 gap-3 p-3 overflow-hidden">
+        <>
+        <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-3 gap-3 p-3 overflow-hidden min-w-0">
           {/* Coluna 1: Heatmap */}
           <div className="min-h-0 flex flex-col overflow-hidden rounded-xl border border-slate-800/80 bg-[#161b22]">
             <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between gap-2 shrink-0">
@@ -1827,6 +1526,311 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             />
           </div>
         </div>
+        {showConversationHistory && (
+        <section
+          aria-label={isKommoCrmSession ? "Notas do CRM Kommo" : "Histórico da conversa"}
+          className={`shrink-0 overflow-hidden flex flex-col border-t border-slate-800/80 bg-[#0a0d12] w-full min-w-0 ${
+            isKommoCrmSession
+              ? "min-h-[8rem] max-h-[min(42dvh,28rem)] sm:max-h-[min(38dvh,32rem)] lg:max-h-[min(36dvh,30rem)]"
+              : "max-h-[min(28dvh,16rem)]"
+          }`}
+        >
+          {isKommoCrmSession && (
+            <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
+                Notas do CRM (Kommo)
+              </p>
+              {messagesLoading && session.messages.length === 0 && (
+                <span className="text-[10px] text-slate-500 flex items-center gap-1.5">
+                  <span className="w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
+                  Carregando notas…
+                </span>
+              )}
+            </div>
+          )}
+        <div
+          ref={messagesContainerRef}
+          className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 flex flex-col min-h-0 min-w-0 w-full"
+        >
+          {/* Barra de paginação: Ver mais / Voltar / Carregar mais */}
+          {session.messages.length > 0 && (
+            <div className="flex-shrink-0 flex flex-wrap items-center gap-2 mb-4 pb-2 border-b border-slate-200">
+              {messagesLoading ? (
+                <span className="text-sm text-slate-500 flex items-center gap-2">
+                  <svg className="animate-spin h-4 w-4 text-emerald-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" aria-hidden>
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                  </svg>
+                  Carregando mensagens…
+                </span>
+              ) : (
+                <>
+                  {showFromTop > MESSAGES_PAGE_SIZE && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFromTop(MESSAGES_PAGE_SIZE)}
+                      className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                    >
+                      Voltar às primeiras 500
+                    </button>
+                  )}
+                  {showFromTop < session.messages.length && (
+                    <button
+                      type="button"
+                      onClick={() => setShowFromTop(session.messages.length)}
+                      className="px-3 py-1.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                    >
+                      Exibir mais ({session.messages.length - showFromTop} carregadas)
+                    </button>
+                  )}
+                  {session.messagesHasMore && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const oldest = visibleMessages[0];
+                        const before = oldest?.rawTimestamp ?? 0;
+                        if (before && onLoadMoreMessages) onLoadMoreMessages(session.id, before);
+                      }}
+                      className="px-3 py-1.5 text-sm font-medium text-emerald-700 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors"
+                    >
+                      {showFromTop > MESSAGES_PAGE_SIZE ? "Carregar mais 500" : "Ver mais"}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {messagesLoading && session.messages.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center text-slate-500">
+              <span className="flex items-center gap-2">
+                <svg className="animate-spin h-6 w-6 text-emerald-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                {isKommoCrmSession ? "Carregando notas do CRM…" : "Carregando mensagens…"}
+              </span>
+            </div>
+          ) : session.messages.length === 0 && isKommoCrmSession ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-500 px-6 py-8">
+              <p className="text-sm font-medium text-slate-400">
+                Nenhuma nota do Kommo encontrada para este lead.
+              </p>
+              <p className="text-xs text-slate-500 mt-2 max-w-md">
+                As notas do CRM aparecem aqui quando existirem no Kommo. Use o botão Analisar no topo para gerar heatmap e diagnóstico clássico.
+              </p>
+            </div>
+          ) : (
+          visibleMessages.map((m) => {
+            const instanceId = session.id.includes("-")
+              ? session.id.substring(0, session.id.lastIndexOf("-"))
+              : session.id;
+            const rawContactJid =
+              session.contactJid ||
+              (session.id.includes("-")
+                ? session.id.substring(session.id.lastIndexOf("-") + 1)
+                : "");
+            // Garantir JID completo para a API de mídia (backend espera ex: 5511999999999@s.whatsapp.net)
+            const contactJid = (() => {
+              if (!rawContactJid) return rawContactJid;
+              if (rawContactJid.includes("@")) return rawContactJid;
+              if (rawContactJid.includes(":")) return rawContactJid; // participante em grupo ou sufixo
+              const digits = rawContactJid.replace(/\D/g, "");
+              if (digits.length >= 10 && digits.length <= 15 && /^\d+$/.test(digits))
+                return digits + "@s.whatsapp.net";
+              return rawContactJid;
+            })();
+            const isKommoCrmNote = isKommoNoteMessageId(m.id);
+            const noteDisplayText = isKommoCrmNote
+              ? normalizeKommoNoteText(m.text)
+              : m.text;
+            const noteParts = isKommoCrmNote
+              ? parseKommoNoteDisplayParts(noteDisplayText)
+              : [];
+
+            const isAudio =
+              !isKommoCrmNote &&
+              (m.mediaType === "audio" ||
+              /[♫🎵]?\s*Áudio\s*\(\d+s\)/.test(m.text.trim()));
+            const audioSrc =
+              isAudio && contactJid
+                ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
+                : null;
+            const isImage = m.mediaType === "image" || m.mediaType === "sticker";
+            const isVideo = m.mediaType === "video";
+            const isDocument = m.mediaType === "document";
+            const mediaSrc =
+              contactJid && (isImage || isVideo || isDocument)
+                ? getMediaUrl(instanceId, contactJid, m.id, m.sender === "agent")
+                : null;
+
+            const shouldAlignLeft = isKommoCrmNote || m.sender !== "agent";
+
+            return (
+              <div
+                key={m.id}
+                className={`flex w-full min-w-0 ${shouldAlignLeft ? "justify-start" : "justify-end"} animate-fade-in`}
+              >
+                <div
+                  className={`${
+                    isKommoCrmNote
+                      ? "w-full max-w-full min-w-0 sm:max-w-[min(100%,42rem)]"
+                      : "max-w-[70%]"
+                  } p-3 rounded-xl shadow-sm ${
+                    shouldAlignLeft ? "bg-white" : "bg-[#dcf8c6]"
+                  } ${isKommoCrmNote ? "border border-emerald-200/70" : ""}`}
+                >
+                  {isKommoCrmNote ? (
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 mb-2">
+                        Nota Kommo CRM
+                      </p>
+                      <div className="text-sm text-slate-800 leading-relaxed space-y-2 min-w-0">
+                        {noteParts.map((part) => {
+                          if (!part.label && !part.value) {
+                            return (
+                              <div
+                                key={part.key}
+                                className="h-1"
+                                aria-hidden
+                              />
+                            );
+                          }
+                          if (part.label) {
+                            return (
+                              <div
+                                key={part.key}
+                                className="min-w-0 break-words [overflow-wrap:anywhere]"
+                              >
+                                <span className="font-semibold text-emerald-900">
+                                  {part.label}:
+                                </span>{" "}
+                                <span className="font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                                  {part.value}
+                                </span>
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              key={part.key}
+                              className="min-w-0 font-normal text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                            >
+                              {part.value}
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <p className="text-[10px] text-slate-500 mt-2 text-right">
+                        {m.timestamp}
+                      </p>
+                    </div>
+                  ) : audioSrc ? (
+                    <div className="audio-message-wrap space-y-2">
+                      <audio
+                        controls
+                        preload="metadata"
+                        className="w-full max-w-[280px] h-10"
+                        src={audioSrc}
+                        aria-label={`Áudio ${m.timestamp}`}
+                        onError={(e) => {
+                          const el = e.currentTarget;
+                          const wrap = el.closest(".audio-message-wrap");
+                          if (wrap) {
+                            const fallback = wrap.querySelector(".audio-fallback");
+                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
+                            el.classList.add("hidden");
+                          }
+                        }}
+                      >
+                        Seu navegador não suporta áudio.{" "}
+                        <a href={audioSrc} target="_blank" rel="noopener noreferrer">
+                          Baixar áudio
+                        </a>
+                      </audio>
+                      <p className="audio-fallback hidden text-sm font-normal text-slate-800">
+                        {m.text}
+                      </p>
+                      <p className="text-[10px] text-slate-400 text-right">
+                        {m.timestamp}
+                      </p>
+                    </div>
+                  ) : mediaSrc && isImage ? (
+                    <div className="space-y-2">
+                      <img
+                        src={mediaSrc}
+                        alt={m.text || "Imagem"}
+                        className="max-w-full max-h-[280px] rounded-lg object-contain"
+                        loading="lazy"
+                        onError={(e) => {
+                          const el = e.currentTarget;
+                          const wrap = el.closest(".space-y-2");
+                          if (wrap) {
+                            const fallback = wrap.querySelector(".media-fallback");
+                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
+                            el.classList.add("hidden");
+                          }
+                        }}
+                      />
+                      <p className="media-fallback hidden text-sm font-normal text-slate-800">{m.text || "[Imagem]"}</p>
+                      {m.text && <p className="text-sm font-normal text-slate-700">{m.text}</p>}
+                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
+                    </div>
+                  ) : mediaSrc && isVideo ? (
+                    <div className="space-y-2">
+                      <video
+                        controls
+                        preload="metadata"
+                        className="max-w-full max-h-[280px] rounded-lg"
+                        src={mediaSrc}
+                        onError={(e) => {
+                          const el = e.currentTarget;
+                          const wrap = el.closest(".space-y-2");
+                          if (wrap) {
+                            const fallback = wrap.querySelector(".media-fallback");
+                            if (fallback) (fallback as HTMLElement).classList.remove("hidden");
+                            el.classList.add("hidden");
+                          }
+                        }}
+                      >
+                        <a href={mediaSrc} target="_blank" rel="noopener noreferrer" className="text-sm text-emerald-600">
+                          Abrir vídeo
+                        </a>
+                      </video>
+                      <p className="media-fallback hidden text-sm font-normal text-slate-800">{m.text || "[Vídeo]"}</p>
+                      {m.text && <p className="text-sm font-normal text-slate-700">{m.text}</p>}
+                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
+                    </div>
+                  ) : mediaSrc && isDocument ? (
+                    <div className="space-y-2">
+                      <a
+                        href={mediaSrc}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm font-medium text-emerald-600 hover:underline"
+                      >
+                        📄 {m.text || "Abrir documento"}
+                      </a>
+                      <p className="text-[10px] text-slate-400 text-right">{m.timestamp}</p>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-sm font-normal text-slate-800">{m.text}</p>
+                      <p className="text-[10px] text-slate-400 mt-1 text-right">
+                        {m.timestamp}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })
+          )}
+        </div>
+        </section>
+        )}
+
+        </>
         )}
       </div>
     </div>
