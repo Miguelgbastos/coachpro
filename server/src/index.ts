@@ -14,6 +14,10 @@ import kanbanRoutes from "./kanban/kanban-routes.js";
 import { handleStripeWebhook } from "./stripe-webhook.js";
 import { uploadAndGetSignedUrl } from "./media-storage.js";
 import { generateDashboardInsights } from "./dashboard-insights.js";
+import {
+  generateAnalysisJson,
+  generateAnalysisText,
+} from "./llm-analysis-service.js";
 import { supabaseAdmin } from "./supabase-admin.js";
 import { createKommoLeadNote, listKommoLeadNotes } from "./kommo-api.js";
 import {
@@ -1972,6 +1976,57 @@ app.get("/health", (req, res) => {
 });
 
 // Insights do dashboard (IA no backend; chave Gemini só no servidor)
+app.post("/api/llm/generate-json", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const systemInstruction = String(req.body?.systemInstruction || "").trim();
+    const userText = String(req.body?.userText || "").trim();
+    const responseJsonSchema =
+      req.body?.responseJsonSchema &&
+      typeof req.body.responseJsonSchema === "object"
+        ? (req.body.responseJsonSchema as Record<string, unknown>)
+        : undefined;
+
+    if (!systemInstruction || !userText) {
+      return res.status(400).json({
+        error: "systemInstruction e userText são obrigatórios.",
+      });
+    }
+
+    const text = await generateAnalysisJson(
+      systemInstruction,
+      userText,
+      responseJsonSchema,
+    );
+    return res.json({ text });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao gerar JSON via LLM.";
+    console.error("[api/llm/generate-json]", message);
+    return res.status(500).json({ error: message });
+  }
+});
+
+app.post("/api/llm/generate-text", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const systemInstruction = String(req.body?.systemInstruction || "").trim();
+    const userText = String(req.body?.userText || "").trim();
+
+    if (!systemInstruction || !userText) {
+      return res.status(400).json({
+        error: "systemInstruction e userText são obrigatórios.",
+      });
+    }
+
+    const text = await generateAnalysisText(systemInstruction, userText);
+    return res.json({ text });
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : "Erro ao gerar texto via LLM.";
+    console.error("[api/llm/generate-text]", message);
+    return res.status(500).json({ error: message });
+  }
+});
+
 app.post("/api/dashboard/insights", async (req, res) => {
   try {
     const { mediaGeral, pilares, metodologias } = req.body;

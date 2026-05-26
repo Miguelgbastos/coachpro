@@ -2413,6 +2413,7 @@ const App: React.FC = () => {
     sessionId: string,
     heatmap: HeatmapAnalysis,
     session?: ChatSession,
+    options?: { skipKommoNote?: boolean },
   ) => {
     const targetSession = session || sessions.find((s) => s.id === sessionId);
     setSessions((prev) =>
@@ -2446,7 +2447,7 @@ const App: React.FC = () => {
       }
     }
 
-    if (targetSession) {
+    if (targetSession && !options?.skipKommoNote) {
       void publishAnalysisToKommoNote({
         userId: user?.id,
         userEmail: user?.email,
@@ -2460,7 +2461,12 @@ const App: React.FC = () => {
     }
   };
 
-  const handleSaveAnalysis = (sessionId: string, analysis: AnalysisEntry, session?: ChatSession) => {
+  const handleSaveAnalysis = (
+    sessionId: string,
+    analysis: AnalysisEntry,
+    session?: ChatSession,
+    options?: { skipKommoNote?: boolean },
+  ) => {
     const targetSession = session || sessions.find((s) => s.id === sessionId);
     setSessions((prev) =>
       prev.map((s) =>
@@ -2495,7 +2501,7 @@ const App: React.FC = () => {
     ) {
       return;
     }
-    if (targetSession) {
+    if (targetSession && !options?.skipKommoNote) {
       void publishAnalysisToKommoNote({
         userId: user?.id,
         userEmail: user?.email,

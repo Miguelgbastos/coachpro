@@ -34,6 +34,7 @@ import {
   parseKommoNoteDisplayParts,
 } from "@/src/utils/kommo-note-display";
 import { syncKommoWidgetNoteByLead } from "@/src/services/kommo-widget-note-api";
+import { publishAnalysisToKommoNote } from "@/src/services/coachpro-analysis-webhook";
 import {
   buildCoachChatContextPayload,
   hasCoachChatDataSources,
@@ -100,6 +101,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   /** Quantas mensagens exibir a partir das mais recentes (500 iniciais; expande ao "Ver mais"). */
   const [showFromTop, setShowFromTop] = useState(MESSAGES_PAGE_SIZE);
   const prevMessagesLengthRef = useRef(0);
+  const fullAnalysisLockRef = useRef(false);
 
   // Ao trocar de sessão, resetar janela para no máximo 500 (ou todas se menos)
   useEffect(() => {
@@ -403,7 +405,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const handleAnalyze = async (
     messagesOverride?: Message[],
-    options?: { recordUsage?: boolean },
+    options?: { recordUsage?: boolean; skipKommoNote?: boolean },
   ): Promise<AnalysisEntry | null> => {
     if (!session) return null;
     if (!canAnalyze) {
@@ -435,7 +437,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         promptUsed: currentPrompt,
         result: result,
       };
-      onSaveAnalysis(session.id, newEntry, session);
+      onSaveAnalysis(session.id, newEntry, session, {
+        skipKommoNote: options?.skipKommoNote,
+      });
       setSelectedHistoryId(newEntry.id);
       if (options?.recordUsage !== false) {
         await onIncrementUsage?.({
@@ -451,7 +455,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         `${currentPrompt} (fallback por indisponibilidade)`,
         error,
       );
-      onSaveAnalysis(session.id, fallbackEntry, session);
+      onSaveAnalysis(session.id, fallbackEntry, session, {
+        skipKommoNote: options?.skipKommoNote,
+      });
       setSelectedHistoryId(fallbackEntry.id);
       showErrorToUser(error, "Erro ao analisar conversa");
       return fallbackEntry;
@@ -462,7 +468,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const handleAnalyzeHeatmap = async (
     messagesOverride?: Message[],
-    options?: { recordUsage?: boolean; saveToAnalysisHistory?: boolean },
+    options?: {
+      recordUsage?: boolean;
+      saveToAnalysisHistory?: boolean;
+      skipKommoNote?: boolean;
+    },
   ): Promise<HeatmapAnalysis | null> => {
     const shouldSaveToAnalysisHistory = options?.saveToAnalysisHistory === true;
     if (!session) return null;
@@ -572,7 +582,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
       // Salvar heatmap
       if (onSaveHeatmap) {
-        onSaveHeatmap(session.id, result, session);
+        onSaveHeatmap(session.id, result, session, {
+          skipKommoNote: options?.skipKommoNote,
+        });
       }
 
       if (shouldSaveToAnalysisHistory && onSaveAnalysis) {
@@ -660,8 +672,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   });
 
   const handleFullAnalysis = async () => {
-    if (!session || isAnalyzing || isAnalyzingHeatmap) return;
+    if (!session || isAnalyzing || isAnalyzingHeatmap || fullAnalysisLockRef.current) {
+      return;
+    }
+    fullAnalysisLockRef.current = true;
     if (!canAnalyze) {
+      fullAnalysisLockRef.current = false;
       publishNotice({
         title: "Limite de análises",
         message:
@@ -671,6 +687,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
     const messagesForAnalysis = await getMessagesForAnalysis();
     if (!messagesForAnalysis.length) {
+      fullAnalysisLockRef.current = false;
       publishNotice({
         title: "Análise",
         message:
@@ -681,19 +698,43 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       return;
     }
     const runId = Date.now().toString();
-    await handleAnalyze(messagesForAnalysis, { recordUsage: false });
-    const heatmapResult = await handleAnalyzeHeatmap(messagesForAnalysis, {
-      recordUsage: false,
-      saveToAnalysisHistory: false,
-    });
-    await onIncrementUsage?.({
-      source: "app_full_analysis",
-      instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
-      idempotencyKey: `full:${session.id}:${runId}`,
-      metadata: heatmapResult
-        ? buildHeatmapUsageMetadata(heatmapResult, session.id)
-        : { session_id: session.id },
-    });
+    try {
+      const analysisEntry = await handleAnalyze(messagesForAnalysis, {
+        recordUsage: false,
+        skipKommoNote: true,
+      });
+      const heatmapResult = await handleAnalyzeHeatmap(messagesForAnalysis, {
+        recordUsage: false,
+        saveToAnalysisHistory: false,
+        skipKommoNote: true,
+      });
+      await onIncrementUsage?.({
+        source: "app_full_analysis",
+        instanceId: session.id.substring(0, session.id.lastIndexOf("-")),
+        idempotencyKey: `full:${session.id}:${runId}`,
+        metadata: heatmapResult
+          ? buildHeatmapUsageMetadata(heatmapResult, session.id)
+          : { session_id: session.id },
+      });
+      if (
+        resolveProviderForInteraction(session) === "kommo" &&
+        (analysisEntry || heatmapResult)
+      ) {
+        void publishAnalysisToKommoNote({
+          userId,
+          userEmail,
+          session,
+          analysis: analysisEntry ?? undefined,
+          heatmap: heatmapResult ?? undefined,
+        }).catch((err) => {
+          if (import.meta.env.DEV) {
+            console.warn("Falha ao publicar nota unificada no Kommo:", err);
+          }
+        });
+      }
+    } finally {
+      fullAnalysisLockRef.current = false;
+    }
   };
 
   const isKommoCrmSession = session

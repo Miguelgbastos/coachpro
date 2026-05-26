@@ -70,7 +70,7 @@ const buildKommoNoteText = ({
   if (analysis) {
     lines.push(
       "",
-      "Resumo da analise classica:",
+      "--- Analise classica ---",
       `Nota geral: ${analysis.result?.score ?? "-"}`,
       `Pontos fortes: ${(analysis.result?.strengths || []).join("; ") || "-"}`,
       `Melhorias: ${(analysis.result?.improvements || []).join("; ") || "-"}`,
@@ -81,7 +81,7 @@ const buildKommoNoteText = ({
   if (heatmap) {
     lines.push(
       "",
-      "Resumo da analise heatmap:",
+      "--- Heatmap ---",
       `Nota final: ${heatmap.nota_final ?? "-"}`,
       `Status: ${heatmap.performance_status || "-"}`,
       `Estrutura: ${heatmap.analise?.estrutura?.nota ?? "-"}`,

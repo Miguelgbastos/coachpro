@@ -30,6 +30,8 @@ const NOTE_SECTION_MARKERS: string[] = [
   "Sessao:",
   "Gerado em:",
   "Usuario:",
+  "--- Analise classica ---",
+  "--- Heatmap ---",
   "Resumo da analise classica:",
   "Resumo da analise heatmap:",
   "Nota geral:",
@@ -109,7 +111,15 @@ export const parseKommoNoteDisplayParts = (normalizedText: string): KommoNoteLin
         !maybeLabel.includes("\n") &&
         /^[A-Za-zÀ-ÿ0-9\s\-_/{}&]+$/u.test(maybeLabel);
       if (labelHasSpaceOrShort && maybeLabel.length >= 2) {
-        const value = tryPrettyJsonLine(rest.length ? rest : line);
+        if (!rest.length) {
+          parts.push({
+            key: `header-${i++}`,
+            label: "",
+            value: maybeLabel,
+          });
+          continue;
+        }
+        const value = tryPrettyJsonLine(rest);
         parts.push({
           key: `line-${i++}`,
           label: maybeLabel,

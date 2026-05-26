@@ -5,7 +5,6 @@
  * Análises (clássica/heatmap/objeções): Gemini primário + OpenAI fallback.
  * Requer `VITE_GEMINI_API_KEY` e `VITE_OPENAI_API_KEY` no `.env`.
  */
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   generateAnalysisJson,
   generateAnalysisText,
@@ -31,29 +30,6 @@ import {
   type HeatmapAnalysisScope,
 } from "./src/utils/framework-dashboard-scope";
 
-const GEMINI_MODEL =
-  (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() || "gemini-3.5-flash";
-
-const GEMINI_THINKING_CONFIG = {
-  thinkingConfig: {
-    thinkingLevel: ThinkingLevel.MEDIUM,
-  },
-} as const;
-
-const getApiKey = (): string => {
-  const key =
-    (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim() ||
-    (import.meta.env.GEMINI_API_KEY as string | undefined)?.trim();
-  if (!key) {
-    throw new Error(
-      "Chave da API Gemini em falta. Defina VITE_GEMINI_API_KEY no ficheiro .env na raiz do projeto.",
-    );
-  }
-  return key;
-};
-
-const getGenAI = (): GoogleGenAI => new GoogleGenAI({ apiKey: getApiKey() });
-
 export const formatConversationTranscript = (messages: Message[]): string => {
   return messages
     .map((m) => {
@@ -78,17 +54,6 @@ const safeParseJson = <T>(raw: string, fallback: T): T => {
   } catch {
     return fallback;
   }
-};
-
-const generateText = async (systemInstruction: string, userText: string): Promise<string> => {
-  const ai = getGenAI();
-  const res = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: userText,
-    config: { systemInstruction, ...GEMINI_THINKING_CONFIG },
-  });
-  const t = res.text;
-  return typeof t === "string" ? t : "";
 };
 
 const defaultPilar = { nota: 5, justificativa: "—" };
@@ -305,7 +270,7 @@ export const coachChatAboutConversation = async (
     "Estrutura em tópicos curtos com emojis discretos (ex.: 🎯 ✅ ⚠️ 📌), com linguagem prática e direta. " +
     "Se houver plano de ação, traz no máximo 5 passos objetivos.";
   const user = `${ctx}\n\nPERGUNTA DO UTILIZADOR:\n${question}`;
-  const reply = await generateText(sys, user);
+  const reply = await generateAnalysisText(sys, user);
   return reply.trim() || "Não foi possível gerar uma resposta. Tenta novamente.";
 };
 

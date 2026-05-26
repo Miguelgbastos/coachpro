@@ -10,8 +10,8 @@ export interface ChatWindowProps {
     userEmail?: string;
     onUpdateSessionPrompt: (sessionId: string, prompt: string) => void;
     onUpdateSessionCriteria: (sessionId: string, criteria: CriteriaConfig, generatedPrompt?: string) => void;
-    onSaveAnalysis: (sessionId: string, analysis: AnalysisEntry, session?: ChatSession) => void;
-    onSaveHeatmap?: (sessionId: string, heatmap: HeatmapAnalysis, session?: ChatSession) => void;
+    onSaveAnalysis: (sessionId: string, analysis: AnalysisEntry, session?: ChatSession, options?: { skipKommoNote?: boolean }) => void;
+    onSaveHeatmap?: (sessionId: string, heatmap: HeatmapAnalysis, session?: ChatSession, options?: { skipKommoNote?: boolean }) => void;
     onInjectMessage: (sessionId: string, message: Message) => void;
     onMarkAsSale?: (sessionId: string, markedAsSale: boolean) => void;
     onSaveSalesScript?: (sessionId: string, script: SalesScript) => void;
