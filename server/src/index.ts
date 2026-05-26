@@ -49,6 +49,7 @@ import {
   getKommoOAuthStatus,
   revokeKommoOAuthInstallation,
 } from "./kommo-oauth-service.js";
+import { syncAllAccountOwnersFromUserPlans } from "./account-owner-sync.js";
 
 /** Visível na aba Network (resposta) — sem dados sensíveis. */
 const setKommoSyncTraceHeaders = (
@@ -2101,4 +2102,8 @@ httpServer.listen(PORT, async () => {
   // Restaurar sessões salvas automaticamente
   console.log("🔄 Iniciando restauração automática de sessões...");
   await whatsappManager.restoreAllSessions();
+
+  void syncAllAccountOwnersFromUserPlans().then(() => {
+    console.log("✅ Sincronização de owners em account_members concluída.");
+  });
 });

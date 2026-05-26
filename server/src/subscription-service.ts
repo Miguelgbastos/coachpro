@@ -1,5 +1,6 @@
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
+import { ensureAccountOwnerFromUserPlan } from "./account-owner-sync.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -204,6 +205,8 @@ export async function upsertUserPlanFromSubscription(
     },
     { onConflict: "user_id" }
   );
+
+  await ensureAccountOwnerFromUserPlan(userId);
 }
 
 /**

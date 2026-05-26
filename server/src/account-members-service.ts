@@ -7,6 +7,159 @@ import {
 } from "./types/account-members.js";
 import { getAccountContext, requireTeamManager } from "./account-context-service.js";
 
+export class AccountMembersServiceError extends Error {
+  statusCode: number;
+
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = "AccountMembersServiceError";
+    this.statusCode = statusCode;
+  }
+}
+
+const isEmailAlreadyRegisteredError = (message: string): boolean => {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("already been registered") ||
+    normalized.includes("already registered") ||
+    normalized.includes("user already registered")
+  );
+};
+
+const findAuthUserByEmail = async (
+  email: string,
+): Promise<{ id: string; email: string } | null> => {
+  if (!supabaseAdmin) return null;
+
+  let page = 1;
+  const perPage = 200;
+
+  while (page <= 20) {
+    const { data, error } = await supabaseAdmin.auth.admin.listUsers({
+      page,
+      perPage,
+    });
+    if (error) {
+      throw new AccountMembersServiceError(500, error.message);
+    }
+
+    const match = data.users.find(
+      (user) => user.email?.trim().toLowerCase() === email,
+    );
+    if (match?.id && match.email) {
+      return { id: match.id, email: match.email };
+    }
+
+    if (data.users.length < perPage) break;
+    page += 1;
+  }
+
+  return null;
+};
+
+const getMembershipByMemberUserId = async (memberUserId: string) => {
+  if (!supabaseAdmin) return null;
+
+  const { data, error } = await supabaseAdmin
+    .from("account_members")
+    .select("*")
+    .eq("member_user_id", memberUserId)
+    .maybeSingle();
+
+  if (error) {
+    throw new AccountMembersServiceError(500, error.message);
+  }
+
+  return data as Record<string, unknown> | null;
+};
+
+const assertMemberCanBeLinked = (
+  membership: Record<string, unknown> | null,
+  workspaceUserId: string,
+  memberUserId: string,
+): void => {
+  if (!membership) return;
+
+  const ownerUserId = String(membership.owner_user_id || "");
+  const role = String(membership.role || "");
+  const existingMemberUserId = String(membership.member_user_id || "");
+
+  if (
+    role === "owner" &&
+    ownerUserId === existingMemberUserId &&
+    existingMemberUserId !== workspaceUserId
+  ) {
+    throw new AccountMembersServiceError(
+      409,
+      "Este e-mail já possui conta própria no Coach Pro.",
+    );
+  }
+
+  if (ownerUserId !== workspaceUserId) {
+    throw new AccountMembersServiceError(
+      409,
+      "Este e-mail já está associado a outra conta.",
+    );
+  }
+};
+
+const upsertWorkspaceMember = async (params: {
+  workspaceUserId: string;
+  memberUserId: string;
+  email: string;
+  permissions: AccountPermissions;
+  createdBy: string;
+}): Promise<AccountMemberDto> => {
+  if (!supabaseAdmin) {
+    throw new AccountMembersServiceError(500, "Supabase admin não configurado.");
+  }
+
+  const existing = await getMembershipByMemberUserId(params.memberUserId);
+  assertMemberCanBeLinked(existing, params.workspaceUserId, params.memberUserId);
+
+  if (
+    existing &&
+    String(existing.owner_user_id) === params.workspaceUserId &&
+    String(existing.role) === "member"
+  ) {
+    const { data, error } = await (supabaseAdmin.from("account_members") as any)
+      .update({
+        member_email: params.email,
+        permissions: params.permissions,
+        status: "active",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existing.id)
+      .select("*")
+      .single();
+
+    if (error) {
+      throw new AccountMembersServiceError(500, error.message);
+    }
+
+    return mapRow(data as Record<string, unknown>);
+  }
+
+  const { data, error } = await (supabaseAdmin.from("account_members") as any)
+    .insert({
+      owner_user_id: params.workspaceUserId,
+      member_user_id: params.memberUserId,
+      member_email: params.email,
+      role: "member",
+      status: "active",
+      permissions: params.permissions,
+      created_by: params.createdBy,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    throw new AccountMembersServiceError(500, error.message);
+  }
+
+  return mapRow(data as Record<string, unknown>);
+};
+
 export type AccountMemberDto = {
   id: string;
   ownerUserId: string;
@@ -67,17 +220,24 @@ export const createAccountMember = async (params: {
 }): Promise<AccountMemberDto> => {
   const { workspaceUserId } = await requireTeamManager(params.authUserId);
   if (!supabaseAdmin) {
-    throw new Error("Supabase admin não configurado.");
+    throw new AccountMembersServiceError(500, "Supabase admin não configurado.");
   }
 
   const email = params.email.trim().toLowerCase();
   const password = params.password.trim();
   if (!email.includes("@")) {
-    throw new Error("E-mail inválido.");
+    throw new AccountMembersServiceError(400, "E-mail inválido.");
   }
   if (password.length < 6) {
-    throw new Error("A senha deve ter pelo menos 6 caracteres.");
+    throw new AccountMembersServiceError(400, "A senha deve ter pelo menos 6 caracteres.");
   }
+
+  const permissions = normalizePermissions(
+    params.permissions,
+    DEFAULT_MEMBER_PERMISSIONS,
+  );
+
+  let memberUserId: string | null = null;
 
   const { data: createdUser, error: createError } =
     await supabaseAdmin.auth.admin.createUser({
@@ -86,34 +246,41 @@ export const createAccountMember = async (params: {
       email_confirm: true,
     });
 
-  if (createError || !createdUser.user) {
-    throw new Error(createError?.message || "Não foi possível criar o usuário.");
+  if (createError) {
+    if (!isEmailAlreadyRegisteredError(createError.message)) {
+      throw new AccountMembersServiceError(400, createError.message);
+    }
+
+    const existingUser = await findAuthUserByEmail(email);
+    if (!existingUser) {
+      throw new AccountMembersServiceError(
+        409,
+        "Este e-mail já está registado, mas não foi possível localizar o usuário.",
+      );
+    }
+
+    memberUserId = existingUser.id;
+
+    const { error: passwordError } = await supabaseAdmin.auth.admin.updateUserById(
+      memberUserId,
+      { password },
+    );
+    if (passwordError) {
+      throw new AccountMembersServiceError(400, passwordError.message);
+    }
+  } else if (!createdUser.user) {
+    throw new AccountMembersServiceError(500, "Não foi possível criar o usuário.");
+  } else {
+    memberUserId = createdUser.user.id;
   }
 
-  const permissions = normalizePermissions(
-    params.permissions,
-    DEFAULT_MEMBER_PERMISSIONS,
-  );
-
-  const { data, error } = await (supabaseAdmin.from("account_members") as any)
-    .insert({
-      owner_user_id: workspaceUserId,
-      member_user_id: createdUser.user.id,
-      member_email: email,
-      role: "member",
-      status: "active",
-      permissions,
-      created_by: params.authUserId,
-    })
-    .select("*")
-    .single();
-
-  if (error) {
-    await supabaseAdmin.auth.admin.deleteUser(createdUser.user.id);
-    throw error;
-  }
-
-  return mapRow(data as Record<string, unknown>);
+  return upsertWorkspaceMember({
+    workspaceUserId,
+    memberUserId,
+    email,
+    permissions,
+    createdBy: params.authUserId,
+  });
 };
 
 export const updateAccountMember = async (params: {

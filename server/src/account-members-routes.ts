@@ -1,12 +1,29 @@
 import { Router, Response } from "express";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import {
+  AccountMembersServiceError,
   createAccountMember,
   deleteAccountMember,
   getAccountContext,
   listAccountMembers,
   updateAccountMember,
 } from "./account-members-service.js";
+
+const respondWithError = (
+  res: Response,
+  err: unknown,
+  fallback: string,
+  forbiddenHint?: string,
+): Response => {
+  if (err instanceof AccountMembersServiceError) {
+    return res.status(err.statusCode).json({ error: err.message });
+  }
+
+  const message = err instanceof Error ? err.message : fallback;
+  const status =
+    forbiddenHint && message.includes(forbiddenHint) ? 403 : 500;
+  return res.status(status).json({ error: message });
+};
 
 const router = Router();
 
@@ -27,9 +44,7 @@ router.get(
 
       res.json(context);
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Erro ao carregar conta.";
-      res.status(500).json({ error: message });
+      return respondWithError(res, err, "Erro ao carregar conta.");
     }
   },
 );
@@ -47,10 +62,7 @@ router.get(
       const members = await listAccountMembers(authUserId);
       res.json({ members });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Erro ao listar usuários.";
-      const status = message.includes("permissão") ? 403 : 500;
-      res.status(status).json({ error: message });
+      return respondWithError(res, err, "Erro ao listar usuários.", "permissão");
     }
   },
 );
@@ -77,13 +89,7 @@ router.post(
 
       res.status(201).json({ member });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Erro ao criar usuário.";
-      const status =
-        message.includes("permissão") || message.includes("E-mail")
-          ? 400
-          : 500;
-      res.status(status).json({ error: message });
+      return respondWithError(res, err, "Erro ao criar usuário.");
     }
   },
 );
@@ -115,15 +121,7 @@ router.patch(
 
       res.json({ member });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Erro ao atualizar usuário.";
-      const status =
-        message.includes("permissão") ||
-        message.includes("não encontrado") ||
-        message.includes("administrador")
-          ? 400
-          : 500;
-      res.status(status).json({ error: message });
+      return respondWithError(res, err, "Erro ao atualizar usuário.");
     }
   },
 );
@@ -145,15 +143,7 @@ router.delete(
 
       res.json({ ok: true });
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : "Erro ao remover usuário.";
-      const status =
-        message.includes("permissão") ||
-        message.includes("não encontrado") ||
-        message.includes("administrador")
-          ? 400
-          : 500;
-      res.status(status).json({ error: message });
+      return respondWithError(res, err, "Erro ao remover usuário.");
     }
   },
 );
