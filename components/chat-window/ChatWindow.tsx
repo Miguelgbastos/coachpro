@@ -1674,7 +1674,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 <div
                   className={`${
                     isKommoCrmNote
-                      ? "w-full max-w-full min-w-0 sm:max-w-[min(100%,42rem)]"
+                      ? "w-full max-w-full min-w-0"
                       : "max-w-[70%]"
                   } p-3 rounded-xl shadow-sm ${
                     shouldAlignLeft ? "bg-white" : "bg-[#dcf8c6]"
