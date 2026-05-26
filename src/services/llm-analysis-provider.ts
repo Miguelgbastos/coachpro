@@ -61,6 +61,56 @@ const callGeminiJson = async (
   return typeof text === "string" ? text.trim() : "";
 };
 
+const callGeminiText = async (
+  systemInstruction: string,
+  userText: string,
+): Promise<string> => {
+  const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
+  const res = await ai.models.generateContent({
+    model: GEMINI_MODEL,
+    contents: userText,
+    config: {
+      systemInstruction,
+      ...GEMINI_THINKING_CONFIG,
+    },
+  });
+  const text = res.text;
+  return typeof text === "string" ? text.trim() : "";
+};
+
+const callOpenAIText = async (
+  systemInstruction: string,
+  userText: string,
+): Promise<string> => {
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${getOpenAIApiKey()}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: OPENAI_MODEL,
+      messages: [
+        { role: "system", content: systemInstruction },
+        { role: "user", content: userText },
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const errorBody = await response.text();
+    throw new Error(
+      `OpenAI HTTP ${response.status}: ${errorBody.slice(0, 240)}`,
+    );
+  }
+
+  const payload = (await response.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  const content = payload.choices?.[0]?.message?.content;
+  return typeof content === "string" ? content.trim() : "";
+};
+
 const callOpenAIJson = async (
   systemInstruction: string,
   userText: string,
@@ -99,11 +149,22 @@ const callOpenAIJson = async (
 export const generateAnalysisJson = async (
   systemInstruction: string,
   userText: string,
+): Promise<string> =>
+  runWithOpenAiFallback(
+    () => callGeminiJson(systemInstruction, userText),
+    () => callOpenAIJson(systemInstruction, userText),
+    "Gemini e OpenAI falharam ao gerar a análise (resposta vazia).",
+  );
+
+const runWithOpenAiFallback = async (
+  geminiCall: () => Promise<string>,
+  openAiCall: () => Promise<string>,
+  emptyMessage: string,
 ): Promise<string> => {
   let geminiFailure: unknown;
 
   try {
-    const geminiRaw = await callGeminiJson(systemInstruction, userText);
+    const geminiRaw = await geminiCall();
     if (geminiRaw) return geminiRaw;
     geminiFailure = new Error("Gemini retornou resposta vazia.");
   } catch (error) {
@@ -117,11 +178,20 @@ export const generateAnalysisJson = async (
     );
   }
 
-  const openAiRaw = await callOpenAIJson(systemInstruction, userText);
+  const openAiRaw = await openAiCall();
   if (!openAiRaw) {
-    throw new Error(
-      "Gemini e OpenAI falharam ao gerar a análise (resposta vazia).",
-    );
+    throw new Error(emptyMessage);
   }
   return openAiRaw;
 };
+
+/** Gera texto livre (ex.: prompt de critérios): Gemini primário, OpenAI fallback. */
+export const generateAnalysisText = async (
+  systemInstruction: string,
+  userText: string,
+): Promise<string> =>
+  runWithOpenAiFallback(
+    () => callGeminiText(systemInstruction, userText),
+    () => callOpenAIText(systemInstruction, userText),
+    "Gemini e OpenAI falharam ao gerar o texto (resposta vazia).",
+  );

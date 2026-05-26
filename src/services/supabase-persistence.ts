@@ -1227,19 +1227,51 @@ export const supabasePersistence = {
       .eq('instance_id', inst);
 
     if (ansErr) return null;
-    if (!ansRows?.length) return null;
 
-    const rawBlocks: Record<string, Record<string, unknown>> = {};
-    for (const row of ansRows as Array<Record<string, unknown>>) {
-      const bloco = row.bloco as BlocoId;
-      if (!BLOCO_IDS.includes(bloco)) continue;
-      const key = String(row.answer_key ?? '');
-      if (!rawBlocks[bloco]) rawBlocks[bloco] = {};
-      const val = deserializeAnswerValue(row.answer_json, String(row.answer_text ?? ''));
-      rawBlocks[bloco][key] = val;
+    let answers: CriteriaOnboardingAnswers | null = null;
+    let onboarding_mode: OnboardingMode = 'full';
+    let framework_id: string | null = null;
+
+    if (ansRows?.length) {
+      const rawBlocks: Record<string, Record<string, unknown>> = {};
+      for (const row of ansRows as Array<Record<string, unknown>>) {
+        const bloco = row.bloco as BlocoId;
+        if (!BLOCO_IDS.includes(bloco)) continue;
+        const key = String(row.answer_key ?? '');
+        if (!rawBlocks[bloco]) rawBlocks[bloco] = {};
+        const val = deserializeAnswerValue(row.answer_json, String(row.answer_text ?? ''));
+        rawBlocks[bloco][key] = val;
+      }
+      answers = rawBlocks as unknown as CriteriaOnboardingAnswers;
+    } else {
+      const { data: legacyRows } = await supabase
+        .from('criteria_answers')
+        .select('answers, onboarding_mode, framework_id')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .limit(1);
+
+      const legacy = legacyRows?.[0] as
+        | {
+            answers?: CriteriaOnboardingAnswers;
+            onboarding_mode?: OnboardingMode;
+            framework_id?: string | null;
+          }
+        | undefined;
+
+      if (!legacy?.answers || typeof legacy.answers !== 'object') return null;
+
+      answers = legacy.answers;
+      if (legacy.onboarding_mode === 'quick' || legacy.onboarding_mode === 'full') {
+        onboarding_mode = legacy.onboarding_mode;
+      }
+      framework_id =
+        typeof legacy.framework_id === 'string' && legacy.framework_id.trim()
+          ? legacy.framework_id.trim()
+          : null;
     }
 
-    const answers = rawBlocks as unknown as CriteriaOnboardingAnswers;
+    if (!answers) return null;
 
     const { data: selRows } = await supabase
       .from('customer_framework_selections')
@@ -1252,9 +1284,15 @@ export const supabasePersistence = {
       .filter((id): id is string => typeof id === 'string' && id.length > 0);
     if (ids.length > 0) {
       answers.selectedFrameworkIds = ids;
+    } else if (
+      Array.isArray(answers.selectedFrameworkIds) &&
+      answers.selectedFrameworkIds.length > 0
+    ) {
+      // mantém ids já presentes no JSON legado
+    } else if (framework_id) {
+      answers.selectedFrameworkIds = [framework_id];
     }
 
-    let onboarding_mode: OnboardingMode = 'full';
     const { data: pbRows } = await supabase
       .from('analysis_playbooks')
       .select('prompt_context')
@@ -1269,12 +1307,12 @@ export const supabasePersistence = {
       onboarding_mode = pc.onboarding_mode as OnboardingMode;
     }
 
-    const framework_id = ids[0] ?? null;
+    const resolvedFrameworkId = ids[0] ?? framework_id ?? null;
 
     return {
       answers,
       onboarding_mode,
-      framework_id,
+      framework_id: resolvedFrameworkId,
     };
   },
 
@@ -1300,9 +1338,10 @@ export const supabasePersistence = {
    */
   async hasSavedCriteria(userId: string): Promise<boolean> {
     if (!supabase) return false;
-    const [pbRes, cqaRes] = await Promise.all([
+    const [pbRes, cqaRes, legacyRes] = await Promise.all([
       supabase.from('analysis_playbooks').select('compiled_prompt, prompt_context').eq('workspace_id', userId).limit(1),
       supabase.from('customer_question_answers').select('id').eq('workspace_id', userId).limit(1),
+      supabase.from('criteria_answers').select('id').eq('user_id', userId).limit(1),
     ]);
     const pb = pbRes.data?.[0] as { compiled_prompt?: string; prompt_context?: unknown } | undefined;
     const pc = pb?.prompt_context as Record<string, unknown> | undefined;
@@ -1311,7 +1350,8 @@ export const supabasePersistence = {
       ((typeof pb.compiled_prompt === 'string' && pb.compiled_prompt.trim().length > 0) ||
         (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0));
     const hasAnswers = (cqaRes.data?.length ?? 0) > 0;
-    return Boolean(hasPlaybook || hasAnswers);
+    const hasLegacyAnswers = (legacyRes.data?.length ?? 0) > 0;
+    return Boolean(hasPlaybook || hasAnswers || hasLegacyAnswers);
   },
 
   /**

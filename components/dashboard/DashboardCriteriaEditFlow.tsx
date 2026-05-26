@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CriteriaConfig } from "@/types";
 import type {
   CriteriaOnboardingAnswers,
@@ -83,29 +83,31 @@ const resolveInitialFlowState = (
   allFrameworks: FrameworkRow[],
   savedAnswers: CriteriaOnboardingAnswers | null,
   selectedIds: string[],
-): { stage: ModalStage; stepIndex: number } => {
+  options?: { skipCriteriaStage?: boolean },
+): { stage: ModalStage; stepIndex: number; isComplete: boolean } => {
   const universalQuestions = getSharedQuestionsFromCatalog(allFrameworks, "quick");
   const universalSteps = groupQuestionsOnePerStep(universalQuestions);
   const universalById = questionsToById(universalQuestions);
 
-  if (!savedAnswers || universalSteps.length === 0) {
-    return { stage: "universal", stepIndex: 0 };
-  }
+  if (universalSteps.length > 0) {
+    if (!savedAnswers) {
+      return { stage: "universal", stepIndex: 0, isComplete: false };
+    }
 
-  for (let i = 0; i < universalSteps.length; i += 1) {
-    const err = validateQuestionsAnswered(
-      universalSteps[i].questionIds,
-      savedAnswers,
-      universalById,
-    );
-    if (err) return { stage: "universal", stepIndex: i };
+    for (let i = 0; i < universalSteps.length; i += 1) {
+      const err = validateQuestionsAnswered(
+        universalSteps[i].questionIds,
+        savedAnswers,
+        universalById,
+      );
+      if (err) return { stage: "universal", stepIndex: i, isComplete: false };
+    }
   }
 
   if (selectedIds.length === 0) {
-    return { stage: "frameworks", stepIndex: 0 };
+    return { stage: "frameworks", stepIndex: 0, isComplete: false };
   }
 
-  const selectedRows = allFrameworks.filter((f) => selectedIds.includes(f.id));
   const exclusiveGroups = getExclusiveQuestionsGroupedByFramework(
     allFrameworks,
     selectedIds,
@@ -115,16 +117,42 @@ const resolveInitialFlowState = (
   const exclusiveQuestions = collectQuestionsFromFrameworkGroups(exclusiveGroups);
   const allById = questionsToById([...universalQuestions, ...exclusiveQuestions]);
 
-  for (let i = 0; i < exclusiveSteps.length; i += 1) {
-    const err = validateQuestionsAnswered(
-      exclusiveSteps[i].questionIds,
-      savedAnswers,
-      allById,
-    );
-    if (err) return { stage: "exclusive", stepIndex: i };
+  if (exclusiveSteps.length > 0) {
+    if (!savedAnswers) {
+      return { stage: "exclusive", stepIndex: 0, isComplete: false };
+    }
+
+    for (let i = 0; i < exclusiveSteps.length; i += 1) {
+      const err = validateQuestionsAnswered(
+        exclusiveSteps[i].questionIds,
+        savedAnswers,
+        allById,
+      );
+      if (err) return { stage: "exclusive", stepIndex: i, isComplete: false };
+    }
   }
 
-  return { stage: "criteria", stepIndex: 0 };
+  if (options?.skipCriteriaStage) {
+    return { stage: "criteria", stepIndex: 0, isComplete: true };
+  }
+
+  return { stage: "criteria", stepIndex: 0, isComplete: false };
+};
+
+const buildFallbackPrompt = (
+  formData: CriteriaConfig,
+  mergedAnswers: CriteriaOnboardingAnswers,
+): string => {
+  const fromAnswers = buildCriteriaFromAnswers(mergedAnswers).trim();
+  if (fromAnswers) return fromAnswers;
+
+  return [
+    `ESTRUTURA: ${formData.estrutura}`,
+    `FRAMEWORK: ${formData.spiced}`,
+    `SOLUÇÃO: ${formData.solucao}`,
+    `OBJEÇÕES: ${formData.objeções}`,
+    `RAPPORT: ${formData.rapport}`,
+  ].join("\n\n");
 };
 
 export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps> = ({
@@ -152,6 +180,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [suggestedFromDb, setSuggestedFromDb] = useState(false);
+  const pendingAutoFinalizeRef = useRef(false);
 
   const persistenceInstanceId = useMemo(
     () => getCriteriaPersistenceInstanceId(instanceId),
@@ -226,13 +255,15 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         setSuggestedFromDb(false);
       }
 
-      const { stage: initialStage, stepIndex } = resolveInitialFlowState(
+      const { stage: initialStage, stepIndex, isComplete } = resolveInitialFlowState(
         allFrameworks,
         savedAnswers?.answers ?? null,
         selectedIds,
+        { skipCriteriaStage },
       );
       setStage(initialStage);
       setQuestionStepIndex(stepIndex);
+      pendingAutoFinalizeRef.current = isComplete && skipCriteriaStage;
       setLoading(false);
     })().catch((error: unknown) => {
       if (cancelled) return;
@@ -248,6 +279,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     userId,
     persistenceInstanceId,
     initialFrameworkIds,
+    skipCriteriaStage,
   ]);
 
   const universalQuestions = useMemo(
@@ -397,14 +429,14 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       selectedFrameworkIds,
     };
 
-    if (requireAllAnswers) {
+    if (requireAllAnswers && allQuestions.length > 0) {
       const allById = questionsToById(allQuestions) as Record<string, QuestionDefinition>;
       const validationError = validateQuestionsAnswered(
         allQuestions.map((q) => q.id),
         mergedAnswers,
         allById,
       );
-      if (validationError) {
+      if (validationError && !generatedPrompt?.trim() && !suggestedFromDb) {
         setSaveError(validationError);
         return;
       }
@@ -425,12 +457,22 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
 
       let promptToPersist = generatedPrompt?.trim() || "";
       if (!promptToPersist) {
-        const contextFromAnswers = buildCriteriaFromAnswers(mergedAnswers);
-        const generated = await generateCustomPrompt(
-          formData,
-          contextFromAnswers.trim() ? contextFromAnswers : undefined,
-        );
-        promptToPersist = generated.prompt;
+        try {
+          const contextFromAnswers = buildCriteriaFromAnswers(mergedAnswers);
+          const generated = await generateCustomPrompt(
+            formData,
+            contextFromAnswers.trim() ? contextFromAnswers : undefined,
+          );
+          promptToPersist = generated.prompt;
+        } catch (error) {
+          if (import.meta.env.DEV) {
+            console.warn(
+              "Prompt IA indisponível; usando fallback determinístico.",
+              error,
+            );
+          }
+          promptToPersist = buildFallbackPrompt(formData, mergedAnswers);
+        }
         setGeneratedPrompt(promptToPersist);
       }
 
@@ -457,6 +499,19 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     }
   };
 
+  useEffect(() => {
+    if (!open || loading || stage !== "universal") return;
+    if (universalSteps.length === 0) {
+      goToNextAfterUniversal();
+    }
+  }, [open, loading, stage, universalSteps.length]);
+
+  useEffect(() => {
+    if (!open || loading || !pendingAutoFinalizeRef.current) return;
+    pendingAutoFinalizeRef.current = false;
+    void handleSaveUnified();
+  }, [open, loading]);
+
   const goToNextAfterExclusive = () => {
     if (skipCriteriaStage) {
       void handleSaveUnified();
@@ -477,6 +532,8 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       return;
     }
 
+    setSaveError(null);
+
     try {
       await supabasePersistence.saveFrameworkSelections(
         userId,
@@ -491,9 +548,32 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       goToNextAfterExclusive();
       return;
     }
+
+    const mergedAnswers: CriteriaOnboardingAnswers = {
+      ...answers,
+      selectedFrameworkIds,
+    };
+    const allById = questionsToById(allQuestions) as Record<string, QuestionDefinition>;
+    let firstMissingExclusiveStep = -1;
+    for (let i = 0; i < exclusiveSteps.length; i += 1) {
+      const err = validateQuestionsAnswered(
+        exclusiveSteps[i].questionIds,
+        mergedAnswers,
+        allById,
+      );
+      if (err) {
+        firstMissingExclusiveStep = i;
+        break;
+      }
+    }
+
+    if (firstMissingExclusiveStep === -1) {
+      goToNextAfterExclusive();
+      return;
+    }
+
     setStage("exclusive");
-    setQuestionStepIndex(0);
-    setSaveError(null);
+    setQuestionStepIndex(firstMissingExclusiveStep);
   };
 
   const validateCurrentStep = (): string | null => {

@@ -6,7 +6,10 @@
  * Requer `VITE_GEMINI_API_KEY` e `VITE_OPENAI_API_KEY` no `.env`.
  */
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
-import { generateAnalysisJson } from "./src/services/llm-analysis-provider";
+import {
+  generateAnalysisJson,
+  generateAnalysisText,
+} from "./src/services/llm-analysis-provider";
 import type {
   AnalysisResult,
   ChatSession,
@@ -388,6 +391,6 @@ FRAMEWORK: ${criteria.spiced}
 SOLUÇÃO: ${criteria.solucao}
 OBJEÇÕES: ${criteria.objeções}
 RAPPORT: ${criteria.rapport}${extra}`;
-  const text = await generateText(sys, user);
+  const text = await generateAnalysisText(sys, user);
   return { prompt: text.trim() || user };
 };
