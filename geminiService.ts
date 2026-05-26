@@ -2,9 +2,11 @@
  * Integração com Google Gemini (@google/genai) para análise de conversas,
  * heatmap, coach chat e geração de scripts.
  *
- * Requer `VITE_GEMINI_API_KEY` no `.env` (ver CORRECOES_APLICADAS.md).
+ * Análises (clássica/heatmap/objeções): Gemini primário + OpenAI fallback.
+ * Requer `VITE_GEMINI_API_KEY` e `VITE_OPENAI_API_KEY` no `.env`.
  */
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { generateAnalysisJson } from "./src/services/llm-analysis-provider";
 import type {
   AnalysisResult,
   ChatSession,
@@ -174,12 +176,13 @@ export const analyzeConversation = async (
 Responde APENAS com um único objeto JSON válido (sem markdown), com esta forma exata:
 {"score": número de 0 a 100, "strengths": [strings], "improvements": [strings], "coachingTips": string}`;
   const user = `Instruções / critérios:\n${prompt}\n\n--- TRANSCRIÇÃO ---\n${transcript}`;
-  const raw = await generateJsonText(sys, user);
+  const raw = await generateAnalysisJson(sys, user);
   const fallback: AnalysisResult = {
     score: 0,
     strengths: [],
     improvements: [],
-    coachingTips: "Não foi possível analisar automaticamente. Verifica a chave VITE_GEMINI_API_KEY e a resposta da API.",
+    coachingTips:
+      "Não foi possível analisar automaticamente. Verifica as chaves VITE_GEMINI_API_KEY e VITE_OPENAI_API_KEY.",
   };
   const parsed = safeParseJson<Partial<AnalysisResult>>(raw, fallback);
   return {
@@ -238,7 +241,7 @@ Responde APENAS com JSON (camadas 0-100 só se aplicável conforme regras acima)
 }`;
 
   const user = `CRITÉRIOS:\n${critBlock}${extra}\n\n--- TRANSCRIÇÃO ---\n${transcript}`;
-  const raw = await generateJsonText(sys, user);
+  const raw = await generateAnalysisJson(sys, user);
   const parsed = safeParseJson<HeatmapAnalysis | null>(raw, null);
   if (!parsed || typeof parsed !== "object" || !parsed.analise) {
     return emptyHeatmap();
@@ -266,7 +269,7 @@ export const extractObjectionsFromConversation = async (
 Considere toda a transcrição fornecida.
 Retorne somente itens com saidBy = "cliente" e não inclua mensagens do atendente como objeção.
 Responde APENAS JSON: {"objeções": [ { "texto": string, "tipo": string, "saidBy": "cliente"|"atendente", "foiTratada": boolean, "respostaOuContexto"?: string } ]}`;
-  const raw = await generateJsonText(sys, `Conversa:\n${transcript}`);
+  const raw = await generateAnalysisJson(sys, `Conversa:\n${transcript}`);
   const parsed = safeParseJson<ObjectionExtractionResult>(raw, { objeções: [] });
   return {
     objeções: Array.isArray(parsed.objeções) ? parsed.objeções : [],
