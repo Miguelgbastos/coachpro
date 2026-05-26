@@ -1,8 +1,9 @@
 /**
  * Configuração centralizada Gemini (generateContent API).
- * @see https://ai.google.dev/gemini-api/docs/whats-new-gemini-3.5
- * @see https://ai.google.dev/gemini-api/docs/changelog
+ * @see https://ai.google.dev/gemini-api/docs/structured-output
  */
+
+import type { LlmJsonSchema } from "./llm-response-schemas.js";
 
 const envPrimary = process.env.GEMINI_MODEL?.trim();
 
@@ -22,6 +23,8 @@ export const GEMINI_MODELS = [
 
 export type GeminiGenerationConfigOptions = {
   json?: boolean;
+  /** JSON Schema para Structured Output (responseJsonSchema). */
+  responseJsonSchema?: LlmJsonSchema;
   /** MEDIUM recomendado para análises estruturadas; HIGH para tarefas mais complexas. */
   thinkingLevel?: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
 };
@@ -30,9 +33,10 @@ export type GeminiGenerationConfigOptions = {
 export const buildGeminiGenerationConfig = (
   options: GeminiGenerationConfigOptions = {},
 ): Record<string, unknown> => {
-  const { json = false, thinkingLevel = "MEDIUM" } = options;
+  const { json = false, responseJsonSchema, thinkingLevel = "MEDIUM" } = options;
   return {
     ...(json ? { responseMimeType: "application/json" } : {}),
+    ...(responseJsonSchema ? { responseJsonSchema } : {}),
     thinkingConfig: {
       thinkingLevel,
     },

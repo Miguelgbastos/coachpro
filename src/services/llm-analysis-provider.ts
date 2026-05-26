@@ -1,8 +1,9 @@
 /**
  * Provedor de LLM para análises (clássica, heatmap, objeções).
- * Gemini é o primário; OpenAI é fallback quando Gemini falha ou retorna vazio.
+ * Gemini é o primário com Structured Output (responseJsonSchema); OpenAI é fallback.
  */
 import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import type { LlmJsonSchema } from "./llm-response-schemas";
 
 const GEMINI_MODEL =
   (import.meta.env.VITE_GEMINI_MODEL as string | undefined)?.trim() ||
@@ -46,6 +47,7 @@ const getOpenAIApiKey = (): string => {
 const callGeminiJson = async (
   systemInstruction: string,
   userText: string,
+  responseJsonSchema?: LlmJsonSchema,
 ): Promise<string> => {
   const ai = new GoogleGenAI({ apiKey: getGeminiApiKey() });
   const res = await ai.models.generateContent({
@@ -54,6 +56,7 @@ const callGeminiJson = async (
     config: {
       systemInstruction,
       responseMimeType: "application/json",
+      ...(responseJsonSchema ? { responseJsonSchema } : {}),
       ...GEMINI_THINKING_CONFIG,
     },
   });
@@ -111,9 +114,26 @@ const callOpenAIText = async (
   return typeof content === "string" ? content.trim() : "";
 };
 
+const buildOpenAiJsonResponseFormat = (
+  responseJsonSchema?: LlmJsonSchema,
+): Record<string, unknown> => {
+  if (!responseJsonSchema) {
+    return { type: "json_object" };
+  }
+  return {
+    type: "json_schema",
+    json_schema: {
+      name: "structured_output",
+      strict: true,
+      schema: responseJsonSchema,
+    },
+  };
+};
+
 const callOpenAIJson = async (
   systemInstruction: string,
   userText: string,
+  responseJsonSchema?: LlmJsonSchema,
 ): Promise<string> => {
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -127,7 +147,7 @@ const callOpenAIJson = async (
         { role: "system", content: systemInstruction },
         { role: "user", content: userText },
       ],
-      response_format: { type: "json_object" },
+      response_format: buildOpenAiJsonResponseFormat(responseJsonSchema),
     }),
   });
 
@@ -145,14 +165,15 @@ const callOpenAIJson = async (
   return typeof content === "string" ? content.trim() : "";
 };
 
-/** Gera JSON para análises: tenta Gemini e cai para OpenAI se necessário. */
+/** Gera JSON para análises: tenta Gemini (schema) e cai para OpenAI se necessário. */
 export const generateAnalysisJson = async (
   systemInstruction: string,
   userText: string,
+  responseJsonSchema?: LlmJsonSchema,
 ): Promise<string> =>
   runWithOpenAiFallback(
-    () => callGeminiJson(systemInstruction, userText),
-    () => callOpenAIJson(systemInstruction, userText),
+    () => callGeminiJson(systemInstruction, userText, responseJsonSchema),
+    () => callOpenAIJson(systemInstruction, userText, responseJsonSchema),
     "Gemini e OpenAI falharam ao gerar a análise (resposta vazia).",
   );
 

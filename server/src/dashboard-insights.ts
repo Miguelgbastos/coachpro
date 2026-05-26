@@ -7,6 +7,7 @@ import {
   GEMINI_MODELS,
   buildGeminiGenerationConfig,
 } from "./gemini-config.js";
+import { dashboardInsightsJsonSchema } from "./llm-response-schemas.js";
 
 export interface DashboardDataForInsights {
   mediaGeral: number;
@@ -66,7 +67,10 @@ Retorne EXATAMENTE um objeto JSON válido (sem markdown, sem \`\`\`json) com est
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: buildGeminiGenerationConfig({ json: true }),
+          generationConfig: buildGeminiGenerationConfig({
+            json: true,
+            responseJsonSchema: dashboardInsightsJsonSchema,
+          }),
         }),
       });
 

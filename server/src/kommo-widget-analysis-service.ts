@@ -2,6 +2,7 @@ import {
   GEMINI_MODELS,
   buildGeminiGenerationConfig,
 } from "./gemini-config.js";
+import { kommoWidgetOutputJsonSchema } from "./llm-response-schemas.js";
 
 type BantBlock = {
   budget: string;
@@ -138,7 +139,10 @@ ${historico}`;
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: buildGeminiGenerationConfig({ json: true }),
+          generationConfig: buildGeminiGenerationConfig({
+            json: true,
+            responseJsonSchema: kommoWidgetOutputJsonSchema,
+          }),
         }),
       });
       if (!response.ok) {

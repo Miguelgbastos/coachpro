@@ -10,6 +10,12 @@ import {
   generateAnalysisJson,
   generateAnalysisText,
 } from "./src/services/llm-analysis-provider";
+import {
+  analysisResultJsonSchema,
+  heatmapAnalysisJsonSchema,
+  objectionExtractionJsonSchema,
+  salesScriptJsonSchema,
+} from "./src/services/llm-response-schemas";
 import type {
   AnalysisResult,
   ChatSession,
@@ -80,24 +86,6 @@ const generateText = async (systemInstruction: string, userText: string): Promis
     model: GEMINI_MODEL,
     contents: userText,
     config: { systemInstruction, ...GEMINI_THINKING_CONFIG },
-  });
-  const t = res.text;
-  return typeof t === "string" ? t : "";
-};
-
-const generateJsonText = async (
-  systemInstruction: string,
-  userText: string,
-): Promise<string> => {
-  const ai = getGenAI();
-  const res = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: userText,
-    config: {
-      systemInstruction,
-      responseMimeType: "application/json",
-      ...GEMINI_THINKING_CONFIG,
-    },
   });
   const t = res.text;
   return typeof t === "string" ? t : "";
@@ -179,7 +167,7 @@ export const analyzeConversation = async (
 Responde APENAS com um único objeto JSON válido (sem markdown), com esta forma exata:
 {"score": número de 0 a 100, "strengths": [strings], "improvements": [strings], "coachingTips": string}`;
   const user = `Instruções / critérios:\n${prompt}\n\n--- TRANSCRIÇÃO ---\n${transcript}`;
-  const raw = await generateAnalysisJson(sys, user);
+  const raw = await generateAnalysisJson(sys, user, analysisResultJsonSchema);
   const fallback: AnalysisResult = {
     score: 0,
     strengths: [],
@@ -244,7 +232,7 @@ Responde APENAS com JSON (camadas 0-100 só se aplicável conforme regras acima)
 }`;
 
   const user = `CRITÉRIOS:\n${critBlock}${extra}\n\n--- TRANSCRIÇÃO ---\n${transcript}`;
-  const raw = await generateAnalysisJson(sys, user);
+  const raw = await generateAnalysisJson(sys, user, heatmapAnalysisJsonSchema);
   const parsed = safeParseJson<HeatmapAnalysis | null>(raw, null);
   if (!parsed || typeof parsed !== "object" || !parsed.analise) {
     return emptyHeatmap();
@@ -272,7 +260,11 @@ export const extractObjectionsFromConversation = async (
 Considere toda a transcrição fornecida.
 Retorne somente itens com saidBy = "cliente" e não inclua mensagens do atendente como objeção.
 Responde APENAS JSON: {"objeções": [ { "texto": string, "tipo": string, "saidBy": "cliente"|"atendente", "foiTratada": boolean, "respostaOuContexto"?: string } ]}`;
-  const raw = await generateAnalysisJson(sys, `Conversa:\n${transcript}`);
+  const raw = await generateAnalysisJson(
+    sys,
+    `Conversa:\n${transcript}`,
+    objectionExtractionJsonSchema,
+  );
   const parsed = safeParseJson<ObjectionExtractionResult>(raw, { objeções: [] });
   return {
     objeções: Array.isArray(parsed.objeções) ? parsed.objeções : [],
@@ -329,7 +321,11 @@ Responde APENAS JSON com a estrutura:
   "dicas_aplicacao": string[],
   "objecoes_previstas": [ { "objecao": string, "resposta_sugerida": string } ]
 }`;
-  const raw = await generateJsonText(sys, `Conversa:\n${transcript}`);
+  const raw = await generateAnalysisJson(
+    sys,
+    `Conversa:\n${transcript}`,
+    salesScriptJsonSchema,
+  );
   const fallback: SalesScript = {
     titulo: "Script",
     resumo_conversa: "",
@@ -360,7 +356,11 @@ Responde APENAS JSON com a mesma estrutura que generateSalesScript:
   "dicas_aplicacao": string[],
   "objecoes_previstas": [ { "objecao": string, "resposta_sugerida": string } ]
 }`;
-  const raw = await generateJsonText(sys, `CONVERSAS FECHADAS:\n${blob}`);
+  const raw = await generateAnalysisJson(
+    sys,
+    `CONVERSAS FECHADAS:\n${blob}`,
+    salesScriptJsonSchema,
+  );
   const fallback: SalesScript = {
     titulo: "Script ideal",
     resumo_conversa: "Sem dados suficientes.",

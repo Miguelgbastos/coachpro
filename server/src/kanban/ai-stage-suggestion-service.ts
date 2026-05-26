@@ -5,6 +5,7 @@ import {
   GEMINI_MODELS,
   buildGeminiGenerationConfig,
 } from "../gemini-config.js";
+import { aiStageSuggestionJsonSchema } from "../llm-response-schemas.js";
 
 const db = (): any => {
   if (!supabaseAdmin) throw new Error("Supabase não configurado");
@@ -33,7 +34,10 @@ const callGemini = async (
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: buildGeminiGenerationConfig({ json: true }),
+            generationConfig: buildGeminiGenerationConfig({
+              json: true,
+              responseJsonSchema: aiStageSuggestionJsonSchema,
+            }),
           }),
         },
       );
