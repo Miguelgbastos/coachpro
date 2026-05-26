@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { createClient } from "@supabase/supabase-js";
+import { resolveWorkspaceOwner } from "./account-context-service.js";
 
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -12,6 +13,8 @@ if (supabaseUrl && supabaseServiceKey) {
 export interface AuthenticatedRequest extends Request {
   userId?: string;
   userEmail?: string;
+  /** Dono da conta (plano/dados). Igual a userId quando não é membro. */
+  workspaceUserId?: string;
 }
 
 /**
@@ -55,6 +58,7 @@ export const requireAuth = async (
 
     req.userId = user.id;
     req.userEmail = user.email || undefined;
+    req.workspaceUserId = await resolveWorkspaceOwner(user.id);
     next();
   } catch {
     res.status(401).json({ error: "Erro ao validar token" });

@@ -8,6 +8,10 @@ type AppNavRailProps = {
   onViewChange: (view: AppView) => void;
   userName: string;
   onLogout: () => void;
+  showChats?: boolean;
+  showDashboard?: boolean;
+  showKanban?: boolean;
+  showSettings?: boolean;
 };
 
 const navItemClass = (active: boolean): string =>
@@ -20,6 +24,10 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
   onViewChange,
   userName,
   onLogout,
+  showChats = true,
+  showDashboard = true,
+  showKanban = true,
+  showSettings = true,
 }) => {
   const displayName = formatDisplayName(userName) || "Usuário";
   const initial = displayName.charAt(0).toUpperCase();
@@ -37,6 +45,7 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
       </div>
 
       <nav className="flex-1 flex flex-col items-stretch w-full gap-1 px-1">
+        {showChats && (
         <button
           type="button"
           onClick={() => onViewChange("chats")}
@@ -49,6 +58,8 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
           </svg>
           Leads
         </button>
+        )}
+        {showDashboard && (
         <button
           type="button"
           onClick={() => onViewChange("dashboard")}
@@ -61,6 +72,8 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
           </svg>
           Métricas
         </button>
+        )}
+        {showKanban && (
         <button
           type="button"
           onClick={() => onViewChange("kanban")}
@@ -73,6 +86,8 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
           </svg>
           Kanban
         </button>
+        )}
+        {showSettings && (
         <button
           type="button"
           onClick={() => onViewChange("settings")}
@@ -86,6 +101,7 @@ export const AppNavRail: React.FC<AppNavRailProps> = ({
           </svg>
           Ajustes
         </button>
+        )}
       </nav>
 
       <button

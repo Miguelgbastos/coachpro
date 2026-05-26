@@ -21,6 +21,7 @@ import { NewPassword } from "./pages/new-password";
 import { WelcomeScreen } from "./pages/welcome";
 import { PaywallScreen } from "./pages/paywall";
 import { useAuth } from "./src/hooks/useAuth";
+import { useAccountMembership } from "./src/hooks/useAccountMembership";
 import { usePlan } from "./src/hooks/usePlan";
 import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
@@ -582,7 +583,16 @@ const App: React.FC = () => {
     clearError,
     clearRecoveryMode,
   } = useAuth();
-  const { plan, loading: planLoading, refresh: refreshPlan, canAnalyze } = usePlan(user?.id);
+  const {
+    account,
+    loading: accountLoading,
+    workspaceUserId,
+    can: canAccount,
+    isMember,
+  } = useAccountMembership(user?.id);
+  const dataUserId = workspaceUserId;
+  const { plan, loading: planLoading, refresh: refreshPlan, canAnalyze } = usePlan(dataUserId);
+  const effectiveCanAnalyze = canAnalyze && canAccount("can_run_analysis");
   const [authPage, setAuthPage] = useState<AuthPage>(() => {
     const params = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "");
     return params.get("subscription") === "success" ? "register" : "login";
@@ -722,7 +732,7 @@ const App: React.FC = () => {
     let cancelled = false;
     void (async () => {
       const startedGeneration = kommoWebhookSyncGenerationRef.current;
-      const row = await supabasePersistence.getKommoWebhook(user.id);
+      const row = await supabasePersistence.getKommoWebhook(dataUserId);
       if (cancelled) return;
       if (startedGeneration !== kommoWebhookSyncGenerationRef.current) return;
       setHasKommoWebhook(isKommoWebhookStatusActive(row?.status));
@@ -730,7 +740,7 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, kommoSettingsRefreshNonce]);
+  }, [user?.id, dataUserId, kommoSettingsRefreshNonce]);
 
   // Checkout Stripe: params na URL (ex.: vindo da landing coachpro.ia.br)
   useEffect(() => {
@@ -773,7 +783,7 @@ const App: React.FC = () => {
       setOnboardingReady(false);
       return;
     }
-    if (loadingConnections || !hasLoadedFromStorage) {
+    if (accountLoading || loadingConnections || !hasLoadedFromStorage) {
       setOnboardingReady(false);
       return;
     }
@@ -781,14 +791,24 @@ const App: React.FC = () => {
     let cancelled = false;
 
     void (async () => {
-      await supabasePersistence.syncKommoInstanceRecord(user.id);
-      await supabasePersistence.syncWhatsappInstanceRecords(user.id, connections);
-      await supabasePersistence.reconcileInstancesFromConversations(user.id);
+      if (isMember) {
+        if (cancelled) return;
+        setOnboardingPhase("idle");
+        setForceShowWelcome(false);
+        setShowCriteriaSetup(false);
+        setIsConnected(true);
+        setOnboardingReady(true);
+        return;
+      }
+
+      await supabasePersistence.syncKommoInstanceRecord(dataUserId);
+      await supabasePersistence.syncWhatsappInstanceRecords(dataUserId, connections);
+      await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
 
       const [savedInstances, kommoRow, hasCriteria] = await Promise.all([
-        supabasePersistence.getInstances(user.id),
-        supabasePersistence.getKommoWebhook(user.id),
-        supabasePersistence.hasSavedCriteria(user.id),
+        supabasePersistence.getInstances(dataUserId),
+        supabasePersistence.getKommoWebhook(dataUserId),
+        supabasePersistence.hasSavedCriteria(dataUserId),
       ]);
       if (cancelled) return;
 
@@ -824,7 +844,22 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, loadingConnections, hasLoadedFromStorage, connections]);
+  }, [user?.id, dataUserId, accountLoading, isMember, loadingConnections, hasLoadedFromStorage, connections]);
+
+  useEffect(() => {
+    if (!user?.id || accountLoading) return;
+    const allowed: Array<"chats" | "dashboard" | "settings" | "kanban"> = [];
+    if (canAccount("can_view_sessions")) {
+      allowed.push("chats", "kanban");
+    }
+    if (canAccount("can_view_dashboard")) {
+      allowed.push("dashboard");
+    }
+    allowed.push("settings");
+    if (!allowed.includes(currentView)) {
+      setCurrentView(allowed[0] ?? "settings");
+    }
+  }, [user?.id, accountLoading, currentView, canAccount]);
 
   // Ao logar: usar cache (localStorage), critérios do Supabase e conversas persistidas (widget Kommo / uso geral)
   useEffect(() => {
@@ -841,8 +876,8 @@ const App: React.FC = () => {
         // 2) Critérios e prompt global do Supabase
         try {
           const [storedCriteria, promptRes] = await Promise.all([
-            supabasePersistence.getCriteria(user.id),
-            promptService.getCriteria(user.id),
+            supabasePersistence.getCriteria(dataUserId),
+            promptService.getCriteria(dataUserId),
           ]);
 
           if (storedCriteria.size > 0) {
@@ -877,8 +912,8 @@ const App: React.FC = () => {
 
     const pullPersistedConversations = async () => {
       try {
-        await supabasePersistence.reconcileInstancesFromConversations(user.id);
-        const dbSessions = await supabasePersistence.getConversations(user.id, {
+        await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
+        const dbSessions = await supabasePersistence.getConversations(dataUserId, {
           includeAggregates: true,
           limit: 1000,
         });
@@ -984,7 +1019,7 @@ const App: React.FC = () => {
       }
       if (result.skipped && result.completed) return;
 
-      const fresh = await supabasePersistence.getConversations(user.id, {
+      const fresh = await supabasePersistence.getConversations(dataUserId, {
         includeAggregates: true,
         limit: 1000,
       });
@@ -1005,7 +1040,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!user || currentView !== "settings") return;
     const loadCriteriaForSettings = async () => {
-      const stored = await supabasePersistence.getCriteria(user.id);
+      const stored = await supabasePersistence.getCriteria(dataUserId);
       if (stored.size > 0) setInstanceCriteria(stored);
     };
     loadCriteriaForSettings();
@@ -1050,10 +1085,10 @@ const App: React.FC = () => {
 
         // Backend retornou 0 instâncias: pode ser reconexão (troca de aba). Não limpar se o usuário tem instâncias no Supabase.
         if (instances.length === 0) {
-          await supabasePersistence.reconcileInstancesFromConversations(user.id);
-          await supabasePersistence.syncKommoInstanceRecord(user.id);
+          await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
+          await supabasePersistence.syncKommoInstanceRecord(dataUserId);
 
-          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          const userSavedInstances = await supabasePersistence.getInstances(dataUserId);
           if (userSavedInstances && userSavedInstances.length > 0) {
             const normalizedConnections = connectionsFromSavedInstances(
               userSavedInstances as Array<{
@@ -1074,7 +1109,7 @@ const App: React.FC = () => {
               return next;
             });
             // Recarregar critérios do Supabase para Ajustes exibir o que está salvo
-            const storedCriteria = await supabasePersistence.getCriteria(user.id);
+            const storedCriteria = await supabasePersistence.getCriteria(dataUserId);
             if (storedCriteria.size > 0) setInstanceCriteria(storedCriteria);
             if (hasAnyEnabled) {
               const retry = () => loadInstances();
@@ -1089,11 +1124,11 @@ const App: React.FC = () => {
               );
             }
           } else {
-            const kommoRow = await supabasePersistence.getKommoWebhook(user.id);
+            const kommoRow = await supabasePersistence.getKommoWebhook(dataUserId);
             const hasActiveKommo = isKommoWebhookRowActive(kommoRow);
             if (hasActiveKommo || hasKommoWebhook) {
               setIsConnected(true);
-              await supabasePersistence.syncKommoInstanceRecord(user.id);
+              await supabasePersistence.syncKommoInstanceRecord(dataUserId);
               setInstanceIdsWithSessions((prev) => {
                 const next = new Set(prev);
                 next.add("kommo");
@@ -1108,7 +1143,7 @@ const App: React.FC = () => {
           }
         } else {
           // Usuário já tinha WhatsApp conectado (Supabase): ir direto pro chat mesmo se status ainda for "connecting"
-          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          const userSavedInstances = await supabasePersistence.getInstances(dataUserId);
           const savedInstanceIds = new Set((userSavedInstances || []).map((r: { instance_id: string }) => r.instance_id));
           const backendIds = new Set(instances.map((i) => i.id));
           const hasMatchingInstance = [...savedInstanceIds].some((id) => backendIds.has(id));
@@ -1488,7 +1523,7 @@ const App: React.FC = () => {
         const instId = data.instanceId;
         const conn = connections.find((c) => c.id === instId);
         void supabasePersistence.saveInstance(
-          user.id,
+          dataUserId,
           instId,
           conn?.name?.trim() || instId,
           conn?.phoneNumber,
@@ -1509,7 +1544,7 @@ const App: React.FC = () => {
       void loadInstances();
       if (disconnectedId && user?.id) {
         void supabasePersistence.setInstanceStatus(
-          user.id,
+          dataUserId,
           disconnectedId,
           "disconnected",
         );
@@ -1676,7 +1711,7 @@ const App: React.FC = () => {
         { name?: string; phone_number?: string | null; status?: string | null }
       >();
       if (user?.id) {
-        const userSavedInstances = await supabasePersistence.getInstances(user.id);
+        const userSavedInstances = await supabasePersistence.getInstances(dataUserId);
         for (const r of userSavedInstances || []) {
           const row = r as {
             instance_id: string;
@@ -1737,9 +1772,9 @@ const App: React.FC = () => {
           hasKommoWebhook,
       );
       if (user?.id) {
-        await supabasePersistence.reconcileInstancesFromConversations(user.id);
-        await supabasePersistence.syncKommoInstanceRecord(user.id);
-        await supabasePersistence.syncWhatsappInstanceRecords(user.id, merged);
+        await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
+        await supabasePersistence.syncKommoInstanceRecord(dataUserId);
+        await supabasePersistence.syncWhatsappInstanceRecords(dataUserId, merged);
       }
       return merged;
     } catch (error) {
@@ -1749,7 +1784,7 @@ const App: React.FC = () => {
       // Em caso de erro na API, tentar exibir ao menos o que está no Supabase
       if (user?.id) {
         try {
-          const userSavedInstances = await supabasePersistence.getInstances(user.id);
+          const userSavedInstances = await supabasePersistence.getInstances(dataUserId);
           if (userSavedInstances?.length > 0) {
             const fallback: ConnectionInstance[] = userSavedInstances.map(
               (r: {
@@ -1793,7 +1828,7 @@ const App: React.FC = () => {
 
     if (user?.id) {
       await supabasePersistence.saveInstance(
-        user.id,
+        dataUserId,
         instanceId,
         trimmed,
         phoneNumber,
@@ -1841,7 +1876,7 @@ const App: React.FC = () => {
       if (user && instanceId) {
         const inst = instances.find((i) => i.id === instanceId);
         await supabasePersistence.saveInstance(
-          user.id,
+          dataUserId,
           instanceId,
           inst?.name || instanceId,
           inst?.phoneNumber,
@@ -1856,7 +1891,7 @@ const App: React.FC = () => {
       const targetId = instanceId || instances[0]?.id;
       if (targetId && !instanceCriteria.has(targetId)) {
         const hasWorkspaceCriteria = user?.id
-          ? await supabasePersistence.hasSavedCriteria(user.id)
+          ? await supabasePersistence.hasSavedCriteria(dataUserId)
           : false;
 
         if (hasWorkspaceCriteria) {
@@ -1898,14 +1933,14 @@ const App: React.FC = () => {
   const deactivateKommoConnection = async () => {
     if (!user?.id) return;
     kommoWebhookSyncGenerationRef.current += 1;
-    const row = await supabasePersistence.getKommoWebhook(user.id);
+    const row = await supabasePersistence.getKommoWebhook(dataUserId);
     if (!row?.secret) {
       setHasKommoWebhook(false);
       setSessions((prev) => prev.filter((s) => !s.id.startsWith("kommo-")));
       setKommoSettingsRefreshNonce((n) => n + 1);
       return;
     }
-    await supabasePersistence.upsertKommoWebhook(user.id, {
+    await supabasePersistence.upsertKommoWebhook(dataUserId, {
       webhook_url: row.webhook_url,
       secret: row.secret,
       status: "disabled",
@@ -1922,7 +1957,7 @@ const App: React.FC = () => {
     await Promise.all(
       ids.map(async (id) => {
         try {
-          await supabasePersistence.setInstanceStatus(user.id, id, "disconnected");
+          await supabasePersistence.setInstanceStatus(dataUserId, id, "disconnected");
         } catch {
           // Não bloqueia a comutação de canal.
         }
@@ -1980,7 +2015,7 @@ const App: React.FC = () => {
       if (user?.id) {
         const conn = connections.find((c) => c.id === instanceId);
         await supabasePersistence.saveInstance(
-          user.id,
+          dataUserId,
           instanceId,
           conn?.name?.trim() || instanceId,
           conn?.phoneNumber,
@@ -2002,7 +2037,7 @@ const App: React.FC = () => {
         );
         if (!isActive && user?.id) {
           await supabasePersistence.setInstanceStatus(
-            user.id,
+            dataUserId,
             instanceId,
             "disconnected",
           );
@@ -2011,7 +2046,7 @@ const App: React.FC = () => {
       }
     } catch (e) {
       if (user?.id) {
-        await supabasePersistence.setInstanceStatus(user.id, instanceId, "disconnected");
+        await supabasePersistence.setInstanceStatus(dataUserId, instanceId, "disconnected");
       }
       await loadInstances();
       if (import.meta.env.DEV) console.error("Erro ao reconectar:", e);
@@ -2025,7 +2060,7 @@ const App: React.FC = () => {
 
   const handleDeactivateInstance = async (instanceId: string) => {
     if (user?.id) {
-      await supabasePersistence.setInstanceStatus(user.id, instanceId, "disconnected");
+      await supabasePersistence.setInstanceStatus(dataUserId, instanceId, "disconnected");
     }
 
     setSessions((prev) => prev.filter((s) => !s.id.startsWith(instanceId + "-")));
@@ -2048,10 +2083,10 @@ const App: React.FC = () => {
   const handleDeactivateKommo = async () => {
     if (!user?.id) return;
     kommoWebhookSyncGenerationRef.current += 1;
-    const row = await supabasePersistence.getKommoWebhook(user.id);
+    const row = await supabasePersistence.getKommoWebhook(dataUserId);
     if (!row?.secret) return;
 
-    await supabasePersistence.upsertKommoWebhook(user.id, {
+    await supabasePersistence.upsertKommoWebhook(dataUserId, {
       webhook_url: row.webhook_url,
       secret: row.secret,
       status: "disabled",
@@ -2076,7 +2111,7 @@ const App: React.FC = () => {
 
     await deactivateWhatsAppConnections();
 
-    const existing = await supabasePersistence.getKommoWebhook(user.id);
+    const existing = await supabasePersistence.getKommoWebhook(dataUserId);
     const token =
       existing?.secret?.trim() ||
       (typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -2093,13 +2128,13 @@ const App: React.FC = () => {
 
     const webhookUrl =
       existing?.webhook_url?.trim() || `${base}/api/webhooks/kommo/${token}`;
-    await supabasePersistence.upsertKommoWebhook(user.id, {
+    await supabasePersistence.upsertKommoWebhook(dataUserId, {
       webhook_url: webhookUrl,
       secret: token,
       status: "active",
     });
 
-    const verified = await supabasePersistence.getKommoWebhook(user.id);
+    const verified = await supabasePersistence.getKommoWebhook(dataUserId);
     setHasKommoWebhook(isKommoWebhookRowActive(verified));
     setKommoConnect({ open: true, webhookUrl });
   };
@@ -2114,7 +2149,7 @@ const App: React.FC = () => {
     kommoWebhookSyncGenerationRef.current += 1;
     setForceShowWelcome(false);
 
-    const existing = await supabasePersistence.getKommoWebhook(user.id);
+    const existing = await supabasePersistence.getKommoWebhook(dataUserId);
     const existingSt = (existing?.status || "").toLowerCase();
     if (existing?.webhook_url?.trim() && existingSt === "active") {
       setKommoConnect({
@@ -2141,13 +2176,13 @@ const App: React.FC = () => {
     const webhookUrl =
       existing?.webhook_url?.trim() || `${base}/api/webhooks/kommo/${secret}`;
 
-    await supabasePersistence.upsertKommoWebhook(user.id, {
+    await supabasePersistence.upsertKommoWebhook(dataUserId, {
       webhook_url: webhookUrl,
       secret,
       status: "disabled",
     });
 
-    const verified = await supabasePersistence.getKommoWebhook(user.id);
+    const verified = await supabasePersistence.getKommoWebhook(dataUserId);
     setHasKommoWebhook(isKommoWebhookRowActive(verified));
     setKommoSettingsRefreshNonce((n) => n + 1);
     setKommoConnect({ open: true, webhookUrl });
@@ -2158,7 +2193,7 @@ const App: React.FC = () => {
     if (!user?.id) return;
     kommoWebhookSyncGenerationRef.current += 1;
     try {
-      const row = await supabasePersistence.getKommoWebhook(user.id);
+      const row = await supabasePersistence.getKommoWebhook(dataUserId);
       if (!row?.secret?.trim() || !row?.webhook_url?.trim()) {
         publishNotice({
           title: "Kommo CRM",
@@ -2170,13 +2205,13 @@ const App: React.FC = () => {
 
       await deactivateWhatsAppConnections();
 
-      await supabasePersistence.upsertKommoWebhook(user.id, {
+      await supabasePersistence.upsertKommoWebhook(dataUserId, {
         webhook_url: row.webhook_url,
         secret: row.secret,
         status: "active",
       });
 
-      const verified = await supabasePersistence.getKommoWebhook(user.id);
+      const verified = await supabasePersistence.getKommoWebhook(dataUserId);
       setHasKommoWebhook(isKommoWebhookRowActive(verified));
       setIsConnected(true);
       setKommoSettingsRefreshNonce((n) => n + 1);
@@ -2184,8 +2219,8 @@ const App: React.FC = () => {
 
       kommoLeadsSyncSessionRef.current = false;
       const syncResult = await resumeKommoLeadsSyncUntilDone();
-      if (syncResult.ok && user.id) {
-        const dbSessions = await supabasePersistence.getConversations(user.id, {
+      if (syncResult.ok && dataUserId) {
+        const dbSessions = await supabasePersistence.getConversations(dataUserId, {
           includeAggregates: true,
           limit: 1000,
         });
@@ -2236,7 +2271,7 @@ const App: React.FC = () => {
     setNewConnectedInstanceId(null);
 
     const savedInstances = user?.id
-      ? await supabasePersistence.getInstances(user.id)
+      ? await supabasePersistence.getInstances(dataUserId)
       : [];
     const hasInstance =
       connections.length > 0 ||
@@ -2301,7 +2336,7 @@ const App: React.FC = () => {
       }
 
       if (user) {
-        await supabasePersistence.purgeWorkspaceInstanceData(user.id, id);
+        await supabasePersistence.purgeWorkspaceInstanceData(dataUserId, id);
       }
 
       setSessions((prev) => prev.filter((s) => !s.id.startsWith(id + "-")));
@@ -2390,7 +2425,7 @@ const App: React.FC = () => {
 
   const refreshCriteriaFromSupabase = useCallback(async () => {
     if (!user?.id) return;
-    const map = await supabasePersistence.getCriteria(user.id);
+    const map = await supabasePersistence.getCriteria(dataUserId);
     setInstanceCriteria(map);
     const cfgByInstance = Array.from(map.entries());
     setSessions((prev) =>
@@ -2437,11 +2472,11 @@ const App: React.FC = () => {
     );
     if (user?.id) {
       const persist = () =>
-        supabasePersistence.saveHeatmap(user.id, sessionId, heatmap, session ?? targetSession).catch((err) =>
+        supabasePersistence.saveHeatmap(dataUserId, sessionId, heatmap, session ?? targetSession).catch((err) =>
           console.error("Erro ao salvar heatmap no Supabase:", err),
         );
       if (session) {
-        supabasePersistence.upsertConversation(user.id, session).then(() => persist());
+        supabasePersistence.upsertConversation(dataUserId, session).then(() => persist());
       } else {
         persist();
       }
@@ -2449,7 +2484,7 @@ const App: React.FC = () => {
 
     if (targetSession && !options?.skipKommoNote) {
       void publishAnalysisToKommoNote({
-        userId: user?.id,
+        userId: dataUserId,
         userEmail: user?.email,
         session: targetSession,
         heatmap,
@@ -2483,11 +2518,11 @@ const App: React.FC = () => {
     if (user?.id) {
       const payload = { id: analysis.id, timestamp: analysis.timestamp, promptUsed: analysis.promptUsed, result: analysis.result };
       const persist = () =>
-        supabasePersistence.saveAnalysis(user.id, sessionId, payload, session ?? targetSession).catch((err) =>
+        supabasePersistence.saveAnalysis(dataUserId, sessionId, payload, session ?? targetSession).catch((err) =>
           console.error("Erro ao salvar análise no Supabase:", err),
         );
       if (session) {
-        supabasePersistence.upsertConversation(user.id, session).then(() => persist());
+        supabasePersistence.upsertConversation(dataUserId, session).then(() => persist());
       } else {
         persist();
       }
@@ -2503,7 +2538,7 @@ const App: React.FC = () => {
     }
     if (targetSession && !options?.skipKommoNote) {
       void publishAnalysisToKommoNote({
-        userId: user?.id,
+        userId: dataUserId,
         userEmail: user?.email,
         session: targetSession,
         analysis,
@@ -2550,7 +2585,7 @@ const App: React.FC = () => {
       if (!user?.id) return;
 
       try {
-        await supabasePersistence.unmarkConversationAsSale(user.id, session);
+        await supabasePersistence.unmarkConversationAsSale(dataUserId, session);
       } catch (error) {
         console.error("Erro ao desmarcar venda no Supabase:", error);
         publishNotice({
@@ -2575,11 +2610,11 @@ const App: React.FC = () => {
     if (!user?.id) return;
 
     try {
-      await supabasePersistence.markConversationAsSale(user.id, updatedSession);
+      await supabasePersistence.markConversationAsSale(dataUserId, updatedSession);
 
       if (isKommoSession(updatedSession)) {
         const noteResult = await publishSaleCompletedToKommoNote({
-          userId: user.id,
+          userId: dataUserId,
           userEmail: user.email,
           session: updatedSession,
           saleCompletedAt,
@@ -2644,7 +2679,7 @@ const App: React.FC = () => {
     setMessagesLoadingSessionId(sessionId);
     try {
       const { messages: newMessages, hasMore } = await supabasePersistence.getMessagesForConversation(
-        user.id,
+        dataUserId,
         sessionId,
         { before: beforeTimestamp, limit: supabasePersistence.MESSAGES_PAGE_SIZE },
       );
@@ -2678,7 +2713,7 @@ const App: React.FC = () => {
 
       while (hasMore && guard < 200) {
         const { messages, hasMore: nextHasMore } =
-          await supabasePersistence.getMessagesForConversation(user.id, sessionId, {
+          await supabasePersistence.getMessagesForConversation(dataUserId, sessionId, {
             before,
             limit: pageSize,
           });
@@ -2853,7 +2888,7 @@ const App: React.FC = () => {
     let cancelled = false;
     setMessagesLoadingSessionId(sessionId);
     void supabasePersistence
-      .getMessagesForConversation(user.id, sessionId, {
+      .getMessagesForConversation(dataUserId, sessionId, {
         limit: supabasePersistence.MESSAGES_PAGE_SIZE,
       })
       .then(({ messages, hasMore }) => {
@@ -2994,6 +3029,23 @@ const App: React.FC = () => {
     );
   }
 
+  // Paywall: usuário logado sem plano ativo não acessa o app (membros usam plano do owner)
+  if (user && account?.status === "disabled") {
+    return (
+      <PaywallScreen
+        userName={user.name || user.email || "Usuário"}
+        onLogout={handleLogout}
+        title="Conta desativada"
+        message="O administrador desativou o seu acesso. Contacte o responsável pela conta."
+        showCheckout={false}
+      />
+    );
+  }
+
+  if (user && (accountLoading || !account)) {
+    return <LoadingScreen />;
+  }
+
   // Paywall: usuário logado sem plano ativo não acessa o app
   if (user && !planLoading && plan && !plan.hasPlan) {
     return (
@@ -3039,7 +3091,7 @@ const App: React.FC = () => {
   }
 
   // Tela de carregamento enquanto verifica instâncias e onboarding
-  if (loadingConnections || !onboardingReady) {
+  if (loadingConnections || !onboardingReady || accountLoading) {
     return <LoadingScreen />;
   }
 
@@ -3054,7 +3106,7 @@ const App: React.FC = () => {
 
     return (
       <DashboardCriteriaEditFlow
-        userId={user.id}
+        userId={dataUserId}
         instanceId={targetInstanceId}
         open
         allowSkip={false}
@@ -3080,11 +3132,11 @@ const App: React.FC = () => {
           setKommoConnect({ open: false, webhookUrl: "" });
           try {
             const hasWorkspaceCriteria = user?.id
-              ? await supabasePersistence.hasSavedCriteria(user.id)
+              ? await supabasePersistence.hasSavedCriteria(dataUserId)
               : false;
 
             if (user?.id) {
-              const row = await supabasePersistence.getKommoWebhook(user.id);
+              const row = await supabasePersistence.getKommoWebhook(dataUserId);
               setHasKommoWebhook(isKommoWebhookRowActive(row));
             }
 
@@ -3111,7 +3163,7 @@ const App: React.FC = () => {
             });
             if (user?.id) {
               try {
-                const row = await supabasePersistence.getKommoWebhook(user.id);
+                const row = await supabasePersistence.getKommoWebhook(dataUserId);
                 setHasKommoWebhook(isKommoWebhookRowActive(row));
               } catch {
                 setHasKommoWebhook(false);
@@ -3152,7 +3204,7 @@ const App: React.FC = () => {
     <>
       {kommoWebhookOverlay}
       <MainLayout
-      userId={user?.id}
+      userId={dataUserId}
       sessions={displayedSessions}
       activeSessionId={activeSessionId}
       onSelectSession={handleSelectSession}
@@ -3178,12 +3230,16 @@ const App: React.FC = () => {
       onProfilePictureError={handleProfilePictureError}
       historyLoading={isHistoryLoading}
       totalSessionCount={totalSessionCount}
+      showChats={canAccount("can_view_sessions")}
+      showDashboard={canAccount("can_view_dashboard")}
+      showKanban={canAccount("can_view_sessions")}
+      showSettings
     >
       {currentView === "kanban" ? (
-        <KanbanBoard userId={user?.id ?? ""} />
+        <KanbanBoard userId={dataUserId ?? ""} />
       ) : currentView === "dashboard" ? (
         <Dashboard
-          userId={user?.id}
+          userId={dataUserId}
           userName={user?.name}
           sessions={dashboardSessions}
           connections={connections}
@@ -3204,7 +3260,7 @@ const App: React.FC = () => {
           />
         ) : (
           <SettingsPanel
-            userId={user?.id}
+            userId={dataUserId}
             connections={connections}
             onAddWhatsAppConnection={handleAddConnection}
             onPrepareKommoWebhook={handlePrepareKommoWebhook}
@@ -3233,12 +3289,13 @@ const App: React.FC = () => {
                 setIsConnected(false);
               }
             }}
+            canAccess={canAccount}
           />
         )
       ) : (
         <ChatWindow
           session={activeSession}
-          userId={user?.id}
+          userId={dataUserId}
           userEmail={user?.email}
           rightPanel={
             currentView === "settings" && settingsSubView === "credits" ? (
@@ -3250,7 +3307,7 @@ const App: React.FC = () => {
               />
             ) :             currentView === "settings" ? (
               <SettingsPanel
-                userId={user?.id}
+                userId={dataUserId}
                 connections={connections}
                 onAddWhatsAppConnection={handleAddConnection}
                 onPrepareKommoWebhook={handlePrepareKommoWebhook}
@@ -3276,6 +3333,7 @@ const App: React.FC = () => {
                     setIsConnected(false);
                   }
                 }}
+                canAccess={canAccount}
               />
             ) : undefined
           }
@@ -3288,7 +3346,7 @@ const App: React.FC = () => {
           onSaveSalesScript={handleSaveSalesScript}
           instanceCriteria={instanceCriteria}
           plan={plan}
-          canAnalyze={canAnalyze}
+          canAnalyze={effectiveCanAnalyze}
           onIncrementUsage={async (params) => {
             await incrementAnalysisUsage(params);
             refreshPlan();

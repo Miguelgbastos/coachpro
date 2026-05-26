@@ -11,6 +11,9 @@ const CHECKOUT_URL =
 export const PaywallScreen: React.FC<PaywallScreenProps> = ({
   userName,
   onLogout,
+  title = "Olá!",
+  message = "Para acessar o Coach Pro e conectar seu WhatsApp, você precisa de um plano ativo.",
+  showCheckout = true,
 }) => {
   const handleGoToCheckout = () => {
     window.location.href = CHECKOUT_URL;
@@ -37,14 +40,12 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
             </svg>
           </div>
           <h2 className="text-2xl font-black text-slate-800">
-            Olá, {userName}!
+            {title === "Olá!" ? `Olá, ${userName}!` : title}
           </h2>
-          <p className="text-slate-600 text-sm">
-            Para acessar o Coach Pro e conectar seu WhatsApp, você precisa de um
-            plano ativo.
-          </p>
+          <p className="text-slate-600 text-sm">{message}</p>
         </div>
 
+        {showCheckout ? (
         <div className="bg-slate-50 rounded-2xl p-6 space-y-3 text-left">
           <h3 className="font-bold text-slate-700 text-sm">
             O que você ganha com o plano:
@@ -68,8 +69,10 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
             </li>
           </ul>
         </div>
+        ) : null}
 
         <div className="space-y-3">
+          {showCheckout ? (
           <button
             onClick={handleGoToCheckout}
             className="w-full py-4 bg-emerald-500 text-white font-black rounded-xl hover:bg-emerald-600 shadow-lg shadow-emerald-500/20 transition-all active:scale-[0.98] flex items-center justify-center gap-2"
@@ -91,6 +94,7 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
             </svg>
             ASSINAR E COMEÇAR
           </button>
+          ) : null}
           <button
             onClick={onLogout}
             className="w-full py-3 text-slate-400 font-bold text-sm hover:text-slate-600 transition-colors"

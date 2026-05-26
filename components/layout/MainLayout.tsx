@@ -15,6 +15,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   historyLoading,
   onProfilePictureError,
   totalSessionCount,
+  showChats = true,
+  showDashboard = true,
+  showKanban = true,
+  showSettings = true,
 }) => {
   const showLeadList = currentView === "chats";
 
@@ -25,6 +29,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         onViewChange={onViewChange}
         userName={userName}
         onLogout={onLogout}
+        showChats={showChats}
+        showDashboard={showDashboard}
+        showKanban={showKanban}
+        showSettings={showSettings}
       />
 
       {showLeadList && (

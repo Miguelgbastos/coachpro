@@ -24,5 +24,10 @@ export interface MainLayoutProps {
     onBackFromCredits?: () => void;
     /** Chamado quando a foto de perfil do contato falha ao carregar (ex.: URL expirada); refaz a busca. */
     onProfilePictureError?: (sessionId: string) => void;
+    /** Contagem total de sessões (opcional). */
     totalSessionCount?: number;
+    showChats?: boolean;
+    showDashboard?: boolean;
+    showKanban?: boolean;
+    showSettings?: boolean;
   }

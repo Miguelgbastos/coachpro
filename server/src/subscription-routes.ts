@@ -253,7 +253,7 @@ router.post(
  */
 router.get("/me/plan", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const userId = req.userId;
+    const userId = req.workspaceUserId || req.userId;
     if (!userId || !supabaseAdmin) {
       return res.status(503).json({ error: "Serviço indisponível" });
     }
@@ -282,25 +282,28 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId;
-      if (!userId || !supabaseAdmin) {
+      const billingUserId = req.workspaceUserId || req.userId;
+      const authUserId = req.userId;
+      if (!billingUserId || !supabaseAdmin) {
         return res.status(503).json({ error: "Serviço indisponível" });
       }
 
       const analysesUsedThisMonth = await incrementAnalysisUsage({
-        userId,
+        userId: billingUserId,
         source: req.body?.source,
         conversationId: req.body?.conversationId,
         leadId: req.body?.leadId,
         instanceId: req.body?.instanceId,
         idempotencyKey: req.body?.idempotencyKey,
-        metadata:
-          req.body?.metadata && typeof req.body.metadata === "object"
+        metadata: {
+          ...(req.body?.metadata && typeof req.body.metadata === "object"
             ? req.body.metadata
-            : undefined,
+            : {}),
+          performed_by_user_id: authUserId,
+        },
       });
 
-      const summary = await getPlanAndUsage(userId);
+      const summary = await getPlanAndUsage(billingUserId);
       res.json({
         analysesUsedThisMonth,
         currentUsages: summary.currentUsages,

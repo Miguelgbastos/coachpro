@@ -41,7 +41,7 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const pipelineId = await ensureDefaultPipeline(userId);
       const stages = await getPipelineStages(pipelineId);
       res.json({ pipelineId, stages });
@@ -57,7 +57,7 @@ router.get(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const pipeline = await getUserPipeline(userId);
       if (!pipeline) {
         return res.json({ pipeline: null, stages: [] });
@@ -76,7 +76,7 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const pipelineId = await ensureDefaultPipeline(userId);
       const result = await syncConversationsToLeads(userId, pipelineId);
       res.json(result);
@@ -94,7 +94,7 @@ router.get(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const pipelineId = req.query.pipelineId as string;
       if (!pipelineId) {
         return res.status(400).json({ error: "pipelineId é obrigatório" });
@@ -130,7 +130,7 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const { pipelineId, stageId, conversationId, contactName, contactJid, instanceId } = req.body;
       if (!pipelineId || !stageId || !contactName) {
         return res.status(400).json({ error: "pipelineId, stageId e contactName são obrigatórios" });
@@ -165,7 +165,7 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const lead = await getLeadById(pickParam(req.params.id));
       if (!lead || lead.user_id !== userId) {
         return res.status(404).json({ error: "Lead não encontrado" });
@@ -217,7 +217,7 @@ router.post(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const { leadId, conversationId, messages, criteriaContext } = req.body;
 
       if (!leadId || !conversationId || !messages || !Array.isArray(messages)) {
@@ -410,7 +410,7 @@ router.patch(
   requireAuth,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const userId = req.userId!;
+      const userId = (req.workspaceUserId || req.userId)!;
       const { fromStageId, toStageId, ...updates } = req.body;
       if (!fromStageId || !toStageId) {
         return res.status(400).json({ error: "fromStageId e toStageId são obrigatórios" });

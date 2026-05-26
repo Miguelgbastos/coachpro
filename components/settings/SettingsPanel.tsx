@@ -8,6 +8,7 @@ import {
 import type { UserPlan } from "@/src/services/plan-api";
 import { AutomationPanel } from "../kanban/AutomationPanel";
 import { AutomationSettings } from "../kanban/AutomationSettings";
+import { AccountMembersPanel } from "./AccountMembersPanel";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { publishNotice } from "@/src/utils/notice-bus";
 import { isKommoWebhookRowActive } from "@/src/utils/kommo-webhook-status";
@@ -15,6 +16,7 @@ import { DashboardCriteriaEditFlow } from "../dashboard/DashboardCriteriaEditFlo
 import { fetchFrameworksByIds } from "@/src/services/framework-service";
 import { ConfirmRemoveInstanceModal } from "../dashboard/ConfirmRemoveInstanceModal";
 import { WORKSPACE_CRITERIA_FLOW_ID } from "@/constants/workspace-criteria";
+import type { AccountPermissionKey } from "@/src/types/account-members";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -71,6 +73,8 @@ export interface SettingsPanelProps {
   onKommoWebhookRemoved?: () => void | Promise<void>;
   /** Após gravar critérios com âmbito workspace (`__workspace__`) — recarregar mapa/session. */
   onCriteriaAnswersSaved?: () => void | Promise<void>;
+  /** Permissões da conta (owner ou membro). */
+  canAccess?: (key: AccountPermissionKey) => boolean;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -93,6 +97,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onLogout,
   onKommoWebhookRemoved,
   onCriteriaAnswersSaved,
+  canAccess,
 }) => {
   const [criteriaFlowInstanceId, setCriteriaFlowInstanceId] = useState<
     string | null
@@ -121,47 +126,73 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   );
   const [deactivatingKommo, setDeactivatingKommo] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    "plano" | "conexoes" | "criterios" | "automacao"
+    "plano" | "conexoes" | "criterios" | "automacao" | "usuarios"
   >("plano");
 
-  const settingsTabs = [
-    {
-      id: "plano" as const,
-      label: "Plano e Créditos",
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-        </svg>
-      ),
-    },
-    {
-      id: "conexoes" as const,
-      label: "Conexões",
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
-        </svg>
-      ),
-    },
-    {
-      id: "criterios" as const,
-      label: "Critérios de Avaliação",
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-        </svg>
-      ),
-    },
-    {
-      id: "automacao" as const,
-      label: "Automação Kanban",
-      icon: (
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-        </svg>
-      ),
-    },
-  ];
+  const can = canAccess ?? (() => true);
+
+  const settingsTabs = React.useMemo(
+    () =>
+      [
+        can("can_manage_billing") && {
+          id: "plano" as const,
+          label: "Plano e Créditos",
+          icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
+            </svg>
+          ),
+        },
+        can("can_manage_connections") && {
+          id: "conexoes" as const,
+          label: "Conexões",
+          icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+            </svg>
+          ),
+        },
+        can("can_manage_criteria") && {
+          id: "criterios" as const,
+          label: "Critérios de Avaliação",
+          icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+            </svg>
+          ),
+        },
+        can("can_manage_kommo") && {
+          id: "automacao" as const,
+          label: "Automação Kanban",
+          icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          ),
+        },
+        can("can_manage_team") && {
+          id: "usuarios" as const,
+          label: "Usuários",
+          icon: (
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+            </svg>
+          ),
+        },
+      ].filter(Boolean) as Array<{
+        id: "plano" | "conexoes" | "criterios" | "automacao" | "usuarios";
+        label: string;
+        icon: React.ReactNode;
+      }>,
+    [can],
+  );
+
+  useEffect(() => {
+    if (settingsTabs.length === 0) return;
+    if (!settingsTabs.some((tab) => tab.id === activeTab)) {
+      setActiveTab(settingsTabs[0].id);
+    }
+  }, [activeTab, settingsTabs]);
 
   /** URL guardada para copiar (inclui canal inativo até «Ativar»). */
   const kommoUrlToShow = React.useMemo(
@@ -787,6 +818,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <AutomationSettings />
                 </div>
               </div>
+            )}
+
+            {activeTab === "usuarios" && can("can_manage_team") && (
+              <AccountMembersPanel />
+            )}
+
+            {settingsTabs.length === 0 && (
+              <p className="text-sm text-slate-400">
+                Não há secções de ajustes disponíveis para o seu perfil. Use «Encerrar Sessão» abaixo
+                para sair.
+              </p>
             )}
           </div>
 
