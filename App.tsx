@@ -75,6 +75,40 @@ const PERSISTED_CONVERSATIONS_POLL_MS = 90000;
 const MAX_PROFILE_PICTURES_PER_SYNC = 60;
 const MAX_MESSAGES_IN_MEMORY_PER_SESSION = 120;
 
+const connectionsFromSavedInstances = (
+  rows: Array<{
+    instance_id: string;
+    name?: string;
+    status?: string | null;
+    phone_number?: string | null;
+  }>,
+): ConnectionInstance[] =>
+  rows.map((r) => ({
+    id: r.instance_id,
+    name: r.name || r.instance_id,
+    status:
+      (r.status || "").toLowerCase() === "disconnected"
+        ? ("inactive" as const)
+        : ("connecting" as const),
+    connectedAt: undefined,
+    phoneNumber: r.phone_number || undefined,
+  }));
+
+const isValidLeadSessionForDisplay = (session: ChatSession): boolean => {
+  if (!session.contactJid || !session.id) return false;
+  if (session.contactJid.includes("status@") || session.id.includes("status@")) {
+    return false;
+  }
+  if (session.contactJid.includes("@broadcast") || session.id.includes("@broadcast")) {
+    return false;
+  }
+  if (session.contactJid.includes("@g.us") || session.id.includes("@g.us")) {
+    return false;
+  }
+  const dash = session.id.lastIndexOf("-");
+  return dash > 0;
+};
+
 /**
  * Normaliza um JID para garantir consistência e evitar duplicatas
  * Remove sufixos como :18, converte LIDs para PNs quando possível
@@ -749,6 +783,7 @@ const App: React.FC = () => {
     void (async () => {
       await supabasePersistence.syncKommoInstanceRecord(user.id);
       await supabasePersistence.syncWhatsappInstanceRecords(user.id, connections);
+      await supabasePersistence.reconcileInstancesFromConversations(user.id);
 
       const [savedInstances, kommoRow, hasCriteria] = await Promise.all([
         supabasePersistence.getInstances(user.id),
@@ -842,6 +877,7 @@ const App: React.FC = () => {
 
     const pullPersistedConversations = async () => {
       try {
+        await supabasePersistence.reconcileInstancesFromConversations(user.id);
         const dbSessions = await supabasePersistence.getConversations(user.id, {
           includeAggregates: true,
           limit: 1000,
@@ -1014,25 +1050,29 @@ const App: React.FC = () => {
 
         // Backend retornou 0 instâncias: pode ser reconexão (troca de aba). Não limpar se o usuário tem instâncias no Supabase.
         if (instances.length === 0) {
+          await supabasePersistence.reconcileInstancesFromConversations(user.id);
+          await supabasePersistence.syncKommoInstanceRecord(user.id);
+
           const userSavedInstances = await supabasePersistence.getInstances(user.id);
           if (userSavedInstances && userSavedInstances.length > 0) {
-            const normalizedConnections = userSavedInstances.map(
-              (r: { instance_id: string; name?: string; status?: string | null }) => ({
-                id: r.instance_id,
-                name: r.name || r.instance_id,
-                status:
-                  (r.status || "").toLowerCase() === "disconnected"
-                    ? ("inactive" as const)
-                    : ("connecting" as const),
-                connectedAt: undefined,
-                phoneNumber: undefined,
-              }),
+            const normalizedConnections = connectionsFromSavedInstances(
+              userSavedInstances as Array<{
+                instance_id: string;
+                name?: string;
+                status?: string | null;
+                phone_number?: string | null;
+              }>,
             );
             const hasAnyEnabled = normalizedConnections.some(
               (c) => c.status === "connecting",
             );
             setIsConnected(hasAnyEnabled || hasKommoWebhook);
             setConnections(normalizedConnections);
+            setInstanceIdsWithSessions((prev) => {
+              const next = new Set(prev);
+              for (const conn of normalizedConnections) next.add(conn.id);
+              return next;
+            });
             // Recarregar critérios do Supabase para Ajustes exibir o que está salvo
             const storedCriteria = await supabasePersistence.getCriteria(user.id);
             if (storedCriteria.size > 0) setInstanceCriteria(storedCriteria);
@@ -1045,13 +1085,13 @@ const App: React.FC = () => {
               );
             } else {
               console.log(
-                "📱 Apenas instâncias desativadas no usuário; mantendo tela inicial",
+                "📱 Instâncias persistidas no Supabase; conversas mantidas (sem wipe)",
               );
             }
           } else {
             const kommoRow = await supabasePersistence.getKommoWebhook(user.id);
             const hasActiveKommo = isKommoWebhookRowActive(kommoRow);
-            if (hasActiveKommo) {
+            if (hasActiveKommo || hasKommoWebhook) {
               setIsConnected(true);
               await supabasePersistence.syncKommoInstanceRecord(user.id);
               setInstanceIdsWithSessions((prev) => {
@@ -1061,11 +1101,9 @@ const App: React.FC = () => {
               });
               console.log("🔗 Startup: sem instância WhatsApp, mantendo app ativo via Kommo CRM");
             } else {
-              setSessions([]);
-              setInstanceCriteria(new Map());
-              supabasePersistence.deleteAllConversations(user.id).catch(() => {});
-              supabasePersistence.removeAllInstances(user.id).catch(() => {});
-              console.log("🧹 Startup: nenhuma instância no backend, dados limpos");
+              console.log(
+                "📱 Startup: backend vazio; instâncias/conversas preservadas no Supabase (sem limpeza automática)",
+              );
             }
           }
         } else {
@@ -1079,21 +1117,6 @@ const App: React.FC = () => {
             setIsConnected(true);
             console.log("📱 Usuário já tinha instância salva; indo para o chat (conexão pode estar reconectando)");
           }
-
-          // Remover sessões de instâncias que não existem mais
-          const activeIds = new Set(instances.map((i) => i.id));
-          setSessions((prev) => {
-            const cleaned = prev.filter((s) => {
-              const instId = s.id.substring(0, s.id.lastIndexOf("-"));
-              return instId === "kommo" || activeIds.has(instId);
-            });
-            if (cleaned.length !== prev.length) {
-              console.log(
-                `🧹 Startup: removidas ${prev.length - cleaned.length} sessão(ões) de instâncias antigas`,
-              );
-            }
-            return cleaned;
-          });
 
           // Sempre puxar conversas e mensagens do WhatsApp ao iniciar sessão (só quando instância já está "active")
           // Se estiver "connecting", o histórico será pedido ao receber instance_connected
@@ -1483,24 +1506,14 @@ const App: React.FC = () => {
     };
     const handleInstanceDisconnected = (data: { instanceId?: string }) => {
       const disconnectedId = data?.instanceId?.trim();
-      loadInstances();
-      if (disconnectedId) {
-        setSessions((prev) =>
-          prev.filter((s) => {
-            const sessInstId = s.id.substring(0, s.id.lastIndexOf("-"));
-            return sessInstId === "kommo" || sessInstId !== disconnectedId;
-          }),
+      void loadInstances();
+      if (disconnectedId && user?.id) {
+        void supabasePersistence.setInstanceStatus(
+          user.id,
+          disconnectedId,
+          "disconnected",
         );
-        if (user?.id) {
-          void supabasePersistence.setInstanceStatus(
-            user.id,
-            disconnectedId,
-            "disconnected",
-          );
-        }
-        return;
       }
-      setSessions((prev) => prev.filter((s) => s.id.startsWith("kommo-")));
     };
 
     const handleHistoryBatch = (data: {
@@ -1724,6 +1737,7 @@ const App: React.FC = () => {
           hasKommoWebhook,
       );
       if (user?.id) {
+        await supabasePersistence.reconcileInstancesFromConversations(user.id);
         await supabasePersistence.syncKommoInstanceRecord(user.id);
         await supabasePersistence.syncWhatsappInstanceRecords(user.id, merged);
       }
@@ -2798,20 +2812,17 @@ const App: React.FC = () => {
     };
   }, [activeSessionId, user?.id, kommoNotesReloadNonce]);
 
-  // Exibir apenas conversas das conexões atuais; incluir instanceIds que já receberam historyBatch
+  // Exibir conversas persistidas (Supabase/cache); não ocultar por backend temporariamente offline
   const displayedSessions = React.useMemo(() => {
-    const connectionIds = new Set(connections.map((c) => c.id));
-    const ids = new Set([...connectionIds, ...instanceIdsWithSessions]);
-    return sessions
-      .filter((s) => {
-        const dash = s.id.lastIndexOf("-");
-        if (dash <= 0) return false;
-        const instanceId = s.id.substring(0, dash);
-        return ids.has(instanceId);
-      })
+    const uniqueById = new Map<string, ChatSession>();
+    for (const session of sessions) {
+      if (!isValidLeadSessionForDisplay(session)) continue;
+      uniqueById.set(session.id, session);
+    }
+    return [...uniqueById.values()]
       .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0))
       .slice(0, MAX_DISPLAYED_CONVERSATIONS);
-  }, [sessions, connections, instanceIdsWithSessions]);
+  }, [sessions]);
 
   const activeDisplayedSession =
     activeSessionId

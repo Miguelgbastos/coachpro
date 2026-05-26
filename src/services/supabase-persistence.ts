@@ -391,9 +391,53 @@ export const supabasePersistence = {
   },
 
   /**
-   * Remove na base todos os dados ligados a uma instância WhatsApp:
-   * onboarding normalizado, playbooks por instância, modelo legado de critérios,
-   * script ideal, conversas (mensagens/heatmaps/análises em CASCADE) e registo em `instances`.
+   * Garante linhas em `instances` para cada `instance_id` presente em `conversations`.
+   * Nunca apaga dados — só cria registos em falta (status disconnected até reconectar).
+   */
+  async reconcileInstancesFromConversations(userId: string): Promise<string[]> {
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('conversations')
+      .select('instance_id')
+      .eq('user_id', userId);
+    if (error || !data?.length) return [];
+
+    const instanceIds = [
+      ...new Set(
+        (data as Array<{ instance_id?: string | null }>)
+          .map((row) => String(row.instance_id ?? '').trim())
+          .filter((id) => id.length > 0),
+      ),
+    ];
+    if (instanceIds.length === 0) return [];
+
+    const existing = await this.getInstances(userId);
+    const existingIds = new Set(
+      (existing || []).map((row) => String((row as { instance_id?: string }).instance_id ?? '')),
+    );
+
+    await Promise.all(
+      instanceIds
+        .filter((id) => !existingIds.has(id))
+        .map((instanceId) =>
+          this.saveInstance(
+            userId,
+            instanceId,
+            instanceId === KOMMO_CHANNEL_INSTANCE_ID
+              ? KOMMO_CHANNEL_INSTANCE_NAME
+              : instanceId,
+            undefined,
+            'disconnected',
+          ),
+        ),
+    );
+
+    return instanceIds;
+  },
+
+  /**
+   * Remove na base todos os dados ligados a uma instância WhatsApp/Kommo.
+   * Apenas via ação explícita do utilizador (Ajustes → remover conexão).
    * Não remover `instance_id` global (`''`) por engano — `instanceId` deve ser o id real da instância.
    */
   async purgeWorkspaceInstanceData(userId: string, instanceId: string): Promise<void> {
@@ -434,11 +478,6 @@ export const supabasePersistence = {
 
     const instDel = await supabase.from('instances').delete().eq('user_id', userId).eq('instance_id', trimmed);
     fail('instances', instDel.error);
-  },
-
-  async removeAllInstances(userId: string) {
-    if (!supabase) return;
-    await supabase.from('instances').delete().eq('user_id', userId);
   },
 
   async getInstances(userId: string) {
@@ -837,18 +876,6 @@ export const supabasePersistence = {
       .reverse(); // ordem cronológica (mais antigas primeiro)
 
     return { messages, hasMore };
-  },
-
-  async deleteConversationsByInstance(userId: string, instanceId: string) {
-    if (!supabase) return;
-    await supabase.from('conversations').delete()
-      .eq('user_id', userId)
-      .eq('instance_id', instanceId);
-  },
-
-  async deleteAllConversations(userId: string) {
-    if (!supabase) return;
-    await supabase.from('conversations').delete().eq('user_id', userId);
   },
 
   // ==================== MESSAGES ====================
