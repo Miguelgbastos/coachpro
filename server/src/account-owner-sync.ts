@@ -21,7 +21,7 @@ export const ensureAccountOwnerFromUserPlan = async (
     return;
   }
 
-  const { data: existing, error: existingError } = await supabaseAdmin
+  const { error: existingError } = await supabaseAdmin
     .from("account_members")
     .select("id, owner_user_id, member_user_id, role")
     .eq("member_user_id", userId)
@@ -29,21 +29,6 @@ export const ensureAccountOwnerFromUserPlan = async (
 
   if (existingError) {
     console.warn("[account-owner-sync] leitura account_members:", existingError.message);
-    return;
-  }
-
-  const row = existing as {
-    owner_user_id?: string;
-    member_user_id?: string;
-    role?: string;
-  } | null;
-
-  if (
-    row &&
-    row.role === "member" &&
-    row.owner_user_id &&
-    row.owner_user_id !== row.member_user_id
-  ) {
     return;
   }
 

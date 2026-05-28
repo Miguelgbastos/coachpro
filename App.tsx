@@ -2299,15 +2299,15 @@ const App: React.FC = () => {
     setOnboardingPhase("idle");
   };
 
+  const handleDismissQuestionsOnboarding = () => {
+    setShowCriteriaSetup(false);
+    setNewConnectedInstanceId(null);
+    setOnboardingPhase("instance");
+    setForceShowWelcome(true);
+    setIsConnected(false);
+  };
+
   const handleBackToConnectionSelection = () => {
-    if (onboardingPhase === "questions") {
-      setShowCriteriaSetup(false);
-      setOnboardingPhase("idle");
-      setOnboardingReady(false);
-      setForceShowWelcome(false);
-      void handleLogout();
-      return;
-    }
     setShowCriteriaSetup(false);
     setNewConnectedInstanceId(null);
     setCurrentView("chats");
@@ -3104,16 +3104,26 @@ const App: React.FC = () => {
       (hasKommoWebhook ? "kommo" : null) ||
       WORKSPACE_CRITERIA_FLOW_ID;
 
+    const isQuestionsOnboarding = onboardingPhase === "questions";
+
     return (
       <DashboardCriteriaEditFlow
         userId={dataUserId}
         instanceId={targetInstanceId}
         open
-        allowSkip={false}
+        allowSkip={isQuestionsOnboarding}
         requireAllAnswers
-        skipCriteriaStage={onboardingPhase === "questions"}
-        onSkip={handleSkipCriteriaSetup}
-        onClose={handleBackToConnectionSelection}
+        skipCriteriaStage={isQuestionsOnboarding}
+        onSkip={
+          isQuestionsOnboarding
+            ? handleDismissQuestionsOnboarding
+            : handleSkipCriteriaSetup
+        }
+        onClose={
+          isQuestionsOnboarding
+            ? handleDismissQuestionsOnboarding
+            : handleBackToConnectionSelection
+        }
         onSaved={({ criteria, generatedPrompt }) => {
           void handleInitialCriteriaSave(criteria, generatedPrompt);
         }}

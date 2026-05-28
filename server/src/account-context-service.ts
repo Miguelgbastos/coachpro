@@ -42,10 +42,46 @@ const parsePermissions = (
   return normalizePermissions(value as Partial<AccountPermissions>);
 };
 
+const buildSelfOwnerContext = (
+  authUserId: string,
+  authEmail?: string,
+): ResolvedAccountContext => ({
+  authUserId,
+  workspaceUserId: authUserId,
+  role: "owner",
+  status: "active",
+  memberEmail: authEmail || "",
+  permissions: { ...FULL_OWNER_PERMISSIONS },
+  isOwner: true,
+  isMember: false,
+});
+
+const hasActiveUserPlan = async (authUserId: string): Promise<boolean> => {
+  if (!supabaseAdmin) return false;
+
+  const { data, error } = await supabaseAdmin
+    .from("user_plans")
+    .select("user_id")
+    .eq("user_id", authUserId)
+    .eq("status", "active")
+    .maybeSingle();
+
+  if (error) {
+    console.warn("[account-context] hasActiveUserPlan:", error.message);
+    return false;
+  }
+
+  return Boolean((data as { user_id?: string } | null)?.user_id);
+};
+
 export const resolveWorkspaceOwner = async (
   authUserId: string,
 ): Promise<string> => {
   if (!supabaseAdmin) return authUserId;
+
+  if (await hasActiveUserPlan(authUserId)) {
+    return authUserId;
+  }
 
   const { data, error } = await supabaseAdmin
     .from("account_members")
@@ -67,16 +103,11 @@ export const getAccountContext = async (
   authEmail?: string,
 ): Promise<ResolvedAccountContext> => {
   if (!supabaseAdmin) {
-    return {
-      authUserId,
-      workspaceUserId: authUserId,
-      role: "owner",
-      status: "active",
-      memberEmail: authEmail || "",
-      permissions: { ...FULL_OWNER_PERMISSIONS },
-      isOwner: true,
-      isMember: false,
-    };
+    return buildSelfOwnerContext(authUserId, authEmail);
+  }
+
+  if (await hasActiveUserPlan(authUserId)) {
+    return buildSelfOwnerContext(authUserId, authEmail);
   }
 
   const { data, error } = await supabaseAdmin
@@ -93,16 +124,7 @@ export const getAccountContext = async (
 
   const row = data as MembershipRow | null;
   if (!row) {
-    return {
-      authUserId,
-      workspaceUserId: authUserId,
-      role: "owner",
-      status: "active",
-      memberEmail: authEmail || "",
-      permissions: { ...FULL_OWNER_PERMISSIONS },
-      isOwner: true,
-      isMember: false,
-    };
+    return buildSelfOwnerContext(authUserId, authEmail);
   }
 
   const role = row.role === "owner" ? "owner" : "member";
