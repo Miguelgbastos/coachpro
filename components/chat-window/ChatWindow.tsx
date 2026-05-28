@@ -70,7 +70,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isAnalyzingHeatmap, setIsAnalyzingHeatmap] = useState(false);
   const [isFetchingHistory, setIsFetchingHistory] = useState(false);
-  const [isEditingConfig, setIsEditingConfig] = useState(false);
   const [showCriteriaConfig, setShowCriteriaConfig] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(
     null,
@@ -740,7 +739,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const isKommoCrmSession = session
     ? resolveProviderForInteraction(session) === "kommo"
     : false;
-  const showConversationHistory = isKommoCrmSession || showHistoryPanel;
+  const showConversationHistory = !isKommoCrmSession && showHistoryPanel;
 
   const handleCoachChatSend = async () => {
     if (!session) return;
@@ -762,7 +761,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         title: "Chat com o Coach",
         message:
           provider === "kommo"
-            ? "Não há notas do CRM nem análises deste lead para a IA usar como base."
+            ? "Não há análises deste lead para a IA usar como base."
             : "Não há mensagens nem análises nesta conversa para a IA analisar.",
       });
       return;
@@ -1015,15 +1014,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               </h3>
               <p className="text-xs text-slate-500 truncate">
                 {(() => {
-                  const kommoNotes = session.messages.filter((x) =>
-                    isKommoNoteMessageId(x.id),
-                  );
-                  const onlyKommoNotes =
-                    session.messages.length > 0 &&
-                    kommoNotes.length === session.messages.length;
-                  if (onlyKommoNotes) {
-                    const n = kommoNotes.length;
-                    return `Conexão Ativa • ${n} nota${n === 1 ? "" : "s"} do CRM`;
+                  if (isKommoCrmSession) {
+                    const classic = session.analysisHistory?.length ?? 0;
+                    const heatmaps = session.heatmapHistory?.length ?? 0;
+                    const total = classic + heatmaps;
+                    if (total > 0) {
+                      return `Conexão Ativa • ${total} análise${total === 1 ? "" : "s"}`;
+                    }
+                    return "Conexão Ativa • aguardando análise do CRM";
                   }
                   return `Conexão Ativa • ${session.messages.length} mensagens`;
                 })()}
@@ -1032,6 +1030,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap justify-end shrink-0">
+            {!isKommoCrmSession && (
             <button
               type="button"
               onClick={() => void handleFullAnalysis()}
@@ -1048,6 +1047,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               )}
               Analisar
             </button>
+            )}
             {!isKommoCrmSession && (
             <button
               type="button"
@@ -1141,28 +1141,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   </svg>
                 </button>
               )}
-            {/* Botão de Configuração de Critérios */}
-            <button
-              onClick={() => setShowCriteriaConfig(true)}
-              className={`p-2 rounded-full transition-colors ${hasCriteriaForSession ? "bg-emerald-100 text-emerald-600" : "text-slate-400 hover:bg-slate-100"}`}
-              title="Configurar Critérios do Heatmap"
-            >
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
-                />
-              </svg>
-            </button>
             {/* Botão Carregar mais histórico (on-demand history sync) */}
-            {onFetchHistory && (
+            {onFetchHistory && !isKommoCrmSession && (
               <button
                 onClick={async () => {
                   const instanceId = session.id.substring(0, session.id.lastIndexOf("-"));
@@ -1192,63 +1172,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 )}
               </button>
             )}
-            {/* Botão de Configuração de Prompt */}
-            <button
-              className={`p-2 rounded-full transition-colors ${isEditingConfig ? "bg-emerald-100 text-emerald-600" : "text-slate-400 hover:bg-slate-100"}`}
-              title="Configurar Prompt"
-            >
-              <svg
-                className="w-6 h-6"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth="2"
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
-            </button>
           </div>
         </div>
-
-        {isEditingConfig && (
-          <div className="absolute top-20 right-4 left-4 bg-white shadow-2xl rounded-2xl p-6 z-20 border border-emerald-100 animate-fade-in">
-            <h4 className="font-bold text-slate-800 mb-2">
-              Configurar Prompt desta Conexão
-            </h4>
-            <textarea
-              value={currentPrompt}
-              onChange={(e) => setCurrentPrompt(e.target.value)}
-              className="w-full p-4 border rounded-xl text-sm h-32 mb-4 bg-slate-50"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setIsEditingConfig(false)}
-                className="px-4 py-2 text-slate-500"
-              >
-                Fechar
-              </button>
-              <button
-                onClick={() => {
-                  onUpdateSessionPrompt(session.id, currentPrompt);
-                  setIsEditingConfig(false);
-                }}
-                className="px-6 py-2 bg-emerald-500 text-white rounded-lg font-bold"
-              >
-                Salvar Configuração
-              </button>
-            </div>
-          </div>
-        )}
 
         {rightPanel ? (
           <div className="flex-1 overflow-y-auto min-h-0 p-4">{rightPanel}</div>
@@ -1261,20 +1186,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
                 1. Heatmap &amp; Pilares
               </p>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setShowCriteriaConfig(true)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-400 hover:bg-slate-800/80"
-                  title="Critérios"
-                  aria-label="Configurar critérios"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                </button>
-              </div>
             </div>
             <div className="flex-1 overflow-y-auto overflow-x-hidden p-3 space-y-3 min-h-0">
           {activeHeatmap ? (
@@ -1328,13 +1239,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 />
               </svg>
               <p className="text-sm font-medium">
-                Nenhum Heatmap gerado ainda.
+                {isKommoCrmSession
+                  ? "Nenhuma análise heatmap registrada para este lead."
+                  : "Nenhum Heatmap gerado ainda."}
               </p>
-              {!hasCriteriaForSession && (
+              {!isKommoCrmSession && !hasCriteriaForSession && (
                 <p className="text-xs text-amber-600 mt-2">
-                  Configure os critérios primeiro!
+                  Configure os critérios no onboarding da conta.
                 </p>
               )}
+              {!isKommoCrmSession && (
               <button
                 type="button"
                 onClick={() => void handleFullAnalysis()}
@@ -1343,6 +1257,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               >
                 {isAnalyzing || isAnalyzingHeatmap ? "Analisando…" : "Analisar"}
               </button>
+              )}
             </div>
           )}
             </div>
@@ -1539,8 +1454,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                 />
               </svg>
               <p className="text-sm font-medium">
-                Nenhuma análise realizada para esta sessão.
+                {isKommoCrmSession
+                  ? "Nenhuma análise clássica registrada para este lead."
+                  : "Nenhuma análise realizada para esta sessão."}
               </p>
+              {!isKommoCrmSession && (
               <button
                 type="button"
                 onClick={() => void handleFullAnalysis()}
@@ -1549,6 +1467,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               >
                 {isAnalyzing || isAnalyzingHeatmap ? "Analisando…" : "Analisar"}
               </button>
+              )}
             </div>
           )}
             </div>
