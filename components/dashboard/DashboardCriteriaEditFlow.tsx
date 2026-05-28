@@ -8,6 +8,7 @@ import {
   fetchFrameworks,
   getExclusiveQuestionsGroupedByFramework,
   getSharedQuestionsFromCatalog,
+  ONBOARDING_QUESTION_MODE,
   type FrameworkRow,
 } from "@/src/services/framework-service";
 import {
@@ -21,7 +22,7 @@ import { StepMacrotema } from "@/components/criteria-onboarding/steps/StepMacrot
 import { validateQuestionsAnswered } from "@/components/criteria-onboarding/validate-onboarding-answers";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { promptService } from "@/src/services/prompt-service";
-import { buildCriteriaFromAnswers } from "@/src/services/criteria-builder";
+import { buildCriteriaFromAnswers, deriveCriteriaConfigFromAnswers } from "@/src/services/criteria-builder";
 import { generateCustomPrompt } from "@/geminiService";
 import { showErrorToUser } from "@/src/utils/error-handler";
 import { getCriteriaPersistenceInstanceId } from "@/constants/workspace-criteria";
@@ -79,13 +80,15 @@ const mergeAnswers = (
   ...(partial.sucesso && { sucesso: { ...prev.sucesso, ...partial.sucesso } }),
 });
 
+const QUESTION_MODE = ONBOARDING_QUESTION_MODE;
+
 const resolveInitialFlowState = (
   allFrameworks: FrameworkRow[],
   savedAnswers: CriteriaOnboardingAnswers | null,
   selectedIds: string[],
   options?: { skipCriteriaStage?: boolean },
 ): { stage: ModalStage; stepIndex: number; isComplete: boolean } => {
-  const universalQuestions = getSharedQuestionsFromCatalog(allFrameworks, "quick");
+  const universalQuestions = getSharedQuestionsFromCatalog(allFrameworks, QUESTION_MODE);
   const universalSteps = groupQuestionsOnePerStep(universalQuestions);
   const universalById = questionsToById(universalQuestions);
 
@@ -111,7 +114,7 @@ const resolveInitialFlowState = (
   const exclusiveGroups = getExclusiveQuestionsGroupedByFramework(
     allFrameworks,
     selectedIds,
-    "quick",
+    QUESTION_MODE,
   );
   const exclusiveSteps = flattenExclusiveStepsByFramework(exclusiveGroups);
   const exclusiveQuestions = collectQuestionsFromFrameworkGroups(exclusiveGroups);
@@ -195,9 +198,10 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     setSaveError(null);
 
     void (async () => {
-      const [allFrameworks, savedAnswers] = await Promise.all([
+      const [allFrameworks, savedAnswers, workspaceFrameworkIds] = await Promise.all([
         fetchFrameworks(),
         supabasePersistence.getCriteriaAnswers(userId, persistenceInstanceId),
+        supabasePersistence.getWorkspaceFrameworkSelections(userId),
       ]);
       if (cancelled) return;
 
@@ -211,9 +215,11 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
           ? idsFromInitial
           : Array.isArray(idsFromAnswers) && idsFromAnswers.length > 0
             ? idsFromAnswers
-            : savedAnswers?.framework_id
-              ? [savedAnswers.framework_id]
-              : [];
+            : workspaceFrameworkIds.length > 0
+              ? workspaceFrameworkIds
+              : savedAnswers?.framework_id
+                ? [savedAnswers.framework_id]
+                : [];
       setSelectedFrameworkIds(selectedIds);
 
       if (savedAnswers?.answers) {
@@ -283,7 +289,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   ]);
 
   const universalQuestions = useMemo(
-    () => getSharedQuestionsFromCatalog(frameworks, "quick"),
+    () => getSharedQuestionsFromCatalog(frameworks, QUESTION_MODE),
     [frameworks],
   );
 
@@ -298,7 +304,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       getExclusiveQuestionsGroupedByFramework(
         frameworks,
         selectedFrameworkIds,
-        "quick",
+        QUESTION_MODE,
       ),
     [frameworks, selectedFrameworkIds],
   );
@@ -451,7 +457,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         userId,
         persistenceInstanceId,
         mergedAnswers,
-        "quick",
+        QUESTION_MODE,
         firstFrameworkId,
       );
 
@@ -506,6 +512,21 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       void handleSaveUnified();
       return;
     }
+    const mergedAnswers: CriteriaOnboardingAnswers = {
+      ...answers,
+      selectedFrameworkIds,
+    };
+    const derived = deriveCriteriaConfigFromAnswers(mergedAnswers);
+    setFormData((prev) => {
+      if (suggestedFromDb && !isEmptyCriteria(prev)) return prev;
+      return {
+        estrutura: derived.estrutura?.trim() || prev.estrutura,
+        spiced: derived.spiced?.trim() || prev.spiced,
+        solucao: derived.solucao?.trim() || prev.solucao,
+        objeções: derived.objeções?.trim() || prev.objeções,
+        rapport: derived.rapport?.trim() || prev.rapport,
+      };
+    });
     setStage("criteria");
   };
 

@@ -1,3 +1,4 @@
+import type { CriteriaConfig } from "../../types";
 import type { CriteriaOnboardingAnswers } from "../../components/criteria-onboarding/types";
 
 const KNOWN_CONTEXTO = new Set([
@@ -148,3 +149,64 @@ export function buildCriteriaFromAnswers(answers: CriteriaOnboardingAnswers): st
   if (parts.length === 0) return "";
   return parts.join("\n\n");
 }
+
+const formatField = (v: unknown): string => {
+  if (v === undefined || v === null) return "";
+  if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "boolean") return v ? "Sim" : "Não";
+  return String(v).trim();
+};
+
+/** Deriva pilares do heatmap a partir das respostas do questionário (pré-preenchimento). */
+export const deriveCriteriaConfigFromAnswers = (
+  answers: CriteriaOnboardingAnswers,
+): Partial<CriteriaConfig> => {
+  const c = answers.contexto as Record<string, unknown> | undefined;
+  const q = answers.qualificacao as Record<string, unknown> | undefined;
+  const d = answers.diagnostico as Record<string, unknown> | undefined;
+  const p = answers.postura as Record<string, unknown> | undefined;
+  const s = answers.sucesso as Record<string, unknown> | undefined;
+
+  const estruturaParts = [
+    c?.consultivaOuTransacional ? `Tipo de venda: ${formatField(c.consultivaOuTransacional)}` : "",
+    c?.icp ? `ICP: ${formatField(c.icp)}` : "",
+    c?.ciclo ? `Ciclo: ${formatField(c.ciclo)}` : "",
+  ].filter(Boolean);
+
+  const spicedParts = [
+    d?.problemaExplicito !== undefined
+      ? `Problema explícito: ${formatField(d.problemaExplicito)}`
+      : "",
+    d?.impactoFinanceiro !== undefined
+      ? `Impacto financeiro: ${formatField(d.impactoFinanceiro)}`
+      : "",
+    q?.metricas ? `Métricas: ${formatField(q.metricas)}` : "",
+  ].filter(Boolean);
+
+  const solucaoParts = [
+    c?.ticketMedio ? `Ticket médio: ${formatField(c.ticketMedio)}` : "",
+    c?.b2bOuB2c ? `Segmento: ${formatField(c.b2bOuB2c)}` : "",
+  ].filter(Boolean);
+
+  const objecoesParts = [
+    p?.confrontarCrencas !== undefined
+      ? `Confrontar crenças: ${formatField(p.confrontarCrencas)}`
+      : "",
+    p?.educarCliente !== undefined ? `Educar cliente: ${formatField(p.educarCliente)}` : "",
+  ].filter(Boolean);
+
+  const rapportParts = [
+    s?.conversaExcelente ? `Conversa excelente: ${formatField(s.conversaExcelente)}` : "",
+    s?.oQueReprova ? `Reprova quando: ${formatField(s.oQueReprova)}` : "",
+    s?.errosComuns ? `Erros comuns: ${formatField(s.errosComuns)}` : "",
+    p?.consultivaOuAgressiva ? `Postura: ${formatField(p.consultivaOuAgressiva)}` : "",
+  ].filter(Boolean);
+
+  const out: Partial<CriteriaConfig> = {};
+  if (estruturaParts.length) out.estrutura = estruturaParts.join(". ");
+  if (spicedParts.length) out.spiced = spicedParts.join(". ");
+  if (solucaoParts.length) out.solucao = solucaoParts.join(". ");
+  if (objecoesParts.length) out.objeções = objecoesParts.join(". ");
+  if (rapportParts.length) out.rapport = rapportParts.join(". ");
+  return out;
+};

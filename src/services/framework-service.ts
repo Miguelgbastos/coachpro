@@ -280,6 +280,106 @@ let catalogCache: {
   qgById: Map<string, QuestionGroupRow>;
 } | null = null;
 
+/** Modo usado no wizard de onboarding/ajustes (completo = 11 universais + exclusivas completas). */
+export const ONBOARDING_QUESTION_MODE: "quick" | "full" = "full";
+
+const loadLegacyCatalogFromFrameworksQuestions = async (): Promise<{
+  frameworks: FrameworkMetaRow[];
+  cqRows: ConfigurationQuestionRow[];
+  qgById: Map<string, QuestionGroupRow>;
+} | null> => {
+  if (!supabase) return null;
+
+  const { data: fqRows, error: fqErr } = await supabase
+    .from("frameworks_questions")
+    .select("id, code, name, description, display_order, perguntas_base_rapida, perguntas_base_completo, perguntas_exclusivas_rapido, perguntas_exclusivas_completo")
+    .order("display_order", { ascending: true });
+
+  if (fqErr || !fqRows?.length) return null;
+
+  const frameworks: FrameworkMetaRow[] = fqRows.map((row) => ({
+    id: String(row.id),
+    code: String(row.code),
+    name: String(row.name),
+    description: row.description == null ? null : String(row.description),
+    display_order: Number(row.display_order ?? 0),
+  }));
+
+  const cqRows: ConfigurationQuestionRow[] = [];
+  const qgById = new Map<string, QuestionGroupRow>();
+  const sharedSeen = new Set<string>();
+
+  const buckets: Array<{
+    jsonKey: keyof (typeof fqRows)[0];
+    mode: string;
+    scope: string;
+  }> = [
+    { jsonKey: "perguntas_base_rapida", mode: "quick", scope: "shared" },
+    { jsonKey: "perguntas_base_completo", mode: "full", scope: "shared" },
+    { jsonKey: "perguntas_exclusivas_rapido", mode: "quick", scope: "exclusive" },
+    { jsonKey: "perguntas_exclusivas_completo", mode: "full", scope: "exclusive" },
+  ];
+
+  for (const fq of fqRows) {
+    const frameworkId = String(fq.id);
+    for (const bucket of buckets) {
+      const raw = fq[bucket.jsonKey];
+      if (!Array.isArray(raw)) continue;
+
+      for (let sortOrder = 0; sortOrder < raw.length; sortOrder += 1) {
+        const q = raw[sortOrder];
+        if (!q || typeof q !== "object") continue;
+        const record = q as Record<string, unknown>;
+        if (
+          typeof record.id !== "string" ||
+          typeof record.bloco !== "string" ||
+          typeof record.answerKey !== "string" ||
+          typeof record.label !== "string"
+        ) {
+          continue;
+        }
+
+        const dedupeKey = `${bucket.mode}:${record.id}`;
+        if (bucket.scope === "shared") {
+          if (sharedSeen.has(dedupeKey)) continue;
+          sharedSeen.add(dedupeKey);
+        }
+
+        const groupId = `legacy-${bucket.scope}-${bucket.mode}-${bucket.scope === "shared" ? record.bloco : frameworkId}-${String(record.answerKey)}`;
+        if (!qgById.has(groupId)) {
+          qgById.set(groupId, {
+            id: groupId,
+            scope: bucket.scope,
+            mode: bucket.mode,
+            bloco: String(record.bloco),
+            framework_id: bucket.scope === "exclusive" ? frameworkId : null,
+          });
+        }
+
+        cqRows.push({
+          id: groupId,
+          question_group_id: groupId,
+          framework_id: bucket.scope === "exclusive" ? frameworkId : null,
+          scope: bucket.scope,
+          mode: bucket.mode,
+          bloco: String(record.bloco),
+          legacy_question_id: String(record.id),
+          answer_key: String(record.answerKey),
+          label: String(record.label),
+          type: typeof record.type === "string" ? record.type : "textLong",
+          options: record.options ?? null,
+          required: record.required === true,
+          placeholder: typeof record.placeholder === "string" ? record.placeholder : null,
+          help_text: typeof record.helpText === "string" ? record.helpText : null,
+          sort_order: sortOrder,
+        });
+      }
+    }
+  }
+
+  return { frameworks, cqRows, qgById };
+};
+
 const loadCatalog = async (): Promise<{
   frameworks: FrameworkMetaRow[];
   cqRows: ConfigurationQuestionRow[];
@@ -295,11 +395,16 @@ const loadCatalog = async (): Promise<{
     if (import.meta.env.DEV) {
       console.error("loadCatalog:", fwRes.error, cqRes.error, qgRes.error);
     }
-    return null;
+    return loadLegacyCatalogFromFrameworksQuestions();
   }
   const frameworks = (fwRes.data ?? []) as FrameworkMetaRow[];
   const cqRows = (cqRes.data ?? []) as ConfigurationQuestionRow[];
   const qgById = new Map((qgRes.data as QuestionGroupRow[]).map((g) => [g.id, g]));
+
+  if (cqRows.length === 0) {
+    return loadLegacyCatalogFromFrameworksQuestions();
+  }
+
   return { frameworks, cqRows, qgById };
 };
 

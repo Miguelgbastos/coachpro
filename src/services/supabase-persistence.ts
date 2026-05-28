@@ -93,6 +93,54 @@ const deserializeAnswerValue = (json: unknown, text: string): unknown => {
   return text;
 };
 
+const answersFromRows = (
+  rows: Array<Record<string, unknown>>,
+): CriteriaOnboardingAnswers => {
+  const rawBlocks: Record<string, Record<string, unknown>> = {};
+  for (const row of rows) {
+    const bloco = row.bloco as BlocoId;
+    if (!BLOCO_IDS.includes(bloco)) continue;
+    const key = String(row.answer_key ?? '');
+    if (!rawBlocks[bloco]) rawBlocks[bloco] = {};
+    const val = deserializeAnswerValue(row.answer_json, String(row.answer_text ?? ''));
+    rawBlocks[bloco][key] = val;
+  }
+  return rawBlocks as unknown as CriteriaOnboardingAnswers;
+};
+
+const loadFrameworkSelectionsForScope = async (
+  userId: string,
+  instanceId: string,
+): Promise<string[]> => {
+  if (!supabase) return [];
+
+  const { data: scopedRows } = await supabase
+    .from('customer_framework_selections')
+    .select('framework_id')
+    .eq('workspace_id', userId)
+    .eq('instance_id', instanceId);
+
+  const scopedIds = (scopedRows ?? [])
+    .map((r: { framework_id?: string }) => r.framework_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  if (scopedIds.length > 0) {
+    return [...new Set(scopedIds)];
+  }
+
+  const { data: allRows } = await supabase
+    .from('customer_framework_selections')
+    .select('framework_id, updated_at')
+    .eq('workspace_id', userId)
+    .order('updated_at', { ascending: false });
+
+  const ids = (allRows ?? [])
+    .map((r: { framework_id?: string }) => r.framework_id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  return [...new Set(ids)];
+};
+
 const mergePlaybookOnboardingMode = async (userId: string, instanceId: string, mode: OnboardingMode) => {
   if (!supabase) return;
   const { data: rows } = await supabase
@@ -1247,70 +1295,79 @@ export const supabasePersistence = {
     if (!supabase) return null;
     const inst = normalizeCriteriaInstanceId(instanceId);
 
-    const { data: ansRows, error: ansErr } = await supabase
+    const frameworkIds = await loadFrameworkSelectionsForScope(userId, inst);
+
+    const { data: scopedAnsRows, error: scopedAnsErr } = await supabase
       .from('customer_question_answers')
       .select('bloco, answer_key, answer_text, answer_json')
       .eq('workspace_id', userId)
       .eq('instance_id', inst);
 
-    if (ansErr) return null;
+    if (scopedAnsErr) return null;
 
     let answers: CriteriaOnboardingAnswers | null = null;
     let onboarding_mode: OnboardingMode = 'full';
     let framework_id: string | null = null;
 
-    if (ansRows?.length) {
-      const rawBlocks: Record<string, Record<string, unknown>> = {};
-      for (const row of ansRows as Array<Record<string, unknown>>) {
-        const bloco = row.bloco as BlocoId;
-        if (!BLOCO_IDS.includes(bloco)) continue;
-        const key = String(row.answer_key ?? '');
-        if (!rawBlocks[bloco]) rawBlocks[bloco] = {};
-        const val = deserializeAnswerValue(row.answer_json, String(row.answer_text ?? ''));
-        rawBlocks[bloco][key] = val;
-      }
-      answers = rawBlocks as unknown as CriteriaOnboardingAnswers;
+    if (scopedAnsRows?.length) {
+      answers = answersFromRows(scopedAnsRows as Array<Record<string, unknown>>);
     } else {
-      const { data: legacyRows } = await supabase
-        .from('criteria_answers')
-        .select('answers, onboarding_mode, framework_id')
-        .eq('user_id', userId)
-        .order('updated_at', { ascending: false })
-        .limit(1);
+      const { data: workspaceAnsRows } = await supabase
+        .from('customer_question_answers')
+        .select('bloco, answer_key, answer_text, answer_json, instance_id, updated_at')
+        .eq('workspace_id', userId)
+        .order('updated_at', { ascending: false });
 
-      const legacy = legacyRows?.[0] as
-        | {
-            answers?: CriteriaOnboardingAnswers;
-            onboarding_mode?: OnboardingMode;
-            framework_id?: string | null;
+      if (workspaceAnsRows?.length) {
+        const mergedByKey = new Map<string, Record<string, unknown>>();
+        for (const row of workspaceAnsRows as Array<Record<string, unknown>>) {
+          const bloco = String(row.bloco ?? '');
+          const answerKey = String(row.answer_key ?? '');
+          const mapKey = `${bloco}:${answerKey}`;
+          if (!mergedByKey.has(mapKey)) {
+            mergedByKey.set(mapKey, row);
           }
-        | undefined;
+        }
+        answers = answersFromRows([...mergedByKey.values()]);
+      } else {
+        const { data: legacyRows } = await supabase
+          .from('criteria_answers')
+          .select('answers, onboarding_mode, framework_id')
+          .eq('user_id', userId)
+          .order('updated_at', { ascending: false })
+          .limit(1);
 
-      if (!legacy?.answers || typeof legacy.answers !== 'object') return null;
+        const legacy = legacyRows?.[0] as
+          | {
+              answers?: CriteriaOnboardingAnswers;
+              onboarding_mode?: OnboardingMode;
+              framework_id?: string | null;
+            }
+          | undefined;
 
-      answers = legacy.answers;
-      if (legacy.onboarding_mode === 'quick' || legacy.onboarding_mode === 'full') {
-        onboarding_mode = legacy.onboarding_mode;
+        if (legacy?.answers && typeof legacy.answers === 'object') {
+          answers = legacy.answers;
+          if (legacy.onboarding_mode === 'quick' || legacy.onboarding_mode === 'full') {
+            onboarding_mode = legacy.onboarding_mode;
+          }
+          framework_id =
+            typeof legacy.framework_id === 'string' && legacy.framework_id.trim()
+              ? legacy.framework_id.trim()
+              : null;
+        }
       }
-      framework_id =
-        typeof legacy.framework_id === 'string' && legacy.framework_id.trim()
-          ? legacy.framework_id.trim()
-          : null;
     }
 
-    if (!answers) return null;
+    if (!answers && frameworkIds.length === 0) {
+      return null;
+    }
 
-    const { data: selRows } = await supabase
-      .from('customer_framework_selections')
-      .select('framework_id')
-      .eq('workspace_id', userId)
-      .eq('instance_id', inst);
+    if (!answers) {
+      answers = {};
+    }
 
-    const ids = (selRows ?? [])
-      .map((r: { framework_id?: string }) => r.framework_id)
-      .filter((id): id is string => typeof id === 'string' && id.length > 0);
-    if (ids.length > 0) {
-      answers.selectedFrameworkIds = ids;
+    if (frameworkIds.length > 0) {
+      answers.selectedFrameworkIds = frameworkIds;
     } else if (
       Array.isArray(answers.selectedFrameworkIds) &&
       answers.selectedFrameworkIds.length > 0
@@ -1334,7 +1391,8 @@ export const supabasePersistence = {
       onboarding_mode = pc.onboarding_mode as OnboardingMode;
     }
 
-    const resolvedFrameworkId = ids[0] ?? framework_id ?? null;
+    const resolvedFrameworkId =
+      answers.selectedFrameworkIds?.[0] ?? framework_id ?? null;
 
     return {
       answers,
