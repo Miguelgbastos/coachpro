@@ -1783,6 +1783,18 @@ export class WhatsAppManager extends EventEmitter {
     return number;
   }
 
+  /**
+   * Limpa caches voláteis em memória (não desconecta instâncias WhatsApp).
+   * Chamado pelo job noturno antes do restart PM2.
+   */
+  clearVolatileCaches(): void {
+    this.messageCache = {};
+    this.groupMetadataCache = {};
+    this.profilePictureCache = {};
+    this.contactNameCache = {};
+    this.lastHistoryBatchByInstance.clear();
+  }
+
   getInstance(instanceId: string): WhatsAppInstance | null {
     const entry = this.instances.get(instanceId);
     return entry ? entry.instance : null;

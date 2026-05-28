@@ -1,5 +1,12 @@
 import { useState, useEffect, useCallback } from "react";
 import { fetchPlan, UserPlan } from "../services/plan-api";
+import {
+  clientCacheKey,
+  readClientCache,
+  writeClientCache,
+} from "../utils/client-cache";
+
+const PLAN_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const DEV_SKIP_PLAN_MOCK: UserPlan = {
   hasPlan: true,
@@ -28,15 +35,29 @@ export function usePlan(userId: string | undefined) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+
+    const cacheKey = clientCacheKey("plan", userId);
+    const cachedPlan = readClientCache<UserPlan>(cacheKey, PLAN_CACHE_TTL_MS);
+    if (cachedPlan) {
+      setPlan(cachedPlan);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     const data = await fetchPlan();
-    setPlan(data);
-    setLoading(false);
-    if (!data && userId) {
+    if (data) {
+      writeClientCache(cacheKey, data);
+      setPlan(data);
+    } else if (!cachedPlan) {
       await new Promise((r) => setTimeout(r, 1000));
       const retryData = await fetchPlan();
-      if (retryData) setPlan(retryData);
+      if (retryData) {
+        writeClientCache(cacheKey, retryData);
+        setPlan(retryData);
+      }
     }
+    setLoading(false);
   }, [userId, skipPlanCheck]);
 
   useEffect(() => {

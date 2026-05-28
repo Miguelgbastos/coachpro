@@ -1,5 +1,9 @@
 import { supabase } from "../lib/supabase";
 import type { BlocoId, QuestionDefinition } from "../../components/criteria-onboarding/types";
+import { readClientCache, removeClientCache, writeClientCache } from "../utils/client-cache";
+
+const FRAMEWORK_CATALOG_CACHE_KEY = "frameworks_catalog";
+const FRAMEWORK_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type FrameworkRow = {
   id: string;
@@ -203,9 +207,20 @@ export const fetchFrameworksByIds = async (ids: string[]): Promise<FrameworkRow[
 
 export const fetchFrameworks = async (): Promise<FrameworkRow[]> => {
   if (frameworkRowsCache) return frameworkRowsCache;
+
+  const cached = readClientCache<FrameworkRow[]>(
+    FRAMEWORK_CATALOG_CACHE_KEY,
+    FRAMEWORK_CATALOG_TTL_MS,
+  );
+  if (cached?.length) {
+    frameworkRowsCache = cached;
+    return cached;
+  }
+
   const rows = await loadFrameworksFromInfos();
   if (!rows) return [];
   frameworkRowsCache = rows;
+  writeClientCache(FRAMEWORK_CATALOG_CACHE_KEY, rows);
   return rows;
 };
 
@@ -214,7 +229,8 @@ export const fetchFrameworkById = async (id: string): Promise<FrameworkRow | nul
   return all.find((f) => f.id === id) ?? null;
 };
 
-/** Invalida cache em memória após alterações ao catálogo. */
+/** Invalida cache em memória e localStorage após alterações ao catálogo. */
 export const invalidateFrameworkCatalogCache = (): void => {
   frameworkRowsCache = null;
+  removeClientCache(FRAMEWORK_CATALOG_CACHE_KEY);
 };

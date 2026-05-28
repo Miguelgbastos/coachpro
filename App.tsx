@@ -47,6 +47,7 @@ import {
   isKommoWebhookStatusActive,
 } from "./src/utils/kommo-webhook-status";
 import { isKommoSyncDebug, kommoSyncLog } from "./src/utils/kommo-sync-debug";
+import { clearUserClientCache } from "./src/utils/client-cache";
 
 type AuthPage = "login" | "register" | "reset";
 
@@ -1996,6 +1997,7 @@ const App: React.FC = () => {
         localStorage.removeItem(sessionsStorageKey(dataUserId));
         localStorage.removeItem(STORAGE_KEY_SESSIONS_LEGACY);
         localStorage.removeItem(KOMMO_SYNC_STORAGE_KEY);
+        clearUserClientCache(dataUserId);
       } catch {
         /* ignore */
       }

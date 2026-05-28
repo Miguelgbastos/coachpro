@@ -8,6 +8,13 @@ import {
   type AccountContext,
   type AccountPermissionKey,
 } from "../types/account-members";
+import {
+  clientCacheKey,
+  readClientCache,
+  writeClientCache,
+} from "../utils/client-cache";
+
+const ACCOUNT_CACHE_TTL_MS = 10 * 60 * 1000;
 
 interface UseAccountMembershipReturn {
   account: AccountContext | null;
@@ -33,8 +40,19 @@ export function useAccountMembership(
       return;
     }
 
-    setLoading(true);
+    const cacheKey = clientCacheKey("account", authUserId);
+    const cachedAccount = readClientCache<AccountContext>(cacheKey, ACCOUNT_CACHE_TTL_MS);
+    if (cachedAccount) {
+      setAccount(cachedAccount);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
+
     const data = await fetchAccountContext();
+    if (data) {
+      writeClientCache(cacheKey, data);
+    }
     setAccount(data);
     setLoading(false);
   }, [authUserId]);
