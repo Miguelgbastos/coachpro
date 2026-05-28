@@ -18,6 +18,7 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
   var TEAM_BOOTSTRAP_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/bootstrap";
   var TEAM_KOMMO_USERS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/kommo-users";
   var TEAM_MAPPINGS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/user-mappings";
+  var TEAM_MEMBERS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/members";
   var SETTINGS_TAB_KEY = "coachpro_widget_settings_tab_v1";
 
   var kommoOauthState = {
@@ -35,7 +36,25 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
     kommoUsers: [],
     mappings: [],
     canManageMappings: false,
+    canCreateMembers: false,
     error: "",
+  };
+
+  var syncTeamPermissionsFromAccount = function () {
+    var acc = teamState.account;
+    if (!acc) {
+      teamState.canManageMappings = false;
+      teamState.canCreateMembers = false;
+      return;
+    }
+    var canTeam =
+      acc.can_manage_team === true ||
+      acc.can_manage_mappings === true ||
+      acc.can_create_members === true ||
+      acc.is_owner === true ||
+      acc.is_billing_owner === true;
+    teamState.canManageMappings = canTeam;
+    teamState.canCreateMembers = canTeam;
   };
 
   var escapeHtml = function (value) {
@@ -284,9 +303,7 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
         teamState.account = res && res.account ? res.account : null;
         teamState.members = res && res.members ? res.members : [];
         teamState.mappings = res && res.mappings ? res.mappings : [];
-        teamState.canManageMappings = !!(
-          teamState.account && teamState.account.can_manage_mappings
-        );
+        syncTeamPermissionsFromAccount();
         teamState.error = "";
         if (res && res.refreshed_session && res.refreshed_session.access_token) {
           saveAuthSession(res.refreshed_session);
@@ -516,17 +533,62 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
     return html;
   };
 
+  var buildMembersListHtml = function () {
+    var members = teamState.members || [];
+    if (!members.length) {
+      return '<p style="font-size:10px;color:#718096;margin:8px 0 0;">Nenhum membro cadastrado ainda.</p>';
+    }
+    var html = '<ul style="margin:8px 0 0;padding:0;list-style:none;">';
+    for (var i = 0; i < members.length; i++) {
+      var m = members[i];
+      html +=
+        '<li style="padding:6px 0;border-bottom:1px solid #edf2f7;font-size:11px;color:#2d3748;">' +
+        escapeHtml(m.label || m.email || m.user_id) +
+        (m.role === "owner"
+          ? ' <span style="color:#718096;">(Administrador)</span>'
+          : "") +
+        "</li>";
+    }
+    html += "</ul>";
+    return html;
+  };
+
+  var buildCreateMemberSection = function () {
+    if (!teamState.canCreateMembers) return "";
+    return (
+      '<div style="margin-top:14px;padding:10px;border:1px solid #c6f6d5;border-radius:8px;background:#f0fff4;">' +
+      '<div style="font-weight:bold;font-size:12px;color:#22543d;margin-bottom:4px;">Usuários associados (equipe Coach Pro)</div>' +
+      '<p style="font-size:10px;color:#276749;margin:0 0 10px;line-height:1.4;">Como dono da conta, crie membros que entrarão com e-mail e senha no login Coach Pro (igual ao app).</p>' +
+      buildMembersListHtml() +
+      '<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px;">' +
+      '<input type="email" id="wt-new-member-email" placeholder="E-mail do membro" style="padding:8px;font-size:11px;border:1px solid #cbd5e0;border-radius:4px;" />' +
+      '<input type="password" id="wt-new-member-password" placeholder="Senha inicial (mín. 6 caracteres)" style="padding:8px;font-size:11px;border:1px solid #cbd5e0;border-radius:4px;" />' +
+      '<button type="button" id="wt-btn-create-member" style="padding:10px;background:#1a1a1a;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:bold;cursor:pointer;">+ Criar usuário associado</button>' +
+      "</div>" +
+      '<div id="wt-create-member-status" style="margin-top:6px;font-size:10px;color:#4a5568;"></div>' +
+      "</div>"
+    );
+  };
+
   var buildUserMappingSection = function () {
     if (!teamState.canManageMappings) {
+      if (teamState.error) {
+        return (
+          '<div style="margin-top:12px;padding:10px;border:1px solid #feb2b2;border-radius:6px;background:#fff5f5;font-size:11px;color:#c53030;">' +
+          "<b>Equipe:</b> " +
+          escapeHtml(teamState.error) +
+          "</div>"
+        );
+      }
       return (
         '<div style="margin-top:12px;padding:10px;border:1px solid #e2e8f0;border-radius:6px;background:#fff;font-size:11px;color:#4a5568;">' +
-        "<b>Equipe Coach Pro:</b> apenas o administrador (ou quem tem permissão de equipe/Kommo) pode associar usuários Kommo aos membros." +
+        "<b>Equipe Coach Pro:</b> apenas o administrador da conta (com plano ativo) ou quem tem permissão de equipe pode gerir usuários aqui." +
         "</div>"
       );
     }
     return (
       '<div style="margin-top:14px;padding:10px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;">' +
-      '<div style="font-weight:bold;font-size:12px;color:#2d3748;margin-bottom:4px;">Associar usuários</div>' +
+      '<div style="font-weight:bold;font-size:12px;color:#2d3748;margin-bottom:4px;">Associar usuários Kommo</div>' +
       '<p style="font-size:10px;color:#718096;margin:0 0 10px;line-height:1.4;">Associe membros do Coach Pro aos usuários do Kommo CRM. Assim cada vendedor no Kommo usa os créditos e o histórico do membro correto.</p>' +
       '<div style="display:flex;gap:6px;font-size:10px;font-weight:bold;color:#4a5568;margin-bottom:6px;">' +
       '<span style="flex:1;">Usuário Coach Pro</span>' +
@@ -616,6 +678,12 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
       (auth ? "Reautenticar na Coach Pro" : "Entrar na Coach Pro") +
       "</button>" +
       '<button type="button" id="wt-settings-btn-kommo-oauth" style="margin-top:8px;width:100%;padding:10px;background:#0f62fe;color:#fff;border:none;border-radius:6px;cursor:pointer;font-weight:bold;font-size:12px;">Autenticar com a Kommo OAuth</button>' +
+      (teamState.error
+        ? '<div style="margin-top:8px;padding:8px;border:1px solid #feb2b2;background:#fff5f5;border-radius:6px;font-size:10px;color:#c53030;">' +
+          escapeHtml(teamState.error) +
+          "</div>"
+        : "") +
+      buildCreateMemberSection() +
       buildUserMappingSection() +
       '<p style="font-size:10px;color:#718096;margin-top:10px;line-height:1.35;">1) Administrador: login Coach Pro + OAuth Kommo + webhook. 2) Associar membros da equipe aos usuários Kommo. 3) Cada membro pode entrar com seu login Coach Pro no widget para analisar.</p>' +
       "</div>" +
@@ -826,6 +894,51 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
         $("#wt-user-mappings-list").html(buildMappingRowsHtml());
       });
     $(document)
+      .off("click" + EVT_NS, "#wt-btn-create-member")
+      .on("click" + EVT_NS, "#wt-btn-create-member", function () {
+        var $status = $("#wt-create-member-status");
+        var email = trimStr($("#wt-new-member-email").val());
+        var password = trimStr($("#wt-new-member-password").val());
+        if (!email || email.indexOf("@") < 1) {
+          $status.html('<span style="color:#c53030;">Informe um e-mail válido.</span>');
+          return;
+        }
+        if (password.length < 6) {
+          $status.html('<span style="color:#c53030;">Senha com pelo menos 6 caracteres.</span>');
+          return;
+        }
+        var auth = readAuthSession();
+        $status.text("Criando usuário…");
+        $.ajax({
+          url: TEAM_MEMBERS_URL,
+          method: "POST",
+          timeout: 25000,
+          headers: buildAuthHeaders(auth),
+          contentType: "application/json",
+          dataType: "json",
+          data: JSON.stringify({
+            email: email,
+            password: password,
+            can_run_analysis: true,
+            can_view_sessions: true,
+            can_view_dashboard: true,
+          }),
+          success: function (res) {
+            teamState.members = res && res.members ? res.members : teamState.members;
+            $("#wt-new-member-email").val("");
+            $("#wt-new-member-password").val("");
+            $status.html('<span style="color:#276749;">Usuário criado com sucesso.</span>');
+            scheduleMountSettings();
+          },
+          error: function (xhr) {
+            var msg =
+              (xhr && xhr.responseJSON && xhr.responseJSON.error) ||
+              "Falha ao criar usuário.";
+            $status.html('<span style="color:#c53030;">' + escapeHtml(msg) + "</span>");
+          },
+        });
+      });
+    $(document)
       .off("click" + EVT_NS, "#wt-btn-save-mappings")
       .on("click" + EVT_NS, "#wt-btn-save-mappings", function () {
         var $status = $("#wt-mapping-status");
@@ -845,7 +958,8 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
     var tries = 0;
     var tick = function () {
       var afterPaint = function () {
-        if (teamState.canManageMappings && !teamState.kommoUsers.length) {
+        var auth = readAuthSession();
+        if (teamState.canManageMappings && !teamState.kommoUsers.length && auth) {
           loadKommoUsersForMapping(function () {
             $("#wt-user-mappings-list").html(buildMappingRowsHtml());
           });

@@ -61,9 +61,8 @@ const hasActiveUserPlan = async (authUserId: string): Promise<boolean> => {
 
   const { data, error } = await supabaseAdmin
     .from("user_plans")
-    .select("user_id")
+    .select("user_id, status")
     .eq("user_id", authUserId)
-    .eq("status", "active")
     .maybeSingle();
 
   if (error) {
@@ -71,7 +70,30 @@ const hasActiveUserPlan = async (authUserId: string): Promise<boolean> => {
     return false;
   }
 
-  return Boolean((data as { user_id?: string } | null)?.user_id);
+  const row = data as { user_id?: string; status?: string } | null;
+  if (!row?.user_id) return false;
+  const status = String(row.status || "active").toLowerCase();
+  return status === "active";
+};
+
+/** Dono com registo em user_plans (inclui contas de teste/manual). */
+export const isBillingWorkspaceOwner = async (
+  authUserId: string,
+): Promise<boolean> => {
+  if (!supabaseAdmin) return false;
+  const { data, error } = await supabaseAdmin
+    .from("user_plans")
+    .select("user_id, status")
+    .eq("user_id", authUserId)
+    .maybeSingle();
+  if (error) {
+    console.warn("[account-context] isBillingWorkspaceOwner:", error.message);
+    return false;
+  }
+  const row = data as { user_id?: string; status?: string } | null;
+  if (!row?.user_id) return false;
+  const status = String(row.status || "active").toLowerCase();
+  return status === "active";
 };
 
 export const resolveWorkspaceOwner = async (
