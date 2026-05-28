@@ -42,9 +42,11 @@ type DashboardCriteriaEditFlowProps = {
   /** Pré-seleciona frameworks ao retomar (após perguntas universais). */
   initialFrameworkIds?: string[];
   skipCriteriaStage?: boolean;
-  /** Exige resposta em cada pergunta antes de avançar. */
   /** Progresso global do onboarding (ex.: etapa 3 de 3 no heat map). */
   overallProgress?: { step: number; total: number };
+  /** Ao fechar (X), persiste frameworks/respostas parciais antes de sair. */
+  saveProgressOnClose?: boolean;
+  requireAllAnswers?: boolean;
 };
 
 type ModalStage = "frameworks" | "universal" | "exclusive" | "criteria";
@@ -171,6 +173,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   skipCriteriaStage = false,
   requireAllAnswers = true,
   overallProgress,
+  saveProgressOnClose = false,
 }) => {
   const [loading, setLoading] = useState(false);
   const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
@@ -382,6 +385,99 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
 
   const displayStepIndex = overallProgress?.step ?? visualStepIndex;
   const displayTotalSteps = overallProgress?.total ?? totalFlowSteps;
+
+  const isLastStepOfFlow = useMemo(() => {
+    if (stage === "criteria") return true;
+    if (stage === "exclusive") return isQuestionLast;
+    if (stage === "universal") {
+      return isQuestionLast && exclusiveSteps.length === 0;
+    }
+    if (stage === "frameworks") {
+      return universalSteps.length === 0 && exclusiveSteps.length === 0;
+    }
+    return false;
+  }, [
+    stage,
+    isQuestionLast,
+    universalSteps.length,
+    exclusiveSteps.length,
+  ]);
+
+  const hasAnswerContent = (value: CriteriaOnboardingAnswers): boolean => {
+    const blocks = [
+      "contexto",
+      "qualificacao",
+      "diagnostico",
+      "postura",
+      "sucesso",
+    ] as const;
+    for (const bloco of blocks) {
+      const block = value[bloco];
+      if (!block || typeof block !== "object") continue;
+      for (const answer of Object.values(block)) {
+        if (
+          answer !== undefined &&
+          answer !== null &&
+          String(answer).trim() !== ""
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const persistPartialProgress = async (): Promise<void> => {
+    if (selectedFrameworkIds.length > 0) {
+      await supabasePersistence.saveFrameworkSelections(
+        userId,
+        persistenceInstanceId,
+        selectedFrameworkIds,
+      );
+    }
+
+    const mergedAnswers: CriteriaOnboardingAnswers = {
+      ...answers,
+      selectedFrameworkIds,
+    };
+
+    if (hasAnswerContent(mergedAnswers) || selectedFrameworkIds.length > 0) {
+      await supabasePersistence.saveCriteriaAnswers(
+        userId,
+        persistenceInstanceId,
+        mergedAnswers,
+        QUESTION_MODE,
+        selectedFrameworkIds[0] ?? null,
+      );
+    }
+
+    if (stage === "criteria" && !isEmptyCriteria(formData)) {
+      const mergedForPrompt: CriteriaOnboardingAnswers = {
+        ...mergedAnswers,
+        selectedFrameworkIds,
+      };
+      let promptToPersist = generatedPrompt?.trim() || "";
+      if (!promptToPersist) {
+        promptToPersist = buildFallbackPrompt(formData, mergedForPrompt);
+      }
+      await promptService.saveCriteria(userId, formData, promptToPersist, {
+        frameworkId: selectedFrameworkIds[0] ?? null,
+      });
+    }
+  };
+
+  const handleCloseWithSave = () => {
+    void (async () => {
+      if (saveProgressOnClose) {
+        try {
+          await persistPartialProgress();
+        } catch (error) {
+          console.warn("[DashboardCriteriaEditFlow] save on close:", error);
+        }
+      }
+      onClose();
+    })();
+  };
 
   const stageSubtitle = useMemo(() => {
     if (stage === "universal") {
@@ -757,28 +853,10 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   };
 
   const primaryButtonLabel = useMemo(() => {
-    if (stage === "frameworks") {
-      return universalSteps.length > 0
-        ? "Próximo: perguntas universais"
-        : exclusiveSteps.length > 0
-          ? "Próximo: perguntas específicas"
-          : "Concluir";
-    }
-    if (stage === "universal") {
-      return isQuestionLast ? "Próximo: perguntas específicas" : "Próximo";
-    }
-    if (stage === "exclusive") {
-      if (isQuestionLast) {
-        return skipCriteriaStage
-          ? isSaving
-            ? "Salvando..."
-            : "Concluir"
-          : "Ir para critérios finais";
-      }
-      return "Próximo";
-    }
-    return isSaving ? "Salvando..." : "Salvar critérios";
-  }, [stage, isQuestionLast, skipCriteriaStage, isSaving]);
+    if (isSaving) return "Salvando...";
+    if (isLastStepOfFlow) return "Concluir";
+    return "Próximo";
+  }, [isLastStepOfFlow, isSaving, stage]);
 
   const backButtonLabel = "Anterior";
   const showBackButton = stage !== "frameworks";
@@ -789,7 +867,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     <div
       className="fixed inset-0 z-[160] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
       style={{ pointerEvents: "auto" }}
-      onClick={allowSkip && onSkip ? onSkip : undefined}
     >
       <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-6 pb-12 sm:items-center sm:py-10">
         <div
@@ -821,9 +898,9 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
               </div>
               <button
                 type="button"
-                onClick={onSkip ?? onClose}
+                onClick={handleCloseWithSave}
                 className="p-2 text-slate-400 hover:text-slate-600 transition-colors"
-                aria-label="Fechar"
+                aria-label="Fechar e salvar progresso"
               >
                 <svg
                   className="w-6 h-6"
@@ -1028,26 +1105,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
             ) : null}
 
             <div className="flex-1" />
-
-            {allowSkip && onSkip && stage === "frameworks" && (
-              <button
-                type="button"
-                onClick={onSkip}
-                className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
-              >
-                Entrar no app
-              </button>
-            )}
-
-            {allowSkip && onSkip && stage !== "frameworks" && (
-              <button
-                type="button"
-                onClick={onSkip}
-                className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
-              >
-                {overallProgress ? "Entrar no app" : "Pular"}
-              </button>
-            )}
 
             {stage === "criteria" && (
               <button

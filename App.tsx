@@ -870,29 +870,22 @@ const App: React.FC = () => {
       );
       await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
 
-      const [savedInstances, kommoRow, hasQuestionnaire, hasPlaybook] =
-        await Promise.all([
-          supabasePersistence.getInstances(dataUserId),
-          supabasePersistence.getKommoWebhook(dataUserId),
-          supabasePersistence.hasCompletedQuestionnaire(dataUserId),
-          supabasePersistence.hasPlaybookCriteria(dataUserId),
-        ]);
+      const [savedInstances, kommoRow] = await Promise.all([
+        supabasePersistence.getInstances(dataUserId),
+        supabasePersistence.getKommoWebhook(dataUserId),
+      ]);
       if (cancelled) return;
 
       const hasKommo = isKommoWebhookRowActive(kommoRow);
-      const hasConnectedInDb = (savedInstances ?? []).some(
-        (row) =>
-          String((row as { status?: string }).status || "").toLowerCase() ===
-          "connected",
+      const hasAnyProgress = await supabasePersistence.hasAnyOnboardingProgress(
+        dataUserId,
+        {
+          savedInstances: savedInstances ?? [],
+          kommoRow,
+          activeConnections: currentConnections,
+        },
       );
-      const hasActiveConnection = currentConnections.some(
-        (c) => c.status === "active" || c.status === "connecting",
-      );
-      const hasInstance =
-        hasActiveConnection ||
-        hasConnectedInDb ||
-        (savedInstances?.length ?? 0) > 0 ||
-        hasKommo;
+      if (cancelled) return;
 
       if (hasKommo) {
         setHasKommoWebhook(true);
@@ -900,23 +893,16 @@ const App: React.FC = () => {
 
       onboardingFlowLockRef.current = true;
 
-      if (!hasQuestionnaire) {
-        setOnboardingPhase("questions");
-        setShowCriteriaSetup(true);
-        setForceShowWelcome(false);
-      } else if (!hasInstance && !instanceOnboardingDismissed) {
-        setOnboardingPhase("instance");
-        setForceShowWelcome(true);
-        setShowCriteriaSetup(false);
-        setIsConnected(false);
-      } else if (!hasPlaybook && hasInstance) {
-        setOnboardingPhase("criteria");
-        setShowCriteriaSetup(true);
-        setForceShowWelcome(false);
-        setIsConnected(true);
-      } else {
+      if (hasAnyProgress) {
         finishOnboardingFlow();
+        setOnboardingReady(true);
+        return;
       }
+
+      setOnboardingPhase("questions");
+      setShowCriteriaSetup(true);
+      setForceShowWelcome(false);
+      setIsConnected(false);
 
       setOnboardingReady(true);
     })();
@@ -1997,13 +1983,6 @@ const App: React.FC = () => {
       }
 
       if (onboardingPhase === "instance" || onboardingPhase === "questions") {
-        const hasPlaybook = user?.id
-          ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
-          : true;
-        if (!hasPlaybook) {
-          advanceToCriteriaOnboarding(instanceId);
-          return;
-        }
         finishOnboardingFlow();
         return;
       }
@@ -2398,23 +2377,9 @@ const App: React.FC = () => {
     enterAppFromOnboarding();
   };
 
-  const handleCompleteInstanceOnboarding = async () => {
+  const handleCompleteInstanceOnboarding = () => {
     setInstanceOnboardingDismissed(true);
     setShowQRScanner(false);
-
-    if (onboardingDismissed) {
-      finishOnboardingFlow();
-      return;
-    }
-
-    const hasPlaybook = user?.id
-      ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
-      : true;
-    if (!hasPlaybook) {
-      advanceToCriteriaOnboarding(connections[0]?.id ?? null);
-      return;
-    }
-
     finishOnboardingFlow();
   };
 
@@ -3206,9 +3171,9 @@ const App: React.FC = () => {
         userId={dataUserId}
         instanceId={targetInstanceId}
         open
-        allowSkip={isQuestionsOnboarding || isCriteriaOnboarding}
         requireAllAnswers={isQuestionsOnboarding}
         skipCriteriaStage={isQuestionsOnboarding}
+        saveProgressOnClose
         overallProgress={
           isCriteriaOnboarding
             ? { step: 3, total: 3 }
@@ -3216,16 +3181,7 @@ const App: React.FC = () => {
               ? { step: 1, total: 3 }
               : undefined
         }
-        onSkip={
-          isQuestionsOnboarding || isCriteriaOnboarding
-            ? handleDismissQuestionsOnboarding
-            : handleSkipCriteriaSetup
-        }
-        onClose={
-          isQuestionsOnboarding || isCriteriaOnboarding
-            ? handleDismissQuestionsOnboarding
-            : handleBackToConnectionSelection
-        }
+        onClose={handleDismissQuestionsOnboarding}
         onSaved={({ criteria, generatedPrompt }) => {
           void handleInitialCriteriaSave(criteria, generatedPrompt);
         }}
@@ -3256,14 +3212,7 @@ const App: React.FC = () => {
             }
 
             if (onboardingPhase === "instance") {
-              const hasPlaybook = user?.id
-                ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
-                : true;
-              if (!hasPlaybook) {
-                advanceToCriteriaOnboarding("kommo");
-              } else {
-                finishOnboardingFlow();
-              }
+              finishOnboardingFlow();
               return;
             }
 

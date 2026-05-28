@@ -1406,6 +1406,40 @@ export const supabasePersistence = {
   },
 
   /**
+   * Qualquer configuração mínima (framework, pergunta, instância ou playbook).
+   * Se true, o onboarding forçado não deve aparecer no login.
+   */
+  async hasAnyOnboardingProgress(
+    userId: string,
+    hints?: {
+      savedInstances?: Array<{ instance_id?: string; status?: string }>;
+      kommoRow?: { status?: string; webhook_url?: string } | null;
+      activeConnections?: Array<{ status?: string }>;
+    },
+  ): Promise<boolean> {
+    const [hasQuestionnaire, hasPlaybook] = await Promise.all([
+      this.hasCompletedQuestionnaire(userId),
+      this.hasPlaybookCriteria(userId),
+    ]);
+    if (hasQuestionnaire || hasPlaybook) return true;
+
+    const instances =
+      hints?.savedInstances ?? (await this.getInstances(userId));
+    if ((instances?.length ?? 0) > 0) return true;
+
+    if (hints?.activeConnections?.some(
+      (c) => c.status === 'active' || c.status === 'connecting' || c.status === 'connected',
+    )) {
+      return true;
+    }
+
+    const kommo = hints?.kommoRow ?? (await this.getKommoWebhook(userId));
+    if (isKommoWebhookRowActive(kommo)) return true;
+
+    return false;
+  },
+
+  /**
    * Utilizador já respondeu questionário (frameworks / universais / exclusivas).
    */
   async hasCompletedQuestionnaire(userId: string): Promise<boolean> {
