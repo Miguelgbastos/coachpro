@@ -51,6 +51,7 @@ import {
   revokeKommoOAuthInstallation,
 } from "./kommo-oauth-service.js";
 import { syncAllAccountOwnersFromUserPlans } from "./account-owner-sync.js";
+import { getAccountContext } from "./account-context-service.js";
 
 /** Visível na aba Network (resposta) — sem dados sensíveis. */
 const setKommoSyncTraceHeaders = (
@@ -1695,9 +1696,49 @@ io.on("connection", (socket) => {
 
 // Rotas REST API
 
-// Criar nova instância
-app.post("/api/instances", async (req, res) => {
+const getWorkspaceInstanceIdSet = async (
+  workspaceUserId: string,
+): Promise<Set<string>> => {
+  if (!supabaseAdmin) return new Set();
+  const { data, error } = await supabaseAdmin
+    .from("instances")
+    .select("instance_id")
+    .eq("user_id", workspaceUserId);
+  if (error) throw error;
+  return new Set(
+    (data || []).map((row) =>
+      String((row as { instance_id?: string }).instance_id ?? "").trim(),
+    ),
+  );
+};
+
+const resolveWorkspaceUserIdFromRequest = async (
+  req: AuthenticatedRequest,
+): Promise<string | null> => {
+  const authUserId = String(req.userId || "").trim();
+  if (!authUserId) return null;
+  const context = await getAccountContext(authUserId, req.userEmail);
+  return context.workspaceUserId;
+};
+
+const instanceBelongsToWorkspace = async (
+  workspaceUserId: string,
+  instanceId: string,
+): Promise<boolean> => {
+  const allowed = await getWorkspaceInstanceIdSet(workspaceUserId);
+  return allowed.has(instanceId);
+};
+
+// Criar nova instância (apenas utilizador autenticado)
+app.post("/api/instances", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
+    const authUserId = String(req.userId || "").trim();
+    if (!authUserId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const context = await getAccountContext(authUserId, req.userEmail);
+    const workspaceUserId = context.workspaceUserId;
+
     const { name } = req.body;
     const instanceId = `instance-${Date.now()}-${Math.random().toString(36).substring(7)}`;
 
@@ -1705,45 +1746,109 @@ app.post("/api/instances", async (req, res) => {
       instanceId,
       name || `Instância ${instanceId.slice(-6)}`,
     );
+
+    if (supabaseAdmin) {
+      const now = new Date().toISOString();
+      await (supabaseAdmin.from("instances") as any).upsert(
+        {
+          user_id: workspaceUserId,
+          instance_id: instanceId,
+          name: instance.name,
+          status: "connecting",
+          phone_number: null,
+          connected_at: null,
+          updated_at: now,
+        },
+        { onConflict: "user_id,instance_id" },
+      );
+    }
+
     res.json(instance);
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Listar todas as instâncias
-app.get("/api/instances", (req, res) => {
-  const instances = whatsappManager.getAllInstances();
-  res.json(instances);
+// Listar instâncias WhatsApp do workspace autenticado (não expõe sessões de outros utilizadores)
+app.get("/api/instances", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const authUserId = String(req.userId || "").trim();
+    if (!authUserId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const context = await getAccountContext(authUserId, req.userEmail);
+    const workspaceUserId = context.workspaceUserId;
+
+    const allowedIds = await getWorkspaceInstanceIdSet(workspaceUserId);
+
+    const instances = whatsappManager
+      .getAllInstances()
+      .filter((inst) => allowedIds.has(inst.id));
+    res.json(instances);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
-// Obter instância específica
-app.get("/api/instances/:id", (req, res) => {
-  const instance = whatsappManager.getInstance(req.params.id);
-  if (!instance) {
-    return res.status(404).json({ error: "Instância não encontrada" });
+// Obter instância específica (apenas do workspace autenticado)
+app.get("/api/instances/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const workspaceUserId = await resolveWorkspaceUserIdFromRequest(req);
+    if (!workspaceUserId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const instanceId = String(req.params.id || "").trim();
+    if (!(await instanceBelongsToWorkspace(workspaceUserId, instanceId))) {
+      return res.status(404).json({ error: "Instância não encontrada" });
+    }
+    const instance = whatsappManager.getInstance(instanceId);
+    if (!instance) {
+      return res.status(404).json({ error: "Instância não encontrada" });
+    }
+    res.json(instance);
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
   }
-  res.json(instance);
 });
 
 // Endpoint para buscar QR Code rapidamente (polling)
-app.get("/api/instances/:id/qr", (req, res) => {
-  const instance = whatsappManager.getInstance(req.params.id);
-  if (!instance) {
-    return res.status(404).json({ error: "Instância não encontrada" });
-  }
+app.get("/api/instances/:id/qr", requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const workspaceUserId = await resolveWorkspaceUserIdFromRequest(req);
+    if (!workspaceUserId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const instanceId = String(req.params.id || "").trim();
+    if (!(await instanceBelongsToWorkspace(workspaceUserId, instanceId))) {
+      return res.status(404).json({ error: "Instância não encontrada" });
+    }
+    const instance = whatsappManager.getInstance(instanceId);
+    if (!instance) {
+      return res.status(404).json({ error: "Instância não encontrada" });
+    }
 
-  res.json({
-    qrCode: instance.qrCode,
-    status: instance.status,
-    hasQR: !!instance.qrCode,
-  });
+    res.json({
+      qrCode: instance.qrCode,
+      status: instance.status,
+      hasQR: !!instance.qrCode,
+    });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
 });
 
-// Deletar instância
-app.delete("/api/instances/:id", async (req, res) => {
+// Deletar instância (apenas do workspace autenticado)
+app.delete("/api/instances/:id", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
-    const deleted = await whatsappManager.deleteInstance(req.params.id);
+    const workspaceUserId = await resolveWorkspaceUserIdFromRequest(req);
+    if (!workspaceUserId) {
+      return res.status(401).json({ error: "Não autenticado." });
+    }
+    const instanceId = String(req.params.id || "").trim();
+    if (!(await instanceBelongsToWorkspace(workspaceUserId, instanceId))) {
+      return res.status(404).json({ error: "Instância não encontrada" });
+    }
+    const deleted = await whatsappManager.deleteInstance(instanceId);
     if (!deleted) {
       return res.status(404).json({ error: "Instância não encontrada" });
     }

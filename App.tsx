@@ -54,8 +54,30 @@ type AuthPage = "login" | "register" | "reset";
 type OnboardingPhase = "idle" | "instance" | "questions" | "criteria";
 
 // Constantes para localStorage
-const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
+const STORAGE_KEY_SESSIONS_LEGACY = "whatsapp_coach_sessions";
 const STORAGE_KEY_CRITERIA = "whatsapp_coach_criteria";
+
+const sessionsStorageKey = (userId: string): string =>
+  `whatsapp_coach_sessions_${userId}`;
+
+const getSessionInstanceIdFromSession = (session: ChatSession): string => {
+  const dash = session.id.lastIndexOf("-");
+  return dash > 0 ? session.id.substring(0, dash) : session.id;
+};
+
+const buildAllowedInstanceIds = (
+  connectionList: Array<{ id: string }>,
+  hasKommo: boolean,
+): Set<string> => {
+  const ids = new Set(connectionList.map((c) => c.id));
+  if (hasKommo) ids.add("kommo");
+  return ids;
+};
+
+const isSessionInAllowedInstances = (
+  session: ChatSession,
+  allowedInstanceIds: Set<string>,
+): boolean => allowedInstanceIds.has(getSessionInstanceIdFromSession(session));
 /** Marca último sync manual (ativar Kommo) para não duplicar lógica de UI. */
 const KOMMO_SYNC_STORAGE_KEY = "coachpro_kommo_last_full_sync_ms";
 
@@ -131,9 +153,12 @@ const normalizeJid = (jid: string | undefined): string => {
 };
 
 // Funções utilitárias para persistência
-const loadSessionsFromStorage = (): ChatSession[] => {
+const loadSessionsFromStorage = (userId: string): ChatSession[] => {
+  if (!userId) return [];
   try {
-    const stored = localStorage.getItem(STORAGE_KEY_SESSIONS);
+    const stored =
+      localStorage.getItem(sessionsStorageKey(userId)) ??
+      localStorage.getItem(STORAGE_KEY_SESSIONS_LEGACY);
     console.log(
       "📦 Carregando sessões do localStorage:",
       stored ? "encontrado" : "vazio",
@@ -204,7 +229,7 @@ const loadSessionsFromStorage = (): ChatSession[] => {
         // Se grupos ou status foram removidos, salvar de volta imediatamente
         if (filtered.length !== parsed.length) {
           localStorage.setItem(
-            STORAGE_KEY_SESSIONS,
+            sessionsStorageKey(userId),
             JSON.stringify(normalizedForKommo),
           );
           const removedCount = parsed.length - filtered.length;
@@ -256,7 +281,8 @@ const trimSessionsForLocalStorage = (
   });
 };
 
-const saveSessionsToStorage = (sessions: ChatSession[]) => {
+const saveSessionsToStorage = (sessions: ChatSession[], userId: string) => {
+  if (!userId) return;
   try {
     // Filtrar sessões inválidas antes de salvar
     const validSessions = sessions
@@ -293,7 +319,7 @@ const saveSessionsToStorage = (sessions: ChatSession[]) => {
       );
 
     const sessionsToStore = trimSessionsForLocalStorage(validSessions);
-    localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify(sessionsToStore));
+    localStorage.setItem(sessionsStorageKey(userId), JSON.stringify(sessionsToStore));
     console.log(
       `💾 ${sessionsToStore.length} sessões válidas salvas no localStorage (${sessions.length - sessionsToStore.length} filtradas)`,
     );
@@ -329,7 +355,7 @@ const saveSessionsToStorage = (sessions: ChatSession[]) => {
         }),
       );
       localStorage.setItem(
-        STORAGE_KEY_SESSIONS,
+        sessionsStorageKey(userId),
         JSON.stringify(minimalSessions),
       );
     } catch {
@@ -471,10 +497,12 @@ const trimSessionMessages = (
 const mergeDbSessionsIntoState = (
   prev: ChatSession[],
   dbSessions: ChatSession[],
+  allowedInstanceIds: Set<string>,
 ): ChatSession[] => {
   const map = new Map<string, ChatSession>();
 
   const upsert = (s: ChatSession) => {
+    if (!isSessionInAllowedInstances(s, allowedInstanceIds)) return;
     const key = canonicalKommoSessionId(s);
     const normalized = { ...s, id: key };
     const existing = map.get(key);
@@ -547,7 +575,10 @@ const mergeDbSessionsIntoState = (
     });
   };
 
-  for (const s of prev) upsert(s);
+  const filteredPrev = prev.filter((s) =>
+    isSessionInAllowedInstances(s, allowedInstanceIds),
+  );
+  for (const s of filteredPrev) upsert(s);
   for (const s of dbSessions) upsert(s);
 
   return Array.from(map.values()).sort(
@@ -655,6 +686,18 @@ const App: React.FC = () => {
     setInstanceOnboardingDismissed(false);
     setOnboardingDismissed(false);
     onboardingFlowLockRef.current = false;
+    setSessions([]);
+    setActiveSessionId(null);
+    setConnections([]);
+    setHasLoadedFromStorage(false);
+    hydratedSessionMessagesRef.current.clear();
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem(STORAGE_KEY_SESSIONS_LEGACY);
+      } catch {
+        /* ignore */
+      }
+    }
   }, [user?.id]);
 
   const enterAppFromOnboarding = () => {
@@ -938,10 +981,10 @@ const App: React.FC = () => {
 
   // Ao logar: usar cache (localStorage), critérios do Supabase e conversas persistidas (widget Kommo / uso geral)
   useEffect(() => {
-    if (user && !hasLoadedFromStorage) {
+    if (user && dataUserId && !hasLoadedFromStorage) {
       const loadInitial = async () => {
         // 1) Cache: carregar sessões do localStorage para exibir imediatamente (evita tela vazia no reload)
-        const cached = loadSessionsFromStorage();
+        const cached = loadSessionsFromStorage(dataUserId);
         if (cached.length > 0) {
           setSessions(cached);
           console.log(`📦 ${cached.length} sessões do cache (localStorage)`);
@@ -978,7 +1021,7 @@ const App: React.FC = () => {
 
       loadInitial();
     }
-  }, [user, hasLoadedFromStorage]);
+  }, [user, dataUserId, hasLoadedFromStorage]);
 
   // Supabase `conversations` + `conversation_analyses` (ex.: análise pelo widget Kommo com JWT)
   useEffect(() => {
@@ -987,7 +1030,10 @@ const App: React.FC = () => {
 
     const pullPersistedConversations = async () => {
       try {
-        await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
+        await supabasePersistence.pruneConversationsWithoutRegisteredInstance(
+          dataUserId,
+          { keepKommo: hasKommoWebhook },
+        );
         const dbSessions = await supabasePersistence.getConversations(dataUserId, {
           includeAggregates: true,
           limit: 1000,
@@ -1008,7 +1054,13 @@ const App: React.FC = () => {
 
         const applyDbSessions = (dbSessions: ChatSession[]) => {
           if (cancelled || dbSessions.length === 0) return;
-          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+          const allowedIds = buildAllowedInstanceIds(
+            connectionsSnapshotRef.current,
+            hasKommoWebhook,
+          );
+          setSessions((prev) =>
+            mergeDbSessionsIntoState(prev, dbSessions, allowedIds),
+          );
           setPersistedKommoSessionIds(() => {
             const next = new Set<string>();
             for (const s of dbSessions) {
@@ -1099,7 +1151,11 @@ const App: React.FC = () => {
         limit: 1000,
       });
       if (cancelled || fresh.length === 0) return;
-      setSessions((prev) => mergeDbSessionsIntoState(prev, fresh));
+      const allowedIds = buildAllowedInstanceIds(
+        connectionsSnapshotRef.current,
+        hasKommoWebhook,
+      );
+      setSessions((prev) => mergeDbSessionsIntoState(prev, fresh, allowedIds));
       setInstanceIdsWithSessions((prev) => new Set(prev).add("kommo"));
     })();
 
@@ -1126,11 +1182,11 @@ const App: React.FC = () => {
     if (!hasLoadedFromStorage || !user) return;
 
     const timeoutId = setTimeout(() => {
-      saveSessionsToStorage(sessions);
+      saveSessionsToStorage(sessions, dataUserId);
     }, 2000);
 
     return () => clearTimeout(timeoutId);
-  }, [sessions, hasLoadedFromStorage, user]);
+  }, [sessions, hasLoadedFromStorage, user, dataUserId]);
 
   // Conectar WebSocket e carregar instâncias ao fazer login
   useEffect(() => {
@@ -1805,8 +1861,13 @@ const App: React.FC = () => {
         }
       }
 
-      const backendConnections: ConnectionInstance[] = instances.map(
-        (inst) => ({
+      const allowedBackendIds = new Set([
+        ...savedById.keys(),
+        ...connectionsSnapshotRef.current.map((c) => c.id),
+      ]);
+      const backendConnections: ConnectionInstance[] = instances
+        .filter((inst) => allowedBackendIds.has(inst.id))
+        .map((inst) => ({
           // Quando o utilizador desativa um canal, o estado salvo em `instances.status`
           // deve prevalecer para evitar reativação visual indevida via backend.
           id: inst.id,
@@ -1822,9 +1883,9 @@ const App: React.FC = () => {
           connectedAt: inst.connectedAt
             ? new Date(inst.connectedAt).toLocaleString("pt-BR")
             : undefined,
-          phoneNumber: inst.phoneNumber || savedById.get(inst.id)?.phone_number || undefined,
-        }),
-      );
+          phoneNumber:
+            inst.phoneNumber || savedById.get(inst.id)?.phone_number || undefined,
+        }));
       const backendIds = new Set(backendConnections.map((c) => c.id));
       let merged: ConnectionInstance[] = [...backendConnections];
 
@@ -1938,8 +1999,10 @@ const App: React.FC = () => {
     setConnections([]);
     setIsConnected(false);
     setHasLoadedFromStorage(false);
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && dataUserId) {
       try {
+        localStorage.removeItem(sessionsStorageKey(dataUserId));
+        localStorage.removeItem(STORAGE_KEY_SESSIONS_LEGACY);
         localStorage.removeItem(KOMMO_SYNC_STORAGE_KEY);
       } catch {
         /* ignore */
@@ -2306,7 +2369,13 @@ const App: React.FC = () => {
           limit: 1000,
         });
         if (dbSessions.length > 0) {
-          setSessions((prev) => mergeDbSessionsIntoState(prev, dbSessions));
+          const allowedIds = buildAllowedInstanceIds(
+            connectionsSnapshotRef.current,
+            true,
+          );
+          setSessions((prev) =>
+            mergeDbSessionsIntoState(prev, dbSessions, allowedIds),
+          );
           setInstanceIdsWithSessions((prev) => new Set(prev).add("kommo"));
         }
       }
@@ -2914,15 +2983,17 @@ const App: React.FC = () => {
 
   // Exibir conversas persistidas (Supabase/cache); não ocultar por backend temporariamente offline
   const displayedSessions = React.useMemo(() => {
+    const allowedIds = buildAllowedInstanceIds(connections, hasKommoWebhook);
     const uniqueById = new Map<string, ChatSession>();
     for (const session of sessions) {
       if (!isValidLeadSessionForDisplay(session)) continue;
+      if (!isSessionInAllowedInstances(session, allowedIds)) continue;
       uniqueById.set(session.id, session);
     }
     return [...uniqueById.values()]
       .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0))
       .slice(0, MAX_DISPLAYED_CONVERSATIONS);
-  }, [sessions]);
+  }, [sessions, connections, hasKommoWebhook]);
 
   const activeDisplayedSession =
     activeSessionId
@@ -3343,6 +3414,7 @@ const App: React.FC = () => {
       ) : (
         <ChatWindow
           session={activeSession}
+          connections={connections}
           userId={dataUserId}
           userEmail={user?.email}
           rightPanel={

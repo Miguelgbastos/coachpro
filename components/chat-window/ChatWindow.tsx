@@ -44,6 +44,7 @@ import type { Message } from "@/types";
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   session,
+  connections = [],
   rightPanel,
   userId,
   userEmail,
@@ -739,7 +740,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const isKommoCrmSession = session
     ? resolveProviderForInteraction(session) === "kommo"
     : false;
-  const showConversationHistory = !isKommoCrmSession && showHistoryPanel;
+
+  const sessionInstanceId = session
+    ? session.id.includes("-")
+      ? session.id.substring(0, session.id.lastIndexOf("-"))
+      : session.id
+    : "";
+
+  const isWhatsAppConnectedForSession = Boolean(
+    session &&
+      !isKommoCrmSession &&
+      connections.some(
+        (c) => c.id === sessionInstanceId && c.status === "active",
+      ),
+  );
+
+  const showConversationHistory =
+    isWhatsAppConnectedForSession && showHistoryPanel;
 
   const handleCoachChatSend = async () => {
     if (!session) return;
@@ -1488,26 +1505,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
         </div>
         {showConversationHistory && (
         <section
-          aria-label={isKommoCrmSession ? "Notas do CRM Kommo" : "Histórico da conversa"}
-          className={`shrink-0 overflow-hidden flex flex-col border-t border-slate-800/80 bg-[#0a0d12] w-full min-w-0 ${
-            isKommoCrmSession
-              ? "min-h-[8rem] max-h-[min(42dvh,28rem)] sm:max-h-[min(38dvh,32rem)] lg:max-h-[min(36dvh,30rem)]"
-              : "max-h-[min(28dvh,16rem)]"
-          }`}
+          aria-label="Histórico da conversa"
+          className="shrink-0 overflow-hidden flex flex-col border-t border-slate-800/80 bg-[#0a0d12] w-full min-w-0 min-h-[8rem] max-h-[min(42dvh,28rem)] sm:max-h-[min(38dvh,32rem)] lg:max-h-[min(36dvh,30rem)]"
         >
-          {isKommoCrmSession && (
-            <div className="px-4 py-2 border-b border-slate-800/60 flex items-center justify-between shrink-0">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">
-                Notas do CRM (Kommo)
-              </p>
-              {messagesLoading && session.messages.length === 0 && (
-                <span className="text-[10px] text-slate-500 flex items-center gap-1.5">
-                  <span className="w-3 h-3 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin" />
-                  Carregando notas…
-                </span>
-              )}
-            </div>
-          )}
         <div
           ref={messagesContainerRef}
           className="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-4 space-y-3 flex flex-col min-h-0 min-w-0 w-full"
@@ -1568,16 +1568,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
                 </svg>
-                {isKommoCrmSession ? "Carregando notas do CRM…" : "Carregando mensagens…"}
+                Carregando mensagens…
               </span>
             </div>
-          ) : session.messages.length === 0 && isKommoCrmSession ? (
+          ) : session.messages.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center text-slate-500 px-6 py-8">
               <p className="text-sm font-medium text-slate-400">
-                Nenhuma nota do Kommo encontrada para este lead.
-              </p>
-              <p className="text-xs text-slate-500 mt-2 max-w-md">
-                As notas do CRM aparecem aqui quando existirem no Kommo. Use o botão Analisar no topo para gerar heatmap e diagnóstico clássico.
+                Nenhuma mensagem carregada para esta conversa.
               </p>
             </div>
           ) : (

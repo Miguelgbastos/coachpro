@@ -425,48 +425,66 @@ export const supabasePersistence = {
   },
 
   /**
-   * Garante linhas em `instances` para cada `instance_id` presente em `conversations`.
-   * Nunca apaga dados — só cria registos em falta (status disconnected até reconectar).
+   * Remove conversas órfãs cuja instância já não existe em `instances` (ex.: conta antiga ou exclusão).
+   * CASCADE apaga mensagens, heatmaps e análises ligados.
+   */
+  async pruneConversationsWithoutRegisteredInstance(
+    userId: string,
+    options?: { keepKommo?: boolean },
+  ): Promise<void> {
+    if (!supabase) return;
+
+    const { data: instRows, error: instErr } = await supabase
+      .from('instances')
+      .select('instance_id')
+      .eq('user_id', userId);
+    if (instErr) throw instErr;
+
+    const allowed = new Set(
+      (instRows || []).map((row) =>
+        String((row as { instance_id?: string }).instance_id ?? '').trim(),
+      ),
+    );
+    if (options?.keepKommo) {
+      allowed.add(KOMMO_CHANNEL_INSTANCE_ID);
+    }
+
+    const { data: convRows, error: convErr } = await supabase
+      .from('conversations')
+      .select('id, instance_id')
+      .eq('user_id', userId);
+    if (convErr) throw convErr;
+
+    const orphanIds = (convRows || [])
+      .filter((row) => {
+        const instId = String((row as { instance_id?: string }).instance_id ?? '').trim();
+        return instId.length > 0 && !allowed.has(instId);
+      })
+      .map((row) => String((row as { id: string }).id));
+
+    if (orphanIds.length === 0) return;
+
+    const chunkSize = 100;
+    for (let i = 0; i < orphanIds.length; i += chunkSize) {
+      const chunk = orphanIds.slice(i, i + chunkSize);
+      const { error: delErr } = await supabase
+        .from('conversations')
+        .delete()
+        .eq('user_id', userId)
+        .in('id', chunk);
+      if (delErr) throw delErr;
+    }
+  },
+
+  /**
+   * Lista `instance_id` registados para o utilizador (sem recriar instâncias a partir de conversas).
    */
   async reconcileInstancesFromConversations(userId: string): Promise<string[]> {
     if (!supabase) return [];
-    const { data, error } = await supabase
-      .from('conversations')
-      .select('instance_id')
-      .eq('user_id', userId);
-    if (error || !data?.length) return [];
-
-    const instanceIds = [
-      ...new Set(
-        (data as Array<{ instance_id?: string | null }>)
-          .map((row) => String(row.instance_id ?? '').trim())
-          .filter((id) => id.length > 0),
-      ),
-    ];
-    if (instanceIds.length === 0) return [];
-
     const existing = await this.getInstances(userId);
-    const existingIds = new Set(
-      (existing || []).map((row) => String((row as { instance_id?: string }).instance_id ?? '')),
-    );
-
-    await Promise.all(
-      instanceIds
-        .filter((id) => !existingIds.has(id))
-        .map((instanceId) =>
-          this.saveInstance(
-            userId,
-            instanceId,
-            instanceId === KOMMO_CHANNEL_INSTANCE_ID
-              ? KOMMO_CHANNEL_INSTANCE_NAME
-              : instanceId,
-            undefined,
-            'disconnected',
-          ),
-        ),
-    );
-
-    return instanceIds;
+    return (existing || []).map((row) =>
+      String((row as { instance_id?: string }).instance_id ?? '').trim(),
+    ).filter((id) => id.length > 0);
   },
 
   /**

@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import { AnalysisEntry, ChatSession, Message, CriteriaConfig, HeatmapAnalysis, SalesScript } from "@/types";
 import { UserPlan } from "@/src/services/plan-api";
+import type { ConnectionInstance } from "@/components/sidebar/types";
 
 export interface ChatWindowProps {
     /** Conteúdo do painel direito quando em Dashboard ou Ajustes (substitui Análise do Coach) */
     rightPanel?: ReactNode;
     session: ChatSession | null;
+    /** Conexões WhatsApp/Kommo do workspace — usado para isolar UI por instância. */
+    connections?: ConnectionInstance[];
     userId?: string;
     userEmail?: string;
     onUpdateSessionPrompt: (sessionId: string, prompt: string) => void;

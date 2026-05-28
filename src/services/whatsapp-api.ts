@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client';
+import { supabase } from '../lib/supabase';
 
 const BACKEND_PORT = 3000;
 
@@ -11,6 +12,19 @@ function getApiBaseUrl(): string {
 }
 
 const API_BASE_URL = getApiBaseUrl();
+
+const getAuthHeaders = async (): Promise<HeadersInit> => {
+  if (!supabase) return { 'Content-Type': 'application/json' };
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const token = session?.access_token;
+  if (!token) return { 'Content-Type': 'application/json' };
+  return {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+};
 
 /** Evita inicialização infinita se o backend não responder em produção. */
 const FETCH_TIMEOUT_MS = 20_000;
@@ -163,9 +177,10 @@ export class WhatsAppAPI {
   }
 
   async createInstance(name: string): Promise<WhatsAppInstance> {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/api/instances`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ name }),
     });
 
@@ -177,7 +192,10 @@ export class WhatsAppAPI {
   }
 
   async getInstances(): Promise<WhatsAppInstance[]> {
-    const response = await fetchWithTimeout(`${API_BASE_URL}/api/instances`);
+    const headers = await getAuthHeaders();
+    const response = await fetchWithTimeout(`${API_BASE_URL}/api/instances`, {
+      headers,
+    });
     if (!response.ok) {
       throw new Error('Erro ao buscar instâncias');
     }
@@ -193,7 +211,8 @@ export class WhatsAppAPI {
   }
 
   async getQRCode(id: string): Promise<{ qrCode?: string; status: string; hasQR: boolean }> {
-    const response = await fetch(`${API_BASE_URL}/api/instances/${id}/qr`);
+    const headers = await getAuthHeaders();
+    const response = await fetch(`${API_BASE_URL}/api/instances/${id}/qr`, { headers });
     if (!response.ok) {
       throw new Error('Erro ao buscar QR Code');
     }
@@ -201,8 +220,10 @@ export class WhatsAppAPI {
   }
 
   async deleteInstance(id: string): Promise<void> {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/api/instances/${id}`, {
       method: 'DELETE',
+      headers,
     });
 
     if (!response.ok) {
