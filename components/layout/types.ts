@@ -18,10 +18,7 @@ export interface MainLayoutProps {
     onViewChange: (view: 'chats' | 'dashboard' | 'settings' | 'kanban') => void;
     instanceCriteria: Map<string, CriteriaConfig>;
     onUpdateInstanceCriteria: (instanceId: string, criteria: CriteriaConfig) => void;
-    settingsSubView?: 'main' | 'credits';
     historyLoading?: boolean;
-    onOpenCredits?: () => void;
-    onBackFromCredits?: () => void;
     /** Chamado quando a foto de perfil do contato falha ao carregar (ex.: URL expirada); refaz a busca. */
     onProfilePictureError?: (sessionId: string) => void;
     /** Contagem total de sessões (opcional). */

@@ -17,9 +17,6 @@ export interface SidebarProps {
     onViewChange: (view: 'chats' | 'dashboard' | 'settings' | 'kanban') => void;
     instanceCriteria: Map<string, CriteriaConfig>;
     onUpdateInstanceCriteria: (instanceId: string, criteria: CriteriaConfig, generatedPrompt?: string) => void;
-    settingsSubView?: 'main' | 'credits';
-    onOpenCredits?: () => void;
-    onBackFromCredits?: () => void;
     /** Chamado quando a foto de perfil falha ao carregar (refetch). */
     onProfilePictureError?: (sessionId: string) => void;
     historyLoading?: boolean;

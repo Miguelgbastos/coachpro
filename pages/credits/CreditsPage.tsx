@@ -44,18 +44,16 @@ const clampAnalysesForCheckout = (n: number) => {
   );
 };
 
-interface CreditsPageProps {
+interface PlanCreditsContentProps {
   plan: UserPlan | null;
   onRefresh: () => void;
   planLoading?: boolean;
-  onBack?: () => void;
 }
 
-export const CreditsPage: React.FC<CreditsPageProps> = ({
+export const PlanCreditsContent: React.FC<PlanCreditsContentProps> = ({
   plan,
   onRefresh,
   planLoading = false,
-  onBack,
 }) => {
   const [loading, setLoading] = useState(false);
   const [usageOpen, setUsageOpen] = useState(true);
@@ -114,24 +112,7 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
   const sliderValue = Math.min(analysesPerMonth, CHECKOUT_ANALYSES_SLIDER_MAX);
 
   return (
-    <div className="h-full flex flex-col p-6 overflow-auto bg-[#0f1419] text-slate-200">
-      <div className="max-w-2xl mx-auto w-full">
-        {onBack ? (
-          <button
-            type="button"
-            onClick={onBack}
-            className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-lg px-1 py-1"
-            aria-label="Voltar para configurações"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
-            </svg>
-            Voltar para configurações
-          </button>
-        ) : null}
-
-        <h1 className="text-2xl font-bold text-slate-100 mb-6">Meu Plano e Créditos</h1>
-
+    <>
         <div className="space-y-3 mb-8">
           <details
             open={usageOpen}
@@ -286,7 +267,35 @@ export const CreditsPage: React.FC<CreditsPageProps> = ({
             </div>
           </div>
         </details>
-      </div>
-    </div>
+    </>
   );
 };
+
+interface CreditsPageProps extends PlanCreditsContentProps {
+  onBack?: () => void;
+}
+
+export const CreditsPage: React.FC<CreditsPageProps> = ({
+  onBack,
+  ...contentProps
+}) => (
+  <div className="h-full flex flex-col overflow-auto bg-[#0f1419] text-slate-200">
+    <div className="max-w-2xl mx-auto w-full p-6">
+      {onBack ? (
+        <button
+          type="button"
+          onClick={onBack}
+          className="mb-4 inline-flex items-center gap-2 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded-lg px-1 py-1"
+          aria-label="Voltar para configurações"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7" />
+          </svg>
+          Voltar para configurações
+        </button>
+      ) : null}
+      <h1 className="text-2xl font-bold text-slate-100 mb-6">Meu Plano e Créditos</h1>
+      <PlanCreditsContent {...contentProps} />
+    </div>
+  </div>
+);

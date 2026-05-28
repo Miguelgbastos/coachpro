@@ -21,9 +21,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onViewChange,
   instanceCriteria,
   onUpdateInstanceCriteria,
-  settingsSubView = "main",
-  onOpenCredits,
-  onBackFromCredits,
   onProfilePictureError,
   historyLoading = false,
 }) => {

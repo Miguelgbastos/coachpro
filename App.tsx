@@ -25,7 +25,6 @@ import { useAccountMembership } from "./src/hooks/useAccountMembership";
 import { usePlan } from "./src/hooks/usePlan";
 import { supabasePersistence } from "./src/services/supabase-persistence";
 import { promptService } from "./src/services/prompt-service";
-import { CreditsPage } from "./pages/credits/CreditsPage";
 import { EmbedDashboardPage } from "./pages/embed-dashboard/EmbedDashboardPage";
 import { KommoWidgetBridgePage } from "./pages/kommo-widget-bridge/KommoWidgetBridgePage";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
@@ -644,7 +643,6 @@ const App: React.FC = () => {
   const [currentView, setCurrentView] = useState<
     "chats" | "dashboard" | "settings" | "kanban"
   >("chats");
-  const [settingsSubView, setSettingsSubView] = useState<"main" | "credits">("main");
   const [instanceCriteria, setInstanceCriteria] = useState<
     Map<string, CriteriaConfig>
   >(new Map());
@@ -3292,17 +3290,8 @@ const App: React.FC = () => {
       onDisconnectInstance={handleDisconnectInstance}
       currentView={currentView}
       onViewChange={(view) => {
-        if (view === "settings") setSettingsSubView("main");
         setCurrentView(view);
       }}
-      instanceCriteria={instanceCriteria}
-      onUpdateInstanceCriteria={updateInstanceCriteria}
-      settingsSubView={settingsSubView}
-      onOpenCredits={() => {
-        setCurrentView("settings");
-        setSettingsSubView("credits");
-      }}
-      onBackFromCredits={() => setSettingsSubView("main")}
       onProfilePictureError={handleProfilePictureError}
       historyLoading={isHistoryLoading}
       totalSessionCount={totalSessionCount}
@@ -3327,47 +3316,34 @@ const App: React.FC = () => {
           onLogout={handleLogout}
         />
       ) : currentView === "settings" ? (
-        settingsSubView === "credits" ? (
-          <CreditsPage
-            plan={plan}
-            onRefresh={refreshPlan}
-            planLoading={planLoading}
-            onBack={() => setSettingsSubView("main")}
-          />
-        ) : (
-          <SettingsPanel
-            userId={dataUserId}
-            connections={connections}
-            onAddWhatsAppConnection={handleAddConnection}
-            onPrepareKommoWebhook={handlePrepareKommoWebhook}
-            onActivateKommoChannel={handleActivateKommoChannel}
-            kommoSettingsRefreshNonce={kommoSettingsRefreshNonce}
-            onDisconnectInstance={handleDisconnectInstance}
-            onReconnect={handleReconnectInstance}
-            onDeactivateInstance={handleDeactivateInstance}
-            onDeactivateKommo={handleDeactivateKommo}
-            instanceCriteria={instanceCriteria}
-            onUpdateInstanceCriteria={updateInstanceCriteria}
-            onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
-            plan={plan}
-            planLoading={planLoading}
-            onRefreshPlan={refreshPlan}
-            onOpenCredits={() => {
-              setCurrentView("settings");
-              setSettingsSubView("credits");
-            }}
-            onLogout={handleLogout}
-            onKommoWebhookRemoved={() => {
-              setHasKommoWebhook(false);
-              setKommoSettingsRefreshNonce((n) => n + 1);
-              const hasActiveWhatsapp = connections.some((c) => c.status === "active");
-              if (!hasActiveWhatsapp) {
-                setIsConnected(false);
-              }
-            }}
-            canAccess={canAccount}
-          />
-        )
+        <SettingsPanel
+          userId={dataUserId}
+          connections={connections}
+          onAddWhatsAppConnection={handleAddConnection}
+          onPrepareKommoWebhook={handlePrepareKommoWebhook}
+          onActivateKommoChannel={handleActivateKommoChannel}
+          kommoSettingsRefreshNonce={kommoSettingsRefreshNonce}
+          onDisconnectInstance={handleDisconnectInstance}
+          onReconnect={handleReconnectInstance}
+          onDeactivateInstance={handleDeactivateInstance}
+          onDeactivateKommo={handleDeactivateKommo}
+          instanceCriteria={instanceCriteria}
+          onUpdateInstanceCriteria={updateInstanceCriteria}
+          onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
+          plan={plan}
+          planLoading={planLoading}
+          onRefreshPlan={refreshPlan}
+          onLogout={handleLogout}
+          onKommoWebhookRemoved={() => {
+            setHasKommoWebhook(false);
+            setKommoSettingsRefreshNonce((n) => n + 1);
+            const hasActiveWhatsapp = connections.some((c) => c.status === "active");
+            if (!hasActiveWhatsapp) {
+              setIsConnected(false);
+            }
+          }}
+          canAccess={canAccount}
+        />
       ) : (
         <ChatWindow
           session={activeSession}
@@ -3375,14 +3351,7 @@ const App: React.FC = () => {
           userId={dataUserId}
           userEmail={user?.email}
           rightPanel={
-            currentView === "settings" && settingsSubView === "credits" ? (
-              <CreditsPage
-                plan={plan}
-                onRefresh={refreshPlan}
-                planLoading={planLoading}
-                onBack={() => setSettingsSubView("main")}
-              />
-            ) :             currentView === "settings" ? (
+            currentView === "settings" ? (
               <SettingsPanel
                 userId={dataUserId}
                 connections={connections}
@@ -3397,10 +3366,9 @@ const App: React.FC = () => {
                 instanceCriteria={instanceCriteria}
                 onUpdateInstanceCriteria={updateInstanceCriteria}
                 onCriteriaAnswersSaved={refreshCriteriaFromSupabase}
-                onOpenCredits={() => {
-                  setCurrentView("settings");
-                  setSettingsSubView("credits");
-                }}
+                plan={plan}
+                planLoading={planLoading}
+                onRefreshPlan={refreshPlan}
                 onLogout={handleLogout}
                 onKommoWebhookRemoved={() => {
                   setHasKommoWebhook(false);

@@ -17,6 +17,7 @@ import { fetchFrameworksByIds } from "@/src/services/framework-service";
 import { ConfirmRemoveInstanceModal } from "../dashboard/ConfirmRemoveInstanceModal";
 import { WORKSPACE_CRITERIA_FLOW_ID } from "@/constants/workspace-criteria";
 import type { AccountPermissionKey } from "@/src/types/account-members";
+import { PlanCreditsContent } from "@/pages/credits/CreditsPage";
 
 const getStatusColor = (status: ConnectionInstance["status"]) => {
   switch (status) {
@@ -63,7 +64,6 @@ export interface SettingsPanelProps {
     criteria: CriteriaConfig,
     generatedPrompt?: string,
   ) => void;
-  onOpenCredits?: () => void;
   /** Dados do plano para exibir em destaque no topo */
   plan?: UserPlan | null;
   planLoading?: boolean;
@@ -90,7 +90,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onDeactivateKommo,
   instanceCriteria,
   onUpdateInstanceCriteria,
-  onOpenCredits,
   plan,
   planLoading,
   onRefreshPlan,
@@ -370,105 +369,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="bg-[#161b22] border border-slate-800/80 rounded-2xl shadow-sm p-5 sm:p-6 md:p-8 min-h-[400px]">
             {activeTab === "plano" && (
-              <div className="space-y-4">
-                <h3 className="text-sm font-semibold text-slate-400 uppercase tracking-wider">
-                  Meu plano e créditos
-                </h3>
-                <details className="bg-[#161b22] border border-emerald-500/40 rounded-xl shadow-sm group">
-                  <summary className="flex items-center justify-between gap-4 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-                    <div className="flex items-center gap-4 min-w-0">
-                      <div className="bg-emerald-500 p-3 rounded-lg text-white shrink-0">
-                        <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 10h18M7 15h1m4 0h1m-7 4h12a3 3 0 003-3V8a3 3 0 00-3-3H6a3 3 0 00-3 3v8a3 3 0 003 3z" />
-                        </svg>
-                      </div>
-                      <div className="min-w-0">
-                        {planLoading ? (
-                          <p className="text-sm text-slate-400">Carregando plano...</p>
-                        ) : plan?.hasPlan ? (
-                          <>
-                            <h4 className="text-base sm:text-lg font-bold text-slate-200">
-                              {plan.analysesPerMonth.toLocaleString("pt-BR")} análises/mês
-                            </h4>
-                            <p className="text-xs sm:text-sm text-slate-400 mt-1 truncate">
-                              {plan.analysesUsedThisMonth} usadas · {plan.currentUsages} disponíveis
-                            </p>
-                          </>
-                        ) : (
-                          <h4 className="text-base sm:text-lg font-bold text-slate-200">
-                            Sem plano ativo
-                          </h4>
-                        )}
-                      </div>
-                    </div>
-                    <svg
-                      className="w-5 h-5 text-emerald-500 shrink-0 transition-transform group-open:rotate-180"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                      aria-hidden
-                    >
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                    </svg>
-                  </summary>
-                  <div className="px-4 pb-4 pt-0 border-t border-slate-800/60 space-y-3 text-sm text-slate-400">
-                    {planLoading ? (
-                      <p>Carregando detalhes do plano...</p>
-                    ) : plan?.hasPlan ? (
-                      <>
-                        <p>
-                          Análises no plano:{" "}
-                          <span className="text-slate-200 font-medium">
-                            {plan.analysesPerMonth.toLocaleString("pt-BR")}/mês
-                          </span>
-                        </p>
-                        <p>
-                          Utilizadas este mês:{" "}
-                          <span className="text-slate-200">{plan.analysesUsedThisMonth}</span>
-                        </p>
-                        <p>
-                          Disponíveis agora:{" "}
-                          <span className="text-slate-200">{plan.currentUsages}</span>
-                        </p>
-                        {plan.periodEnd ? (
-                          <p>
-                            Renovação:{" "}
-                            <span className="text-slate-200">
-                              {new Date(plan.periodEnd).toLocaleDateString("pt-BR")}
-                            </span>
-                          </p>
-                        ) : null}
-                        <p className="text-xs text-slate-500">
-                          Cobrança somente por análise (R$1/análise). Canais ilimitados.
-                        </p>
-                      </>
-                    ) : (
-                      <p>Assine um plano para usar análises com IA no Coach Pro.</p>
-                    )}
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {onRefreshPlan ? (
-                        <button
-                          type="button"
-                          onClick={onRefreshPlan}
-                          disabled={planLoading}
-                          className="px-3 py-2 text-xs font-medium text-slate-300 border border-slate-700 rounded-lg hover:bg-slate-800/80 disabled:opacity-50"
-                        >
-                          Atualizar
-                        </button>
-                      ) : null}
-                      {onOpenCredits ? (
-                        <button
-                          type="button"
-                          onClick={onOpenCredits}
-                          className="px-3 py-2 text-xs font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg hover:bg-emerald-500/20"
-                        >
-                          Gerenciar plano e créditos
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                </details>
-              </div>
+              <PlanCreditsContent
+                plan={plan ?? null}
+                onRefresh={onRefreshPlan ?? (() => undefined)}
+                planLoading={planLoading}
+              />
             )}
 
             {activeTab === "conexoes" && (
