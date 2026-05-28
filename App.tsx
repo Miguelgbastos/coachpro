@@ -640,6 +640,11 @@ const App: React.FC = () => {
   /** Fluxo de 1º login: critérios → instância (se necessário). */
   const [onboardingPhase, setOnboardingPhase] = useState<OnboardingPhase>("idle");
   const [onboardingReady, setOnboardingReady] = useState(false);
+  const [instanceOnboardingDismissed, setInstanceOnboardingDismissed] = useState(false);
+
+  useEffect(() => {
+    setInstanceOnboardingDismissed(false);
+  }, [user?.id]);
 
   /**
    * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
@@ -813,8 +818,17 @@ const App: React.FC = () => {
       if (cancelled) return;
 
       const hasKommo = isKommoWebhookRowActive(kommoRow);
+      const hasConnectedInDb = (savedInstances ?? []).some(
+        (row) =>
+          String((row as { status?: string }).status || "").toLowerCase() ===
+          "connected",
+      );
+      const hasActiveConnection = connections.some(
+        (c) => c.status === "active" || c.status === "connecting",
+      );
       const hasInstance =
-        connections.length > 0 ||
+        hasActiveConnection ||
+        hasConnectedInDb ||
         (savedInstances?.length ?? 0) > 0 ||
         hasKommo;
 
@@ -827,15 +841,21 @@ const App: React.FC = () => {
         setForceShowWelcome(false);
         setShowCriteriaSetup(false);
         setIsConnected(true);
+        setInstanceOnboardingDismissed(true);
       } else if (!hasCriteria) {
         setOnboardingPhase("questions");
         setShowCriteriaSetup(true);
         setForceShowWelcome(false);
-      } else {
+      } else if (!hasInstance && !instanceOnboardingDismissed) {
         setOnboardingPhase("instance");
         setForceShowWelcome(true);
         setShowCriteriaSetup(false);
         setIsConnected(false);
+      } else {
+        setOnboardingPhase("idle");
+        setForceShowWelcome(false);
+        setShowCriteriaSetup(false);
+        setIsConnected(hasInstance || hasActiveConnection);
       }
 
       setOnboardingReady(true);
@@ -844,7 +864,7 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, dataUserId, accountLoading, isMember, loadingConnections, hasLoadedFromStorage, connections]);
+  }, [user?.id, dataUserId, accountLoading, isMember, loadingConnections, hasLoadedFromStorage, connections, instanceOnboardingDismissed]);
 
   useEffect(() => {
     if (!user?.id || accountLoading) return;
@@ -1518,7 +1538,10 @@ const App: React.FC = () => {
       });
     };
 
-    const handleInstanceConnected = (data: { instanceId?: string }) => {
+    const handleInstanceConnected = (data: {
+      instanceId?: string;
+      phoneNumber?: string;
+    }) => {
       if (data?.instanceId && user?.id) {
         const instId = data.instanceId;
         const conn = connections.find((c) => c.id === instId);
@@ -1526,12 +1549,16 @@ const App: React.FC = () => {
           dataUserId,
           instId,
           conn?.name?.trim() || instId,
-          conn?.phoneNumber,
+          data.phoneNumber || conn?.phoneNumber,
           "connected",
         );
       }
-      loadInstances();
-      // Quando a instância fica conectada, solicitar histórico (evita erro "não conectada" ao abrir antes do socket estar pronto)
+      setInstanceOnboardingDismissed(true);
+      setOnboardingPhase("idle");
+      setForceShowWelcome(false);
+      setShowQRScanner(false);
+      setIsConnected(true);
+      void loadInstances();
       if (data?.instanceId) {
         console.log("📥 Instância conectada; solicitando histórico:", data.instanceId);
         whatsappAPI.fetchHistory(data.instanceId, 200).catch((err) => {
@@ -1754,7 +1781,13 @@ const App: React.FC = () => {
       if (user?.id) {
         for (const [id, row] of savedById.entries()) {
           if (!backendIds.has(id)) {
-            const fallbackStatus = "inactive" as const;
+            const savedStatus = String(row.status || "").toLowerCase();
+            const fallbackStatus =
+              savedStatus === "connected"
+                ? ("active" as const)
+                : savedStatus === "connecting"
+                  ? ("connecting" as const)
+                  : ("inactive" as const);
             merged.push({
               id,
               name: row.name || id,
@@ -1792,16 +1825,27 @@ const App: React.FC = () => {
                 name?: string;
                 phone_number?: string | null;
                 status?: string | null;
-              }) => ({
-                id: r.instance_id,
-                name: r.name || r.instance_id,
-                status: "inactive" as const,
-                connectedAt: undefined,
-                phoneNumber: r.phone_number || undefined,
-              }),
+              }) => {
+                const savedStatus = String(r.status || "").toLowerCase();
+                return {
+                  id: r.instance_id,
+                  name: r.name || r.instance_id,
+                  status:
+                    savedStatus === "connected"
+                      ? ("active" as const)
+                      : savedStatus === "connecting"
+                        ? ("connecting" as const)
+                        : ("inactive" as const),
+                  connectedAt: undefined,
+                  phoneNumber: r.phone_number || undefined,
+                };
+              },
             );
             setConnections(fallback);
-            setIsConnected(false);
+            setIsConnected(
+              fallback.some((c) => c.status === "active" || c.status === "connecting") ||
+                hasKommoWebhook,
+            );
             return fallback;
           }
         } catch {
@@ -1856,11 +1900,14 @@ const App: React.FC = () => {
   const handleConnectWhatsApp = async (instanceId?: string) => {
     try {
       setShowQRScanner(false);
+      setInstanceOnboardingDismissed(true);
+      setOnboardingPhase("idle");
+      setForceShowWelcome(false);
+      setIsConnected(true);
 
       const instances = await loadInstances();
       const activeInstanceIds = new Set(instances.map((i) => i.id));
 
-      // Limpar sessões de instâncias que não estão mais ativas
       setSessions((prev) =>
         prev.filter((s) => {
           const sessInstId = s.id.substring(0, s.id.lastIndexOf("-"));
@@ -1868,11 +1915,8 @@ const App: React.FC = () => {
         }),
       );
 
-      // WhatsApp como canal: desactivar Kommo na BD antes de marcar a instância como ligada.
-      setIsConnected(true);
       await deactivateKommoConnection();
 
-      // Salvar instância no Supabase (status connected)
       if (user && instanceId) {
         const inst = instances.find((i) => i.id === instanceId);
         await supabasePersistence.saveInstance(
@@ -1894,17 +1938,13 @@ const App: React.FC = () => {
           ? await supabasePersistence.hasSavedCriteria(dataUserId)
           : false;
 
-        if (hasWorkspaceCriteria) {
+        if (!hasWorkspaceCriteria && onboardingPhase !== "instance") {
+          setNewConnectedInstanceId(targetId);
+          setShowCriteriaSetup(true);
+        } else {
           setShowCriteriaSetup(false);
           setNewConnectedInstanceId(null);
           void refreshCriteriaFromSupabase();
-          if (onboardingPhase === "instance") {
-            setOnboardingPhase("idle");
-            setForceShowWelcome(false);
-          }
-        } else if (onboardingPhase !== "instance") {
-          setNewConnectedInstanceId(targetId);
-          setShowCriteriaSetup(true);
         }
       }
     } catch (error) {
@@ -2319,8 +2359,10 @@ const App: React.FC = () => {
   };
 
   const handleCompleteInstanceOnboarding = () => {
+    setInstanceOnboardingDismissed(true);
     setOnboardingPhase("idle");
     setForceShowWelcome(false);
+    setShowQRScanner(false);
     setIsConnected(true);
   };
 

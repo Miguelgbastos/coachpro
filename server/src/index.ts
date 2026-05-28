@@ -10,6 +10,7 @@ import { dirname, join } from "path";
 import { existsSync, mkdirSync } from "fs";
 import subscriptionRoutes from "./subscription-routes.js";
 import accountMembersRoutes from "./account-members-routes.js";
+import instanceRoutes from "./instance-routes.js";
 import dashboardShareRoutes from "./dashboard-share-routes.js";
 import kanbanRoutes from "./kanban/kanban-routes.js";
 import { handleStripeWebhook } from "./stripe-webhook.js";
@@ -1617,6 +1618,7 @@ app.get(
 
 app.use("/api", subscriptionRoutes);
 app.use("/api", accountMembersRoutes);
+app.use("/api/instances", instanceRoutes);
 app.use("/api", dashboardShareRoutes);
 app.use("/api/kanban", kanbanRoutes);
 

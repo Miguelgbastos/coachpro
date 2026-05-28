@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { registerInstanceOnServer } from './instances-api';
 import { isKommoWebhookRowActive } from '../utils/kommo-webhook-status';
 import { isKommoSyncDebug, kommoSyncLog } from '../utils/kommo-sync-debug';
 import { ChatSession, Message, CriteriaConfig, HeatmapAnalysis, SalesScript } from '../../types';
@@ -346,8 +347,16 @@ export const supabasePersistence = {
     name: string,
     phoneNumber?: string,
     status: 'connected' | 'disconnected' = 'connected',
-  ) {
-    if (!supabase) return;
+  ): Promise<boolean> {
+    const registered = await registerInstanceOnServer({
+      instanceId,
+      name,
+      phoneNumber,
+      status,
+    });
+    if (registered) return true;
+
+    if (!supabase) return false;
     const now = new Date().toISOString();
     const { error } = await supabase.from('instances').upsert(
       {
@@ -361,9 +370,11 @@ export const supabasePersistence = {
       },
       { onConflict: 'user_id,instance_id' },
     );
-    if (error && import.meta.env.DEV) {
+    if (error) {
       console.warn('[supabasePersistence] saveInstance:', error.message);
+      return false;
     }
+    return true;
   },
 
   /**
@@ -1423,20 +1434,34 @@ export const supabasePersistence = {
    */
   async hasSavedCriteria(userId: string): Promise<boolean> {
     if (!supabase) return false;
-    const [pbRes, cqaRes, legacyRes] = await Promise.all([
-      supabase.from('analysis_playbooks').select('compiled_prompt, prompt_context').eq('workspace_id', userId).limit(1),
-      supabase.from('customer_question_answers').select('id').eq('workspace_id', userId).limit(1),
-      supabase.from('criteria_answers').select('id').eq('user_id', userId).limit(1),
-    ]);
+
+    const pbRes = await supabase
+      .from('analysis_playbooks')
+      .select('compiled_prompt, prompt_context')
+      .eq('workspace_id', userId)
+      .limit(1);
     const pb = pbRes.data?.[0] as { compiled_prompt?: string; prompt_context?: unknown } | undefined;
     const pc = pb?.prompt_context as Record<string, unknown> | undefined;
     const hasPlaybook =
       pb &&
       ((typeof pb.compiled_prompt === 'string' && pb.compiled_prompt.trim().length > 0) ||
-        (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0));
-    const hasAnswers = (cqaRes.data?.length ?? 0) > 0;
-    const hasLegacyAnswers = (legacyRes.data?.length ?? 0) > 0;
-    return Boolean(hasPlaybook || hasAnswers || hasLegacyAnswers);
+        (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0) ||
+        (typeof pc?.rapport === 'string' && pc.rapport.trim().length > 0));
+    if (hasPlaybook) return true;
+
+    const legacyRes = await supabase
+      .from('criteria_answers')
+      .select('id')
+      .eq('user_id', userId)
+      .limit(1);
+    if ((legacyRes.data?.length ?? 0) > 0) return true;
+
+    const cqaRes = await supabase
+      .from('customer_question_answers')
+      .select('id')
+      .eq('workspace_id', userId)
+      .limit(1);
+    return (cqaRes.data?.length ?? 0) > 0;
   },
 
   /**
