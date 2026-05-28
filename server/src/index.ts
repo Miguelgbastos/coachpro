@@ -37,6 +37,8 @@ import {
   buildKommoAnalysisPayload,
   persistKommoWidgetAnalysis,
 } from "./kommo-widget-persistence.js";
+import { resolveWidgetActor } from "./kommo-widget-team-service.js";
+import kommoWidgetRoutes from "./kommo-widget-routes.js";
 import { requireAuth, AuthenticatedRequest } from "./auth-middleware.js";
 import {
   getKommoLeadsSyncStatus,
@@ -720,28 +722,40 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
         `kommo_widget:${jwtUserId || "legacy"}:${leadId}:${new Date().toISOString()}`,
     ).trim();
 
-    const requestUserId = String(
-      req.body?.user_id ?? req.body?.workspace_id ?? "",
-    ).trim();
-    const authUserId = jwtUserId || requestUserId || sharedOwnerUserId || "";
-    if (!authUserId) {
-      return res.status(401).json({
-        error:
-          "Não foi possível resolver usuário Coach Pro responsável por este widget.",
-      });
-    }
-
-    const accountContext = await getAccountContext(
-      authUserId,
-      refreshedSession?.user_email,
-    );
-    const widgetUserId = accountContext.workspaceUserId;
     if (!kommoSubdomain) {
       return res.status(400).json({
         error:
           "Subdomínio Kommo ausente. Reabra o widget e refaça a conexão OAuth.",
       });
     }
+
+    const kommoUserId = Number(String(req.body?.kommo_user_id ?? "").trim());
+    const jwtActorId = jwtUserId || null;
+
+    let widgetActor;
+    try {
+      widgetActor = await resolveWidgetActor({
+        authUserId: jwtActorId,
+        authEmail: refreshedSession?.user_email,
+        subdomain: kommoSubdomain,
+        kommoUserId: Number.isFinite(kommoUserId) && kommoUserId > 0 ? kommoUserId : null,
+      });
+    } catch (actorErr: unknown) {
+      const message =
+        actorErr instanceof Error
+          ? actorErr.message
+          : "Não foi possível identificar o usuário Coach Pro.";
+      return res.status(401).json({ error: message });
+    }
+
+    if (!widgetActor.canRunAnalysis) {
+      return res.status(403).json({
+        error:
+          "Este usuário não tem permissão para executar análises no Coach Pro. Peça ao administrador para habilitar em Equipe.",
+      });
+    }
+
+    const widgetUserId = widgetActor.workspaceUserId;
 
     const kommoOauthStatus = await getKommoOAuthStatus({
       subdomain: kommoSubdomain,
@@ -797,6 +811,9 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
           metadata: {
             route: "/api/kommo/widget/analyze",
             kommo_lead_id: leadId,
+            kommo_user_id: kommoUserId > 0 ? kommoUserId : null,
+            actor_user_id: widgetActor.actorUserId,
+            resolved_via: widgetActor.resolvedVia,
             fallback_used: analysis.usedFallback,
           },
         });
@@ -841,6 +858,9 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
       analysis_id: analysisId,
       analysis_saved: analysisSaved,
       persistence_error: persistenceError,
+      workspace_user_id: widgetUserId,
+      actor_user_id: widgetActor.actorUserId,
+      resolved_via: widgetActor.resolvedVia,
       refreshed_session: refreshedSession,
     });
   } catch (error: any) {
@@ -1630,6 +1650,7 @@ app.use("/api", accountMembersRoutes);
 app.use("/api/instances", instanceRoutes);
 app.use("/api", dashboardShareRoutes);
 app.use("/api/kanban", kanbanRoutes);
+app.use("/api/kommo/widget", kommoWidgetRoutes);
 
 const whatsappManager = new WhatsAppManager(authDir);
 
