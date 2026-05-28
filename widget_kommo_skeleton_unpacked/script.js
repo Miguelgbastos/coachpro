@@ -533,7 +533,15 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
 
             var leadId = AMOCRM.data.current_card.id;
             var subdomain = detectKommoSubdomain();
-            var idempotencyKey = "kommo:" + leadId + ":" + new Date().toISOString();
+            var workspaceUserId =
+              session && session.user_id ? String(session.user_id) : "";
+            var idempotencyKey =
+              "kommo_widget:" +
+              (workspaceUserId || "anon") +
+              ":" +
+              leadId +
+              ":" +
+              new Date().toISOString();
             $btn.prop("disabled", true).text("ESCANEANDO...");
             $result.html("<div>Lendo conversa visível e processando...</div>");
 
@@ -571,7 +579,22 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
                   }
                   if (data && data.output) {
                     saveLeadAnalysisCache(leadId, data.output);
-                    $result.html(renderDetailedAnalysisHtml(data.output));
+                    var persistInfo = "";
+                    if (data.analysis_saved) {
+                      persistInfo =
+                        '<div style="margin-top:8px;font-size:10px;color:#2f855a;">✅ Análise gravada no Coach Pro. Ao abrir este lead no app, o histórico já estará disponível.</div>';
+                    } else if (data.persistence_error) {
+                      persistInfo =
+                        '<div style="margin-top:8px;font-size:10px;color:#c53030;">⚠️ Não foi possível gravar no Coach Pro: ' +
+                        escapeHtml(String(data.persistence_error)) +
+                        "</div>";
+                    } else {
+                      persistInfo =
+                        '<div style="margin-top:8px;font-size:10px;color:#c05621;">⚠️ A análise não foi confirmada no banco do Coach Pro.</div>';
+                    }
+                    $result.html(
+                      renderDetailedAnalysisHtml(data.output) + persistInfo,
+                    );
                   } else {
                     $result.html(
                       '<div style="white-space:pre-wrap;">' +

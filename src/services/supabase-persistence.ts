@@ -749,6 +749,10 @@ export const supabasePersistence = {
     const convIdSet = new Set(convIds);
     const heatmapsByConv: Record<string, Array<{ id: string; timestamp: string; analysis: HeatmapAnalysis; created_at?: string }>> = {};
     const analysesByConv: Record<string, Array<{ id: string; timestamp: string; promptUsed: string; result: any; created_at?: string }>> = {};
+    const analysesByKommoContactJid: Record<
+      string,
+      Array<{ id: string; timestamp: string; promptUsed: string; result: any; created_at?: string }>
+    > = {};
     if (includeAggregates) {
       // Carregar heatmaps/análises por user_id paginados para evitar limite de .in(...)
       const [allHeatmaps, allAnalyses] = await Promise.all([
@@ -810,6 +814,67 @@ export const supabasePersistence = {
         convIdSet.has(a.conversation_id),
       );
 
+      const contactJidByConvId = new Map<string, string>();
+      for (const conv of trimmedConvs) {
+        const jid = String(conv.contact_jid ?? "").trim();
+        if (jid) contactJidByConvId.set(String(conv.id), jid);
+      }
+
+      const analysisConvIdsMissingJid = [
+        ...new Set(
+          allAnalyses
+            .map((a) => a.conversation_id)
+            .filter((id) => id && !contactJidByConvId.has(id)),
+        ),
+      ];
+      if (analysisConvIdsMissingJid.length > 0) {
+        const chunkSize = 200;
+        for (let i = 0; i < analysisConvIdsMissingJid.length; i += chunkSize) {
+          const chunk = analysisConvIdsMissingJid.slice(i, i + chunkSize);
+          const { data: extraJidRows, error: extraJidErr } = await supabase
+            .from("conversations")
+            .select("id, contact_jid")
+            .eq("user_id", userId)
+            .in("id", chunk);
+          if (extraJidErr || !extraJidRows?.length) continue;
+          for (const row of extraJidRows) {
+            const jid = String((row as { contact_jid?: string }).contact_jid ?? "").trim();
+            if (jid) contactJidByConvId.set(String((row as { id: string }).id), jid);
+          }
+        }
+      }
+
+      const pushAnalysisEntry = (
+        bucket: typeof analysesByKommoContactJid,
+        contactJid: string,
+        row: { id: string; conversation_id: string; payload: any; created_at: string },
+      ) => {
+        if (!contactJid.startsWith("kommo:")) return;
+        if (!bucket[contactJid]) bucket[contactJid] = [];
+        const entryId = String(row.payload?.id ?? row.id);
+        if (bucket[contactJid].some((e) => e.id === entryId)) return;
+        bucket[contactJid].push({
+          id: entryId,
+          timestamp:
+            row.payload?.timestamp ??
+            (row.created_at ? new Date(row.created_at).toLocaleString("pt-BR") : ""),
+          promptUsed: row.payload?.promptUsed ?? "",
+          result:
+            row.payload?.result ?? {
+              score: 0,
+              strengths: [],
+              improvements: [],
+              coachingTips: "",
+            },
+          created_at: row.created_at,
+        });
+      };
+
+      for (const a of allAnalyses) {
+        const jid = contactJidByConvId.get(a.conversation_id);
+        if (jid) pushAnalysisEntry(analysesByKommoContactJid, jid, a);
+      }
+
       for (const h of heatmapsForAttach) {
         if (!heatmapsByConv[h.conversation_id]) heatmapsByConv[h.conversation_id] = [];
         heatmapsByConv[h.conversation_id].push({
@@ -840,7 +905,20 @@ export const supabasePersistence = {
       }
     }
 
-    const sessions: ChatSession[] = trimmedConvs.map((conv: any) => ({
+    const sessions: ChatSession[] = trimmedConvs.map((conv: any) => {
+      const contactJid = String(conv.contact_jid ?? "").trim();
+      const kommoLeadAnalyses =
+        contactJid.startsWith("kommo:") && analysesByKommoContactJid[contactJid]
+          ? analysesByKommoContactJid[contactJid]
+          : null;
+      const analysisHistory = kommoLeadAnalyses?.length
+        ? kommoLeadAnalyses
+            .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
+            .slice(0, 50)
+            .map(({ created_at: _, ...rest }) => rest)
+        : analysesByConv[conv.id] || [];
+
+      return {
       id: `${conv.instance_id}-${conv.contact_jid}`,
       contactName: conv.contact_name,
       lastMessage: conv.last_message || '',
@@ -849,14 +927,15 @@ export const supabasePersistence = {
         : '',
       lastMessageTimestamp: conv.last_message_timestamp || 0,
       messages: [], // Carregado sob demanda ao abrir a conversa (getMessagesForConversation)
-      analysisHistory: analysesByConv[conv.id] || [],
+      analysisHistory,
       heatmapHistory: heatmapsByConv[conv.id] || [],
       contactJid: conv.contact_jid,
       profilePicture: conv.profile_picture,
       markedAsSale: conv.marked_as_sale === true,
       saleCompletedAt: conv.sale_completed_at || null,
       customPrompt: conv.custom_prompt || undefined,
-    }));
+    };
+    });
 
     if (isKommoSyncDebug()) {
       const kommoChats = sessions.filter(

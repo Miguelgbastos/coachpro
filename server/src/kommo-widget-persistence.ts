@@ -1,6 +1,8 @@
 import { supabaseAdmin } from "./supabase-admin.js";
 import type { KommoWidgetOutput } from "./kommo-widget-analysis-service.js";
 
+const KOMMO_INSTANCE_ID = "kommo";
+
 const mapOutputToAppPayload = (
   output: KommoWidgetOutput,
   idempotencyKey: string,
@@ -40,9 +42,108 @@ export const buildKommoAnalysisPayload = (
   options?: {
     timestamp?: string;
     promptUsed?: string;
+    kommoLeadId?: number;
   },
-): Record<string, unknown> =>
-  mapOutputToAppPayload(output, idempotencyKey, options);
+): Record<string, unknown> => {
+  const payload = mapOutputToAppPayload(output, idempotencyKey, options);
+  if (options?.kommoLeadId && Number.isFinite(options.kommoLeadId)) {
+    payload.kommo_lead_id = options.kommoLeadId;
+  }
+  return payload;
+};
+
+/**
+ * Reagrupa análises/heatmaps de conversas antigas do mesmo lead Kommo na conversa canónica atual.
+ */
+const consolidateKommoLeadConversationRows = async (
+  db: any,
+  userId: string,
+  contactJid: string,
+  canonicalConversationId: string,
+): Promise<void> => {
+  const { data: siblingRows, error: siblingErr } = await db
+    .from("conversations")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("instance_id", KOMMO_INSTANCE_ID)
+    .eq("contact_jid", contactJid);
+
+  if (siblingErr || !siblingRows?.length) return;
+
+  const staleIds = siblingRows
+    .map((row: { id?: string }) => String(row.id ?? "").trim())
+    .filter((id: string) => id.length > 0 && id !== canonicalConversationId);
+
+  if (staleIds.length === 0) return;
+
+  const { error: moveAnalysesErr } = await db
+    .from("conversation_analyses")
+    .update({ conversation_id: canonicalConversationId })
+    .eq("user_id", userId)
+    .in("conversation_id", staleIds);
+  if (moveAnalysesErr) {
+    console.warn(
+      "[kommo-widget-persistence] consolidate analyses:",
+      moveAnalysesErr.message,
+    );
+  }
+
+  const { error: moveHeatmapsErr } = await db
+    .from("conversation_heatmaps")
+    .update({ conversation_id: canonicalConversationId })
+    .eq("user_id", userId)
+    .in("conversation_id", staleIds);
+  if (moveHeatmapsErr) {
+    console.warn(
+      "[kommo-widget-persistence] consolidate heatmaps:",
+      moveHeatmapsErr.message,
+    );
+  }
+
+  const { error: delStaleErr } = await db
+    .from("conversations")
+    .delete()
+    .eq("user_id", userId)
+    .in("id", staleIds);
+  if (delStaleErr) {
+    console.warn(
+      "[kommo-widget-persistence] delete stale kommo conversations:",
+      delStaleErr.message,
+    );
+  }
+};
+
+const analysisExistsForLead = async (
+  db: any,
+  userId: string,
+  contactJid: string,
+  idempotencyKey: string,
+): Promise<boolean> => {
+  const { data: convRows } = await db
+    .from("conversations")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("instance_id", KOMMO_INSTANCE_ID)
+    .eq("contact_jid", contactJid);
+
+  const convIds = (convRows || [])
+    .map((row: { id?: string }) => String(row.id ?? "").trim())
+    .filter(Boolean);
+  if (convIds.length === 0) return false;
+
+  const { data: existing } = await db
+    .from("conversation_analyses")
+    .select("id,payload")
+    .eq("user_id", userId)
+    .in("conversation_id", convIds)
+    .order("created_at", { ascending: false })
+    .limit(200);
+
+  return (existing || []).some(
+    (row: { payload?: { id?: string } }) =>
+      String(row.payload?.id ?? "").trim() === idempotencyKey,
+  );
+};
 
 export const persistKommoWidgetAnalysis = async (params: {
   userId: string;
@@ -67,7 +168,6 @@ export const persistKommoWidgetAnalysis = async (params: {
   }
 
   const db = supabaseAdmin as any;
-  const instanceId = "kommo";
   const contactJid = `kommo:${params.leadId}`;
   const now = Date.now();
   const preview = params.historicoBruto.slice(0, 500);
@@ -79,7 +179,7 @@ export const persistKommoWidgetAnalysis = async (params: {
     .upsert(
       {
         user_id: params.userId,
-        instance_id: instanceId,
+        instance_id: KOMMO_INSTANCE_ID,
         contact_jid: contactJid,
         contact_name: contactName,
         last_message: preview,
@@ -108,9 +208,31 @@ export const persistKommoWidgetAnalysis = async (params: {
     };
   }
 
-  const payload = mapOutputToAppPayload(
+  await consolidateKommoLeadConversationRows(
+    db,
+    params.userId,
+    contactJid,
+    conversationId,
+  );
+
+  const alreadySaved = await analysisExistsForLead(
+    db,
+    params.userId,
+    contactJid,
+    params.idempotencyKey,
+  );
+  if (alreadySaved) {
+    return {
+      conversationId,
+      analysisId: null,
+      analysisSaved: true,
+    };
+  }
+
+  const payload = buildKommoAnalysisPayload(
     params.output,
     params.idempotencyKey,
+    { kommoLeadId: params.leadId },
   );
 
   const { data: analysisRows, error: analysisErr } = await db

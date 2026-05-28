@@ -723,13 +723,19 @@ app.post("/api/kommo/widget/analyze", async (req, res) => {
     const requestUserId = String(
       req.body?.user_id ?? req.body?.workspace_id ?? "",
     ).trim();
-    const widgetUserId = jwtUserId || requestUserId || sharedOwnerUserId || "";
-    if (!widgetUserId) {
+    const authUserId = jwtUserId || requestUserId || sharedOwnerUserId || "";
+    if (!authUserId) {
       return res.status(401).json({
         error:
           "Não foi possível resolver usuário Coach Pro responsável por este widget.",
       });
     }
+
+    const accountContext = await getAccountContext(
+      authUserId,
+      refreshedSession?.user_email,
+    );
+    const widgetUserId = accountContext.workspaceUserId;
     if (!kommoSubdomain) {
       return res.status(400).json({
         error:
@@ -1130,10 +1136,12 @@ app.get(
   requireAuth,
   async (req: AuthenticatedRequest, res) => {
     try {
-      const userId = String(req.userId || "").trim();
-      if (!userId) {
+      const authUserId = String(req.userId || "").trim();
+      if (!authUserId) {
         return res.status(401).json({ error: "Não autenticado." });
       }
+      const accountContext = await getAccountContext(authUserId, req.userEmail);
+      const userId = accountContext.workspaceUserId;
       const leadId = Number(String(req.params.leadId || "").trim());
       if (!Number.isFinite(leadId) || leadId <= 0) {
         return res.status(400).json({ error: "leadId inválido." });
