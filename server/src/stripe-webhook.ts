@@ -57,7 +57,6 @@ const processCheckoutSessionCompleted = async (
     parsed.userId,
     subscriptionId,
     customerId,
-    parsed.channels,
     parsed.analysesPerMonth
   );
 
@@ -76,7 +75,7 @@ const processCheckoutSessionCompleted = async (
         stripe_invoice_id: null,
         amount_cents: amountCents,
         type: "initial_plan",
-        channels_added: parsed.channels,
+        channels_added: 0,
         leads_added: parsed.analysesPerMonth,
         status: "approved",
         metadata: { webhook: "checkout.session.completed", session_id: session.id },

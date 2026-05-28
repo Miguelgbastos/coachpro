@@ -129,7 +129,7 @@ export const getPlanAndUsage = async (userId: string): Promise<PlanUsageResult> 
     analysesUsedThisMonth,
     currentUsages,
     periodEnd: (data.period_end as string | null) ?? null,
-    hasPlan: active && channelsLimit > 0 && analysesPerMonth > 0,
+    hasPlan: active && analysesPerMonth > 0,
   };
 };
 

@@ -15,6 +15,10 @@ import { createClient } from "@supabase/supabase-js";
 
 const router = Router();
 
+const CHECKOUT_ANALYSES_MIN = 50;
+const CHECKOUT_ANALYSES_SLIDER_MAX = 1000;
+const CHECKOUT_ANALYSES_INPUT_MAX = 50000;
+
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -23,10 +27,21 @@ if (supabaseUrl && supabaseServiceKey) {
   supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 }
 
+const parseAnalysesPerMonth = (body: Record<string, unknown>): number => {
+  const raw = body?.analysesPerMonth ?? body?.leadsPerMonth;
+  return typeof raw === "number" ? raw : parseInt(String(raw), 10);
+};
+
+const isValidAnalysesPerMonth = (analysesPerMonth: number): boolean =>
+  !Number.isNaN(analysesPerMonth) &&
+  analysesPerMonth >= CHECKOUT_ANALYSES_MIN &&
+  analysesPerMonth <= CHECKOUT_ANALYSES_INPUT_MAX &&
+  analysesPerMonth % 50 === 0;
+
 /**
  * POST /api/checkout/create
  * Cria assinatura recorrente no Stripe Checkout
- * Body: { channels, analysesPerMonth } (compat: leadsPerMonth)
+ * Body: { analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post(
   "/checkout/create",
@@ -38,21 +53,10 @@ router.post(
         return res.status(401).json({ error: "Não autenticado" });
       }
 
-      const channels = Number(req.body?.channels);
-      const analysesPerMonth = Number(
-        req.body?.analysesPerMonth ?? req.body?.leadsPerMonth,
-      );
-      if (
-        Number.isNaN(channels) ||
-        Number.isNaN(analysesPerMonth) ||
-        channels < 1 ||
-        channels > 10 ||
-        analysesPerMonth < 50 ||
-        analysesPerMonth > 1000
-      ) {
+      const analysesPerMonth = parseAnalysesPerMonth(req.body ?? {});
+      if (!isValidAnalysesPerMonth(analysesPerMonth)) {
         return res.status(400).json({
-          error:
-            "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
+          error: `analysesPerMonth (${CHECKOUT_ANALYSES_MIN}-${CHECKOUT_ANALYSES_INPUT_MAX}, múltiplo de 50) é obrigatório`,
         });
       }
 
@@ -70,7 +74,6 @@ router.post(
       const result = await createSubscription({
         userId,
         userEmail,
-        channels,
         analysesPerMonth,
       });
 
@@ -87,29 +90,19 @@ router.post(
 /**
  * POST /api/checkout/create-guest
  * Cria checkout sem login (pagamento antes do cadastro)
- * Body: { email, channels, analysesPerMonth } (compat: leadsPerMonth)
+ * Body: { email, analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post("/checkout/create-guest", async (req: Request, res: Response) => {
   try {
-    const { email, channels } = req.body;
-    const analysesPerMonth = Number(
-      req.body?.analysesPerMonth ?? req.body?.leadsPerMonth,
-    );
+    const { email } = req.body;
+    const analysesPerMonth = parseAnalysesPerMonth(req.body ?? {});
     const emailStr = typeof email === "string" ? email.trim() : "";
     if (!emailStr || !emailStr.includes("@")) {
       return res.status(400).json({ error: "Email válido é obrigatório" });
     }
-    if (
-      typeof channels !== "number" ||
-      Number.isNaN(analysesPerMonth) ||
-      channels < 1 ||
-      channels > 10 ||
-      analysesPerMonth < 50 ||
-      analysesPerMonth > 1000
-    ) {
+    if (!isValidAnalysesPerMonth(analysesPerMonth)) {
       return res.status(400).json({
-        error:
-          "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
+        error: `analysesPerMonth (${CHECKOUT_ANALYSES_MIN}-${CHECKOUT_ANALYSES_INPUT_MAX}, múltiplo de 50) é obrigatório`,
       });
     }
 
@@ -121,7 +114,6 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
 
     const result = await createSubscriptionGuest({
       email: emailStr,
-      channels,
       analysesPerMonth,
     });
 
@@ -140,33 +132,20 @@ router.post("/checkout/create-guest", async (req: Request, res: Response) => {
 /**
  * POST /api/checkout/create-guest-wallet
  * Cria checkout Stripe (redirect para página de pagamento)
- * Body: { email, channels, analysesPerMonth } (compat: leadsPerMonth)
+ * Body: { email, analysesPerMonth } (compat: leadsPerMonth)
  */
 router.post("/checkout/create-guest-wallet", async (req: Request, res: Response) => {
   try {
-    const { email, channels: ch } = req.body;
-    const analysesRaw = req.body?.analysesPerMonth ?? req.body?.leadsPerMonth;
+    const { email } = req.body;
+    const analysesPerMonth = parseAnalysesPerMonth(req.body ?? {});
     const emailStr = typeof email === "string" ? email.trim() : "";
-    const channels = typeof ch === "number" ? ch : parseInt(String(ch), 10);
-    const analysesPerMonth =
-      typeof analysesRaw === "number"
-        ? analysesRaw
-        : parseInt(String(analysesRaw), 10);
 
     if (!emailStr || !emailStr.includes("@")) {
       return res.status(400).json({ error: "Email válido é obrigatório" });
     }
-    if (
-      Number.isNaN(channels) ||
-      Number.isNaN(analysesPerMonth) ||
-      channels < 1 ||
-      channels > 10 ||
-      analysesPerMonth < 50 ||
-      analysesPerMonth > 1000
-    ) {
+    if (!isValidAnalysesPerMonth(analysesPerMonth)) {
       return res.status(400).json({
-        error:
-          "Canais (1-10) e analysesPerMonth (50-1000) são obrigatórios",
+        error: `analysesPerMonth (${CHECKOUT_ANALYSES_MIN}-${CHECKOUT_ANALYSES_INPUT_MAX}, múltiplo de 50) é obrigatório`,
       });
     }
 
@@ -178,7 +157,6 @@ router.post("/checkout/create-guest-wallet", async (req: Request, res: Response)
 
     const result = await createSubscriptionGuestWithWallet({
       email: emailStr,
-      channels,
       analysesPerMonth,
     });
 
@@ -221,7 +199,6 @@ router.post(
         userId,
         pending.preapprovalId,
         customerId,
-        pending.channelsLimit,
         pending.analysesPerMonth
       );
       await completePendingSubscription(pending.preapprovalId);
@@ -232,7 +209,7 @@ router.post(
           stripe_subscription_id: pending.preapprovalId,
           amount_cents: 0,
           type: "initial_plan",
-          channels_added: pending.channelsLimit,
+          channels_added: 0,
           leads_added: pending.analysesPerMonth,
           status: "approved",
           metadata: { webhook: "claim_pending" },

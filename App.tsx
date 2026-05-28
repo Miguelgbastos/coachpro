@@ -631,8 +631,6 @@ const App: React.FC = () => {
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [showQRScanner, setShowQRScanner] = useState(false);
-  /** Limite de canais atingido a partir da Welcome: mostra Créditos (MainLayout não está montado). */
-  const [showCreditsFromWelcome, setShowCreditsFromWelcome] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [hasKommoWebhook, setHasKommoWebhook] = useState(false);
   const [forceShowWelcome, setForceShowWelcome] = useState(false);
@@ -848,25 +846,21 @@ const App: React.FC = () => {
     if (!user || loadingConnections) return;
     const params = new URLSearchParams(window.location.search);
     const checkout = params.get("checkout");
-    const channelsParam = params.get("channels");
     const analysesParam = params.get("analyses") || params.get("leads");
-    if (checkout !== "1" || !channelsParam || !analysesParam) return;
+    if (checkout !== "1" || !analysesParam) return;
 
-    const channels = parseInt(channelsParam, 10);
     const analysesPerMonth = parseInt(analysesParam, 10);
     if (
-      isNaN(channels) ||
       isNaN(analysesPerMonth) ||
-      channels < 1 ||
-      channels > 10 ||
       analysesPerMonth < 50 ||
-      analysesPerMonth > 1000
+      analysesPerMonth > 50000 ||
+      analysesPerMonth % 50 !== 0
     )
       return;
 
     const run = async () => {
       try {
-        const result = await createCheckout(channels, analysesPerMonth);
+        const result = await createCheckout(analysesPerMonth);
         if (result?.initPoint) {
           window.history.replaceState({}, "", window.location.pathname);
           window.location.href = result.initPoint;
@@ -2057,19 +2051,6 @@ const App: React.FC = () => {
   };
 
   const handleAddConnection = () => {
-    const atChannelLimit =
-      plan &&
-      plan.channelsLimit > 0 &&
-      connections.length >= plan.channelsLimit;
-    if (atChannelLimit) {
-      if (isConnected) {
-        setCurrentView("settings");
-        setSettingsSubView("credits");
-      } else {
-        setShowCreditsFromWelcome(true);
-      }
-      return;
-    }
     setShowQRScanner(true);
   };
 
@@ -3186,30 +3167,6 @@ const App: React.FC = () => {
     );
   }
 
-  // Limite de canais (fluxo Welcome sem MainLayout): upgrade visível
-  if (showCreditsFromWelcome && user && plan) {
-    return (
-      <div className="min-h-screen bg-slate-50 dark:bg-slate-900 p-4 md:p-8">
-        <div className="max-w-3xl mx-auto">
-          <button
-            type="button"
-            onClick={() => setShowCreditsFromWelcome(false)}
-            className="mb-6 text-emerald-600 dark:text-emerald-400 font-semibold hover:underline focus:outline-none focus:ring-2 focus:ring-emerald-500 rounded"
-            aria-label="Voltar à tela inicial"
-          >
-            ← Voltar
-          </button>
-          <CreditsPage
-            plan={plan}
-            connectionsCount={connections.length}
-            onRefresh={refreshPlan}
-            planLoading={planLoading}
-          />
-        </div>
-      </div>
-    );
-  }
-
   // Tela de Conexão QR Code
   if (showQRScanner) {
     return (
@@ -3373,9 +3330,9 @@ const App: React.FC = () => {
         settingsSubView === "credits" ? (
           <CreditsPage
             plan={plan}
-            connectionsCount={connections.length}
             onRefresh={refreshPlan}
             planLoading={planLoading}
+            onBack={() => setSettingsSubView("main")}
           />
         ) : (
           <SettingsPanel
@@ -3421,9 +3378,9 @@ const App: React.FC = () => {
             currentView === "settings" && settingsSubView === "credits" ? (
               <CreditsPage
                 plan={plan}
-                connectionsCount={connections.length}
                 onRefresh={refreshPlan}
                 planLoading={planLoading}
+                onBack={() => setSettingsSubView("main")}
               />
             ) :             currentView === "settings" ? (
               <SettingsPanel

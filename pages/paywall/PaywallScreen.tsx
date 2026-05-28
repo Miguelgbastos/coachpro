@@ -65,7 +65,7 @@ export const PaywallScreen: React.FC<PaywallScreenProps> = ({
             </li>
             <li className="flex items-center gap-2">
               <span className="text-emerald-500 font-bold" aria-hidden>✓</span>
-              Planos flexíveis: pague por canal e por lead auditado
+              Planos flexíveis: pague somente por análise
             </li>
           </ul>
         </div>

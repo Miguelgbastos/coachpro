@@ -3,7 +3,7 @@ import { fetchPlan, UserPlan } from "../services/plan-api";
 
 const DEV_SKIP_PLAN_MOCK: UserPlan = {
   hasPlan: true,
-  channelsLimit: 5,
+  channelsLimit: 999,
   analysesPerMonth: 1000,
   analysesUsedThisMonth: 0,
   currentUsages: 1000,
@@ -47,9 +47,7 @@ export function usePlan(userId: string | undefined) {
     ? plan.hasPlan && plan.currentUsages > 0
     : false;
 
-  const canAddChannel = plan
-    ? plan.hasPlan
-    : false;
+  const canAddChannel = plan?.hasPlan ?? false;
 
   return {
     plan,

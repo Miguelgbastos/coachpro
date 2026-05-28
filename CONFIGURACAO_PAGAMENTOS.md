@@ -73,9 +73,9 @@ npm run build
 
 ## Fluxo resumido
 
-1. **Landing (outro domínio)** → redireciona para o app em `https://app.coachpro.ia.br/?checkout=1&channels=X&leads=Y`
+1. **Landing (outro domínio)** → redireciona para o app em `https://app.coachpro.ia.br/?checkout=1&analyses=Y`
 2. **App** → Se não logado, mostra login. Após login, chama `POST /api/checkout/create` e redireciona para a **URL do Stripe Checkout**
-3. **Stripe Checkout** → Utilizador paga; assinatura mensal (BRL) com valor dinâmico (canais × R$99 + leads × R$1)
+3. **Stripe Checkout** → Utilizador paga; assinatura mensal (BRL) com valor dinâmico (análises × R$1)
 4. **Webhook** → `checkout.session.completed` → backend cria/atualiza `user_plans` e regista `payments` (plano inicial); fluxo **guest** atualiza `pending_subscriptions` até o utilizador fazer claim em `POST /api/me/claim-pending`
 5. **Renovação** → `invoice.paid` com `billing_reason` de ciclo → backend estende `period_end` em `user_plans` e regista renovação em `payments`
 
