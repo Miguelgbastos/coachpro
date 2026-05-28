@@ -112,7 +112,7 @@ export const CriteriaOnboardingWizard: React.FC<CriteriaOnboardingWizardProps> =
           <p className="text-slate-800 font-bold mb-2">Nenhuma pergunta disponível</p>
           <p className="text-sm text-slate-500 mb-6">
             Este framework não tem perguntas configuradas para o modo {mode === "quick" ? "rápido" : "completo"}.
-            Verifique `question_groups` e `configuration_questions` no Supabase.
+            Verifique `frameworks_infos` no Supabase.
           </p>
           <button
             type="button"

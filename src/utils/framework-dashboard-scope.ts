@@ -25,7 +25,7 @@ const ALL_PILLAR_KEYS: PillarKey[] = [
   "rapport",
 ];
 
-/** Subconjuntos por código de framework (tabela `frameworks.code`, normalizado). */
+/** Subconjuntos por código de framework (tabela `frameworks_infos.code`, normalizado). */
 const SCOPE_BY_CODE: Record<
   string,
   { pillars: PillarKey[]; adherence: AdherenceCardDef[] }

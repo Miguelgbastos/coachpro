@@ -13,10 +13,8 @@ if (!url || !key) {
 const supabase = createClient(url, key);
 
 const BUCKETS = [
-  { jsonKey: "perguntas_base_rapida", mode: "quick", scope: "shared" },
-  { jsonKey: "perguntas_base_completo", mode: "full", scope: "shared" },
-  { jsonKey: "perguntas_exclusivas_rapido", mode: "quick", scope: "exclusive" },
-  { jsonKey: "perguntas_exclusivas_completo", mode: "full", scope: "exclusive" },
+  { jsonKey: "perguntas_universais", mode: "full", scope: "shared" },
+  { jsonKey: "perguntas_exclusivas", mode: "full", scope: "exclusive" },
 ];
 
 const isQuestion = (x) =>
@@ -28,13 +26,13 @@ const isQuestion = (x) =>
   typeof x.label === "string";
 
 const main = async () => {
-  const { data: fqRows, error: fqErr } = await supabase
-    .from("frameworks_questions")
+  const { data: fiRows, error: fiErr } = await supabase
+    .from("frameworks_infos")
     .select("*")
     .order("display_order", { ascending: true });
 
-  if (fqErr) {
-    console.error("frameworks_questions:", fqErr.message);
+  if (fiErr) {
+    console.error("frameworks_infos:", fiErr.message);
     process.exit(1);
   }
 
@@ -52,11 +50,11 @@ const main = async () => {
   let insertedGroups = 0;
   let insertedQuestions = 0;
 
-  for (const fq of fqRows ?? []) {
-    const frameworkId = fq.id;
+  for (const fi of fiRows ?? []) {
+    const frameworkId = fi.id;
 
     for (const bucket of BUCKETS) {
-      const raw = fq[bucket.jsonKey];
+      const raw = fi[bucket.jsonKey];
       if (!Array.isArray(raw)) continue;
 
       for (let sortOrder = 0; sortOrder < raw.length; sortOrder += 1) {
@@ -122,7 +120,7 @@ const main = async () => {
           placeholder: q.placeholder ?? null,
           help_text: q.helpText ?? null,
           sort_order: sortOrder,
-          metadata: { source: "frameworks_questions", framework_code: fq.code },
+          metadata: { source: "frameworks_infos", framework_code: fi.code },
         });
 
         if (cqErr) {

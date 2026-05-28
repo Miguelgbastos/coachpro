@@ -30,7 +30,7 @@ export interface PromptResponse {
 
 export type SaveCriteriaOptions = {
   /**
-   * UUID do framework (`frameworks.id`). Define `framework_ids` no playbook.
+   * UUID do framework (`frameworks_infos.id`). Define `framework_ids` no playbook.
    * `null` = playbook sem framework específico (array vazio).
    * `undefined` = não altera lógica de seleção ao procurar linha existente (usa a mais recente).
    */

@@ -31,7 +31,7 @@ export const CriteriaFrameworkPicker: React.FC<CriteriaFrameworkPickerProps> = (
           setFrameworks(rows);
           if (rows.length === 0) {
             setError(
-              "Nenhum framework encontrado. Verifique as tabelas frameworks e configuration_questions no Supabase.",
+              "Nenhum framework encontrado. Verifique a tabela frameworks_infos no Supabase.",
             );
           }
         }
