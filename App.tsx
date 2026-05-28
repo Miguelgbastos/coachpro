@@ -51,7 +51,7 @@ import { isKommoSyncDebug, kommoSyncLog } from "./src/utils/kommo-sync-debug";
 
 type AuthPage = "login" | "register" | "reset";
 
-type OnboardingPhase = "idle" | "instance" | "questions";
+type OnboardingPhase = "idle" | "instance" | "questions" | "criteria";
 
 // Constantes para localStorage
 const STORAGE_KEY_SESSIONS = "whatsapp_coach_sessions";
@@ -641,10 +641,63 @@ const App: React.FC = () => {
   const [onboardingPhase, setOnboardingPhase] = useState<OnboardingPhase>("idle");
   const [onboardingReady, setOnboardingReady] = useState(false);
   const [instanceOnboardingDismissed, setInstanceOnboardingDismissed] = useState(false);
+  /** Utilizador fechou/pulou onboarding — não forçar telas anteriores. */
+  const [onboardingDismissed, setOnboardingDismissed] = useState(false);
+  /** Bloqueia o useEffect inicial de reabrir fases já concluídas. */
+  const onboardingFlowLockRef = useRef(false);
+  const connectionsSnapshotRef = useRef(connections);
+
+  useEffect(() => {
+    connectionsSnapshotRef.current = connections;
+  }, [connections]);
 
   useEffect(() => {
     setInstanceOnboardingDismissed(false);
+    setOnboardingDismissed(false);
+    onboardingFlowLockRef.current = false;
   }, [user?.id]);
+
+  const enterAppFromOnboarding = () => {
+    onboardingFlowLockRef.current = true;
+    setOnboardingDismissed(true);
+    setShowCriteriaSetup(false);
+    setNewConnectedInstanceId(null);
+    setOnboardingPhase("idle");
+    setForceShowWelcome(false);
+    setShowQRScanner(false);
+    setIsConnected(true);
+  };
+
+  const advanceToInstanceOnboarding = () => {
+    onboardingFlowLockRef.current = true;
+    setShowCriteriaSetup(false);
+    setNewConnectedInstanceId(null);
+    setOnboardingPhase("instance");
+    setForceShowWelcome(true);
+    setIsConnected(false);
+  };
+
+  const advanceToCriteriaOnboarding = (instanceId?: string | null) => {
+    onboardingFlowLockRef.current = true;
+    setShowCriteriaSetup(true);
+    setOnboardingPhase("criteria");
+    setForceShowWelcome(false);
+    setShowQRScanner(false);
+    setIsConnected(true);
+    if (instanceId) {
+      setNewConnectedInstanceId(instanceId);
+    }
+  };
+
+  const finishOnboardingFlow = () => {
+    onboardingFlowLockRef.current = true;
+    setShowCriteriaSetup(false);
+    setNewConnectedInstanceId(null);
+    setOnboardingPhase("idle");
+    setForceShowWelcome(false);
+    setShowQRScanner(false);
+    setIsConnected(true);
+  };
 
   /**
    * Incrementado ao alterar Kommo manualmente para ignorar resultados tardios do
@@ -782,7 +835,7 @@ const App: React.FC = () => {
     run();
   }, [user, loadingConnections]);
 
-  // Pós-login: instância → critérios (se faltarem) → app
+  // Pós-login: perguntas → instância → heat map (linear; não reabrir fases concluídas)
   useEffect(() => {
     if (!user?.id) {
       setOnboardingReady(false);
@@ -793,28 +846,37 @@ const App: React.FC = () => {
       return;
     }
 
+    if (onboardingDismissed || onboardingFlowLockRef.current) {
+      setOnboardingReady(true);
+      return;
+    }
+
     let cancelled = false;
 
     void (async () => {
       if (isMember) {
         if (cancelled) return;
-        setOnboardingPhase("idle");
-        setForceShowWelcome(false);
-        setShowCriteriaSetup(false);
-        setIsConnected(true);
+        finishOnboardingFlow();
         setOnboardingReady(true);
         return;
       }
 
+      const currentConnections = connectionsSnapshotRef.current;
+
       await supabasePersistence.syncKommoInstanceRecord(dataUserId);
-      await supabasePersistence.syncWhatsappInstanceRecords(dataUserId, connections);
+      await supabasePersistence.syncWhatsappInstanceRecords(
+        dataUserId,
+        currentConnections,
+      );
       await supabasePersistence.reconcileInstancesFromConversations(dataUserId);
 
-      const [savedInstances, kommoRow, hasCriteria] = await Promise.all([
-        supabasePersistence.getInstances(dataUserId),
-        supabasePersistence.getKommoWebhook(dataUserId),
-        supabasePersistence.hasSavedCriteria(dataUserId),
-      ]);
+      const [savedInstances, kommoRow, hasQuestionnaire, hasPlaybook] =
+        await Promise.all([
+          supabasePersistence.getInstances(dataUserId),
+          supabasePersistence.getKommoWebhook(dataUserId),
+          supabasePersistence.hasCompletedQuestionnaire(dataUserId),
+          supabasePersistence.hasPlaybookCriteria(dataUserId),
+        ]);
       if (cancelled) return;
 
       const hasKommo = isKommoWebhookRowActive(kommoRow);
@@ -823,7 +885,7 @@ const App: React.FC = () => {
           String((row as { status?: string }).status || "").toLowerCase() ===
           "connected",
       );
-      const hasActiveConnection = connections.some(
+      const hasActiveConnection = currentConnections.some(
         (c) => c.status === "active" || c.status === "connecting",
       );
       const hasInstance =
@@ -836,13 +898,9 @@ const App: React.FC = () => {
         setHasKommoWebhook(true);
       }
 
-      if (hasInstance && hasCriteria) {
-        setOnboardingPhase("idle");
-        setForceShowWelcome(false);
-        setShowCriteriaSetup(false);
-        setIsConnected(true);
-        setInstanceOnboardingDismissed(true);
-      } else if (!hasCriteria) {
+      onboardingFlowLockRef.current = true;
+
+      if (!hasQuestionnaire) {
         setOnboardingPhase("questions");
         setShowCriteriaSetup(true);
         setForceShowWelcome(false);
@@ -851,11 +909,13 @@ const App: React.FC = () => {
         setForceShowWelcome(true);
         setShowCriteriaSetup(false);
         setIsConnected(false);
-      } else {
-        setOnboardingPhase("idle");
+      } else if (!hasPlaybook && hasInstance) {
+        setOnboardingPhase("criteria");
+        setShowCriteriaSetup(true);
         setForceShowWelcome(false);
-        setShowCriteriaSetup(false);
-        setIsConnected(hasInstance || hasActiveConnection);
+        setIsConnected(true);
+      } else {
+        finishOnboardingFlow();
       }
 
       setOnboardingReady(true);
@@ -864,7 +924,16 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, dataUserId, accountLoading, isMember, loadingConnections, hasLoadedFromStorage, connections, instanceOnboardingDismissed]);
+  }, [
+    user?.id,
+    dataUserId,
+    accountLoading,
+    isMember,
+    loadingConnections,
+    hasLoadedFromStorage,
+    instanceOnboardingDismissed,
+    onboardingDismissed,
+  ]);
 
   useEffect(() => {
     if (!user?.id || accountLoading) return;
@@ -1544,7 +1613,7 @@ const App: React.FC = () => {
     }) => {
       if (data?.instanceId && user?.id) {
         const instId = data.instanceId;
-        const conn = connections.find((c) => c.id === instId);
+        const conn = connectionsSnapshotRef.current.find((c) => c.id === instId);
         void supabasePersistence.saveInstance(
           dataUserId,
           instId,
@@ -1553,16 +1622,12 @@ const App: React.FC = () => {
           "connected",
         );
       }
-      setInstanceOnboardingDismissed(true);
-      setOnboardingPhase("idle");
-      setForceShowWelcome(false);
-      setShowQRScanner(false);
-      setIsConnected(true);
       void loadInstances();
       if (data?.instanceId) {
-        console.log("📥 Instância conectada; solicitando histórico:", data.instanceId);
         whatsappAPI.fetchHistory(data.instanceId, 200).catch((err) => {
-          if (import.meta.env.DEV) console.error("Erro ao buscar histórico:", data.instanceId, err);
+          if (import.meta.env.DEV) {
+            console.error("Erro ao buscar histórico:", data.instanceId, err);
+          }
         });
       }
     };
@@ -1900,10 +1965,6 @@ const App: React.FC = () => {
   const handleConnectWhatsApp = async (instanceId?: string) => {
     try {
       setShowQRScanner(false);
-      setInstanceOnboardingDismissed(true);
-      setOnboardingPhase("idle");
-      setForceShowWelcome(false);
-      setIsConnected(true);
 
       const instances = await loadInstances();
       const activeInstanceIds = new Set(instances.map((i) => i.id));
@@ -1928,25 +1989,26 @@ const App: React.FC = () => {
         );
       }
 
-      if (instanceId) {
-        setNewConnectedInstanceId(instanceId);
+      await loadInstances();
+
+      if (onboardingDismissed) {
+        finishOnboardingFlow();
+        return;
       }
 
-      const targetId = instanceId || instances[0]?.id;
-      if (targetId && !instanceCriteria.has(targetId)) {
-        const hasWorkspaceCriteria = user?.id
-          ? await supabasePersistence.hasSavedCriteria(dataUserId)
-          : false;
-
-        if (!hasWorkspaceCriteria && onboardingPhase !== "instance") {
-          setNewConnectedInstanceId(targetId);
-          setShowCriteriaSetup(true);
-        } else {
-          setShowCriteriaSetup(false);
-          setNewConnectedInstanceId(null);
-          void refreshCriteriaFromSupabase();
+      if (onboardingPhase === "instance" || onboardingPhase === "questions") {
+        const hasPlaybook = user?.id
+          ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
+          : true;
+        if (!hasPlaybook) {
+          advanceToCriteriaOnboarding(instanceId);
+          return;
         }
+        finishOnboardingFlow();
+        return;
       }
+
+      finishOnboardingFlow();
     } catch (error) {
       console.error("Erro ao conectar:", error);
     }
@@ -2307,63 +2369,53 @@ const App: React.FC = () => {
     if (targetId) {
       updateInstanceCriteria(targetId, criteria, generatedPrompt);
     }
-    setShowCriteriaSetup(false);
-    setNewConnectedInstanceId(null);
 
-    const savedInstances = user?.id
-      ? await supabasePersistence.getInstances(dataUserId)
-      : [];
-    const hasInstance =
-      connections.length > 0 ||
-      (savedInstances?.length ?? 0) > 0 ||
-      hasKommoWebhook;
-
-    if (hasInstance) {
-      setOnboardingPhase("idle");
-      setForceShowWelcome(false);
-      setIsConnected(true);
+    if (onboardingPhase === "questions") {
+      advanceToInstanceOnboarding();
       return;
     }
 
-    setOnboardingPhase("instance");
-    setForceShowWelcome(true);
-    setIsConnected(false);
+    if (onboardingPhase === "criteria") {
+      finishOnboardingFlow();
+      void refreshCriteriaFromSupabase();
+      return;
+    }
+
+    finishOnboardingFlow();
+    void refreshCriteriaFromSupabase();
   };
 
   const handleSkipCriteriaSetup = () => {
-    setShowCriteriaSetup(false);
-    setNewConnectedInstanceId(null);
+    enterAppFromOnboarding();
     setCurrentView("dashboard");
-    setIsConnected(true);
-    setForceShowWelcome(false);
-    setOnboardingPhase("idle");
   };
 
   const handleDismissQuestionsOnboarding = () => {
-    setShowCriteriaSetup(false);
-    setNewConnectedInstanceId(null);
-    setOnboardingPhase("instance");
-    setForceShowWelcome(true);
-    setIsConnected(false);
+    enterAppFromOnboarding();
   };
 
   const handleBackToConnectionSelection = () => {
-    setShowCriteriaSetup(false);
-    setNewConnectedInstanceId(null);
-    setCurrentView("chats");
-    setIsConnected(false);
-    setForceShowWelcome(true);
-    if (onboardingPhase === "instance") {
-      setOnboardingPhase("instance");
-    }
+    enterAppFromOnboarding();
   };
 
-  const handleCompleteInstanceOnboarding = () => {
+  const handleCompleteInstanceOnboarding = async () => {
     setInstanceOnboardingDismissed(true);
-    setOnboardingPhase("idle");
-    setForceShowWelcome(false);
     setShowQRScanner(false);
-    setIsConnected(true);
+
+    if (onboardingDismissed) {
+      finishOnboardingFlow();
+      return;
+    }
+
+    const hasPlaybook = user?.id
+      ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
+      : true;
+    if (!hasPlaybook) {
+      advanceToCriteriaOnboarding(connections[0]?.id ?? null);
+      return;
+    }
+
+    finishOnboardingFlow();
   };
 
   const handleDisconnectInstance = async (id: string) => {
@@ -3147,22 +3199,30 @@ const App: React.FC = () => {
       WORKSPACE_CRITERIA_FLOW_ID;
 
     const isQuestionsOnboarding = onboardingPhase === "questions";
+    const isCriteriaOnboarding = onboardingPhase === "criteria";
 
     return (
       <DashboardCriteriaEditFlow
         userId={dataUserId}
         instanceId={targetInstanceId}
         open
-        allowSkip={isQuestionsOnboarding}
-        requireAllAnswers
+        allowSkip={isQuestionsOnboarding || isCriteriaOnboarding}
+        requireAllAnswers={isQuestionsOnboarding}
         skipCriteriaStage={isQuestionsOnboarding}
+        overallProgress={
+          isCriteriaOnboarding
+            ? { step: 3, total: 3 }
+            : isQuestionsOnboarding
+              ? { step: 1, total: 3 }
+              : undefined
+        }
         onSkip={
-          isQuestionsOnboarding
+          isQuestionsOnboarding || isCriteriaOnboarding
             ? handleDismissQuestionsOnboarding
             : handleSkipCriteriaSetup
         }
         onClose={
-          isQuestionsOnboarding
+          isQuestionsOnboarding || isCriteriaOnboarding
             ? handleDismissQuestionsOnboarding
             : handleBackToConnectionSelection
         }
@@ -3180,55 +3240,41 @@ const App: React.FC = () => {
         webhookUrl={kommoConnect.webhookUrl}
         onClose={() => setKommoConnect({ open: false, webhookUrl: "" })}
         onProceed={async () => {
-          setForceShowWelcome(false);
           setKommoConnect({ open: false, webhookUrl: "" });
           try {
-            const hasWorkspaceCriteria = user?.id
-              ? await supabasePersistence.hasSavedCriteria(dataUserId)
-              : false;
-
             if (user?.id) {
               const row = await supabasePersistence.getKommoWebhook(dataUserId);
               setHasKommoWebhook(isKommoWebhookRowActive(row));
+              await supabasePersistence.syncKommoInstanceRecord(dataUserId);
             }
 
             await loadInstances();
 
-            if (hasWorkspaceCriteria) {
-              setNewConnectedInstanceId(null);
-              setShowCriteriaSetup(false);
-              void refreshCriteriaFromSupabase();
-              setOnboardingPhase("idle");
-              setForceShowWelcome(false);
-            } else if (onboardingPhase === "instance") {
-              setOnboardingPhase("idle");
-              setForceShowWelcome(false);
-            } else {
-              setNewConnectedInstanceId("kommo");
-              setShowCriteriaSetup(true);
+            if (onboardingDismissed) {
+              finishOnboardingFlow();
+              return;
             }
+
+            if (onboardingPhase === "instance") {
+              const hasPlaybook = user?.id
+                ? await supabasePersistence.hasPlaybookCriteria(dataUserId)
+                : true;
+              if (!hasPlaybook) {
+                advanceToCriteriaOnboarding("kommo");
+              } else {
+                finishOnboardingFlow();
+              }
+              return;
+            }
+
+            finishOnboardingFlow();
           } catch {
             publishNotice({
               title: "Erro ao continuar",
               message:
                 "Não foi possível verificar os critérios salvos. A sessão será aberta mesmo assim.",
             });
-            if (user?.id) {
-              try {
-                const row = await supabasePersistence.getKommoWebhook(dataUserId);
-                setHasKommoWebhook(isKommoWebhookRowActive(row));
-              } catch {
-                setHasKommoWebhook(false);
-              }
-            }
-            await loadInstances();
-            if (onboardingPhase === "instance") {
-              setOnboardingPhase("idle");
-              setForceShowWelcome(false);
-            } else if (onboardingPhase !== "instance") {
-              setNewConnectedInstanceId("kommo");
-              setShowCriteriaSetup(true);
-            }
+            finishOnboardingFlow();
           }
         }}
       />
@@ -3244,6 +3290,7 @@ const App: React.FC = () => {
           onConnect={handleAddConnection}
           onConnectKommo={handleConnectKommo}
           advanceLabel="Avançar"
+          stepLabel="Etapa 2 de 3"
           onSkip={handleCompleteInstanceOnboarding}
         />
         {kommoWebhookOverlay}

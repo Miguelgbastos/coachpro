@@ -1406,9 +1406,37 @@ export const supabasePersistence = {
   },
 
   /**
-   * Utilizador já configurou playbook (`analysis_playbooks`) ou completou onboarding (`customer_question_answers`).
+   * Utilizador já respondeu questionário (frameworks / universais / exclusivas).
    */
-  async hasSavedCriteria(userId: string): Promise<boolean> {
+  async hasCompletedQuestionnaire(userId: string): Promise<boolean> {
+    if (!supabase) return false;
+
+    const fwRes = await supabase
+      .from('customer_framework_selections')
+      .select('id')
+      .eq('workspace_id', userId)
+      .limit(1);
+    if ((fwRes.data?.length ?? 0) > 0) return true;
+
+    const cqaRes = await supabase
+      .from('customer_question_answers')
+      .select('id')
+      .eq('workspace_id', userId)
+      .limit(1);
+    if ((cqaRes.data?.length ?? 0) > 0) return true;
+
+    const legacyRes = await supabase
+      .from('criteria_answers')
+      .select('id')
+      .eq('user_id', userId)
+      .limit(1);
+    return (legacyRes.data?.length ?? 0) > 0;
+  },
+
+  /**
+   * Playbook / pilares Heat Map já configurados.
+   */
+  async hasPlaybookCriteria(userId: string): Promise<boolean> {
     if (!supabase) return false;
 
     const pbRes = await supabase
@@ -1416,28 +1444,28 @@ export const supabasePersistence = {
       .select('compiled_prompt, prompt_context')
       .eq('workspace_id', userId)
       .limit(1);
-    const pb = pbRes.data?.[0] as { compiled_prompt?: string; prompt_context?: unknown } | undefined;
+    const pb = pbRes.data?.[0] as
+      | { compiled_prompt?: string; prompt_context?: unknown }
+      | undefined;
     const pc = pb?.prompt_context as Record<string, unknown> | undefined;
-    const hasPlaybook =
+    return Boolean(
       pb &&
-      ((typeof pb.compiled_prompt === 'string' && pb.compiled_prompt.trim().length > 0) ||
-        (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0) ||
-        (typeof pc?.rapport === 'string' && pc.rapport.trim().length > 0));
-    if (hasPlaybook) return true;
+        ((typeof pb.compiled_prompt === 'string' &&
+          pb.compiled_prompt.trim().length > 0) ||
+          (typeof pc?.estrutura === 'string' && pc.estrutura.trim().length > 0) ||
+          (typeof pc?.rapport === 'string' && pc.rapport.trim().length > 0)),
+    );
+  },
 
-    const legacyRes = await supabase
-      .from('criteria_answers')
-      .select('id')
-      .eq('user_id', userId)
-      .limit(1);
-    if ((legacyRes.data?.length ?? 0) > 0) return true;
-
-    const cqaRes = await supabase
-      .from('customer_question_answers')
-      .select('id')
-      .eq('workspace_id', userId)
-      .limit(1);
-    return (cqaRes.data?.length ?? 0) > 0;
+  /**
+   * Utilizador já configurou playbook ou completou onboarding legado.
+   */
+  async hasSavedCriteria(userId: string): Promise<boolean> {
+    const [hasQuestionnaire, hasPlaybook] = await Promise.all([
+      this.hasCompletedQuestionnaire(userId),
+      this.hasPlaybookCriteria(userId),
+    ]);
+    return hasQuestionnaire || hasPlaybook;
   },
 
   /**

@@ -43,7 +43,8 @@ type DashboardCriteriaEditFlowProps = {
   initialFrameworkIds?: string[];
   skipCriteriaStage?: boolean;
   /** Exige resposta em cada pergunta antes de avançar. */
-  requireAllAnswers?: boolean;
+  /** Progresso global do onboarding (ex.: etapa 3 de 3 no heat map). */
+  overallProgress?: { step: number; total: number };
 };
 
 type ModalStage = "frameworks" | "universal" | "exclusive" | "criteria";
@@ -169,6 +170,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   initialFrameworkIds,
   skipCriteriaStage = false,
   requireAllAnswers = true,
+  overallProgress,
 }) => {
   const [loading, setLoading] = useState(false);
   const [frameworks, setFrameworks] = useState<FrameworkRow[]>([]);
@@ -350,6 +352,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
   );
 
   const titleLabel = useMemo(() => {
+    if (stage === "criteria") return "Painéis Heat Map";
     if (stage === "universal") return "Perguntas universais";
     if (stage === "frameworks") return "Escolha os frameworks";
     if (stage === "exclusive" && currentExclusiveStep) {
@@ -359,26 +362,26 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     return selectedFrameworkRows.map((f) => f.name).join(", ");
   }, [stage, selectedFrameworkRows, currentExclusiveStep]);
 
-  const questionStepsCount =
-    universalSteps.length + Math.max(exclusiveSteps.length, 0);
-  const frameworkStepCount = 1;
-  const criteriaStepCount = skipCriteriaStage ? 0 : 1;
-  const totalFlowSteps =
-    frameworkStepCount + questionStepsCount + criteriaStepCount;
+  const totalFlowSteps = useMemo(() => {
+    let count = 1;
+    if (universalSteps.length > 0) count += 1;
+    count += 1;
+    if (!skipCriteriaStage) count += 1;
+    return count;
+  }, [skipCriteriaStage, universalSteps.length]);
 
   const visualStepIndex = useMemo(() => {
     if (stage === "frameworks") return 1;
-    if (stage === "universal") return 1 + questionStepIndex + 1;
+    if (stage === "universal") return 2;
     if (stage === "exclusive") {
-      return 1 + universalSteps.length + 1 + questionStepIndex;
+      return universalSteps.length > 0 ? 3 : 2;
     }
-    return totalFlowSteps;
-  }, [
-    stage,
-    questionStepIndex,
-    universalSteps.length,
-    totalFlowSteps,
-  ]);
+    if (stage === "criteria") return totalFlowSteps;
+    return 1;
+  }, [stage, universalSteps.length, totalFlowSteps]);
+
+  const displayStepIndex = overallProgress?.step ?? visualStepIndex;
+  const displayTotalSteps = overallProgress?.total ?? totalFlowSteps;
 
   const stageSubtitle = useMemo(() => {
     if (stage === "universal") {
@@ -387,8 +390,14 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     if (stage === "frameworks") {
       return "Seleção de frameworks (pode escolher mais de um)";
     }
+    if (stage === "criteria") {
+      return "Configuração dos painéis Heat Map";
+    }
     if (stage === "exclusive" && currentExclusiveStep) {
       return `${currentExclusiveStep.frameworkName} (${currentExclusiveStep.stepInFramework}/${currentExclusiveStep.totalInFramework})`;
+    }
+    if (stage === "exclusive") {
+      return `Perguntas específicas (${questionStepIndex + 1}/${Math.max(exclusiveSteps.length, 1)})`;
     }
     return null;
   }, [stage, questionStepIndex, universalSteps.length, exclusiveSteps.length, currentExclusiveStep]);
@@ -636,11 +645,6 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     if (loading) return;
     setSaveError(null);
     if (stage === "frameworks") {
-      if (onSkip) {
-        onSkip();
-      } else {
-        onClose();
-      }
       return;
     }
     if (stage === "universal") {
@@ -776,10 +780,8 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     return isSaving ? "Salvando..." : "Salvar critérios";
   }, [stage, isQuestionLast, skipCriteriaStage, isSaving]);
 
-  const backButtonLabel = useMemo(() => {
-    if (stage === "frameworks") return allowSkip ? "Entrar no app" : "Anterior";
-    return "Anterior";
-  }, [stage, allowSkip]);
+  const backButtonLabel = "Anterior";
+  const showBackButton = stage !== "frameworks";
 
   if (!open) return null;
 
@@ -787,7 +789,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     <div
       className="fixed inset-0 z-[160] overflow-x-hidden overflow-y-auto overscroll-y-contain bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900"
       style={{ pointerEvents: "auto" }}
-      onClick={onSkip ?? onClose}
+      onClick={allowSkip && onSkip ? onSkip : undefined}
     >
       <div className="flex min-h-[100dvh] w-full min-w-0 items-start justify-center px-4 py-6 pb-12 sm:items-center sm:py-10">
         <div
@@ -809,7 +811,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                   </p>
                 ) : null}
                 <p className="text-sm text-slate-500 mt-1">
-                  Etapa {visualStepIndex} de {totalFlowSteps}
+                  Etapa {displayStepIndex} de {displayTotalSteps}
                 </p>
                 {suggestedFromDb && stage === "criteria" && (
                   <p className="text-xs text-emerald-700 mt-1">
@@ -839,11 +841,11 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
               </button>
             </div>
             <div className="flex gap-2 mt-4">
-              {Array.from({ length: totalFlowSteps }).map((_, i) => (
+              {Array.from({ length: displayTotalSteps }).map((_, i) => (
                 <div
                   key={i}
                   className={`h-1.5 flex-1 rounded-full transition-colors ${
-                    i + 1 <= visualStepIndex ? "bg-emerald-500" : "bg-slate-200"
+                    i + 1 <= displayStepIndex ? "bg-emerald-500" : "bg-slate-200"
                   }`}
                 />
               ))}
@@ -1015,13 +1017,15 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
           </div>
 
           <div className="p-6 border-t border-slate-200 flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={handleBack}
-              className="px-6 py-3 border border-slate-300 text-slate-700 font-bold rounded-xl hover:bg-slate-50 transition-colors"
-            >
-              {backButtonLabel}
-            </button>
+            {showBackButton ? (
+              <button
+                type="button"
+                onClick={handleBack}
+                className="px-6 py-3 border border-slate-300 text-slate-700 font-bold rounded-xl hover:bg-slate-50 transition-colors"
+              >
+                {backButtonLabel}
+              </button>
+            ) : null}
 
             <div className="flex-1" />
 
@@ -1041,7 +1045,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                 onClick={onSkip}
                 className="px-6 py-3 border border-slate-200 text-slate-600 font-bold rounded-xl hover:bg-slate-50 transition-colors"
               >
-                Pular
+                {overallProgress ? "Entrar no app" : "Pular"}
               </button>
             )}
 

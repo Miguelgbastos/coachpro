@@ -7,4 +7,6 @@ export interface WelcomeScreenProps {
     onSkip: () => void;
     /** Rótulo do botão de avançar sem conectar (ex.: onboarding). */
     advanceLabel?: string;
+    /** Indicador de progresso do onboarding (ex.: Etapa 2 de 3). */
+    stepLabel?: string;
   }

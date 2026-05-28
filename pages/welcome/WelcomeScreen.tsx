@@ -10,11 +10,17 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onConnectKommo,
   onSkip,
   advanceLabel = "Pular",
+  stepLabel,
 }) => {
   return (
     <div className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 p-6">
       <div className="w-full max-w-lg bg-white p-12 rounded-3xl shadow-xl text-center space-y-8 border border-slate-100 animate-fade-in">
         <div className="space-y-2">
+          {stepLabel ? (
+            <p className="text-xs font-bold uppercase tracking-wide text-emerald-600">
+              {stepLabel}
+            </p>
+          ) : null}
           <div className="w-16 h-16 bg-slate-100 rounded-2xl mx-auto flex items-center justify-center mb-4">
             <svg className="w-10 h-10 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z" />
