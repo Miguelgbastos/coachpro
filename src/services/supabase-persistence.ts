@@ -1,5 +1,10 @@
 import { supabase } from '../lib/supabase';
-import { registerInstanceOnServer } from './instances-api';
+import {
+  listInstancesOnServer,
+  registerInstanceOnServer,
+  removeInstanceOnServer,
+  updateInstanceStatusOnServer,
+} from './instances-api';
 import { isKommoWebhookRowActive } from '../utils/kommo-webhook-status';
 import { isKommoSyncDebug, kommoSyncLog } from '../utils/kommo-sync-debug';
 import { ChatSession, Message, CriteriaConfig, HeatmapAnalysis, SalesScript } from '../../types';
@@ -348,33 +353,13 @@ export const supabasePersistence = {
     phoneNumber?: string,
     status: 'connected' | 'disconnected' = 'connected',
   ): Promise<boolean> {
-    const registered = await registerInstanceOnServer({
+    void userId;
+    return registerInstanceOnServer({
       instanceId,
       name,
       phoneNumber,
       status,
     });
-    if (registered) return true;
-
-    if (!supabase) return false;
-    const now = new Date().toISOString();
-    const { error } = await supabase.from('instances').upsert(
-      {
-        user_id: userId,
-        instance_id: instanceId,
-        name,
-        status,
-        phone_number: phoneNumber || null,
-        connected_at: status === 'connected' ? now : null,
-        updated_at: now,
-      },
-      { onConflict: 'user_id,instance_id' },
-    );
-    if (error) {
-      console.warn('[supabasePersistence] saveInstance:', error.message);
-      return false;
-    }
-    return true;
   },
 
   /**
@@ -430,23 +415,13 @@ export const supabasePersistence = {
     instanceId: string,
     status: 'connected' | 'disconnected',
   ): Promise<void> {
-    if (!supabase) return;
-    const now = new Date().toISOString();
-    await supabase
-      .from('instances')
-      .update({
-        status,
-        connected_at: status === 'connected' ? now : null,
-      })
-      .eq('user_id', userId)
-      .eq('instance_id', instanceId);
+    void userId;
+    await updateInstanceStatusOnServer({ instanceId, status });
   },
 
   async removeInstance(userId: string, instanceId: string) {
-    if (!supabase) return;
-    await supabase.from('instances').delete()
-      .eq('user_id', userId)
-      .eq('instance_id', instanceId);
+    void userId;
+    await removeInstanceOnServer(instanceId);
   },
 
   /**
@@ -535,14 +510,15 @@ export const supabasePersistence = {
     const convDel = await supabase.from('conversations').delete().eq('user_id', userId).eq('instance_id', trimmed);
     fail('conversations', convDel.error);
 
-    const instDel = await supabase.from('instances').delete().eq('user_id', userId).eq('instance_id', trimmed);
-    fail('instances', instDel.error);
+    const instDel = await removeInstanceOnServer(trimmed);
+    if (!instDel) {
+      throw new Error('instances: não foi possível remover o registo da instância');
+    }
   },
 
   async getInstances(userId: string) {
-    if (!supabase) return [];
-    const { data } = await supabase.from('instances').select('*').eq('user_id', userId);
-    return data || [];
+    void userId;
+    return listInstancesOnServer();
   },
 
   // ==================== CONVERSATIONS ====================
