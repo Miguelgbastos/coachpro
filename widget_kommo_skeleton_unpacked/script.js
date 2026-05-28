@@ -19,6 +19,7 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
   var TEAM_KOMMO_USERS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/kommo-users";
   var TEAM_MAPPINGS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/user-mappings";
   var TEAM_MEMBERS_URL = COACHPRO_APP_ORIGIN + "/api/kommo/widget/team/members";
+  var ACCOUNT_MEMBERS_URL = COACHPRO_APP_ORIGIN + "/api/account-members";
   var SETTINGS_TAB_KEY = "coachpro_widget_settings_tab_v1";
 
   var kommoOauthState = {
@@ -282,6 +283,94 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
       }
     }
     return null;
+  };
+
+  /**
+   * Lista completa para o dropdown: administrador + todos os registos em account_members
+   * (via /api/account-members), sem filtrar só por can_run_analysis.
+   */
+  var normalizeMembersForDropdown = function (rows, account) {
+    var options = [];
+    var seen = {};
+
+    var pushOption = function (opt) {
+      var uid = trimStr(opt.user_id);
+      if (!uid || seen[uid]) return;
+      seen[uid] = true;
+      options.push(opt);
+    };
+
+    var apiRows = Array.isArray(rows) ? rows : [];
+    for (var i = 0; i < apiRows.length; i++) {
+      var r = apiRows[i] || {};
+      var uid = trimStr(r.memberUserId || r.member_user_id);
+      if (!uid) continue;
+      var email = trimStr(r.memberEmail || r.member_email);
+      var role = trimStr(r.role) === "owner" ? "owner" : "member";
+      var status = trimStr(r.status) || "active";
+      var label = email || uid.substring(0, 8) + "…";
+      if (role === "owner") {
+        label += " (Administrador)";
+      } else {
+        label += " (Membro)";
+      }
+      if (status === "disabled") {
+        label += " [inativo]";
+      }
+      pushOption({
+        user_id: uid,
+        email: email,
+        role: role,
+        status: status,
+        label: label,
+      });
+    }
+
+    if (account && account.workspace_user_id) {
+      var ownerEmail = trimStr(account.email || "");
+      pushOption({
+        user_id: trimStr(account.workspace_user_id),
+        email: ownerEmail,
+        role: "owner",
+        status: "active",
+        label: ownerEmail
+          ? ownerEmail + " (Administrador)"
+          : "Administrador da conta",
+      });
+    }
+
+    options.sort(function (a, b) {
+      if (a.role === "owner" && b.role !== "owner") return -1;
+      if (b.role === "owner" && a.role !== "owner") return 1;
+      return String(a.label || "").localeCompare(String(b.label || ""), "pt-BR");
+    });
+
+    return options;
+  };
+
+  var loadAccountMembersFull = function (done) {
+    var auth = readAuthSession();
+    if (!auth || !auth.access_token) {
+      if (done) done();
+      return;
+    }
+    $.ajax({
+      url: ACCOUNT_MEMBERS_URL,
+      method: "GET",
+      timeout: 20000,
+      headers: buildAuthHeaders(auth),
+      dataType: "json",
+      success: function (res) {
+        var rows = res && res.members ? res.members : [];
+        if (rows.length > 0) {
+          teamState.members = normalizeMembersForDropdown(rows, teamState.account);
+        }
+        if (done) done();
+      },
+      error: function () {
+        if (done) done();
+      },
+    });
   };
 
   var loadTeamBootstrap = function (done) {
@@ -924,7 +1013,17 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
             can_view_dashboard: true,
           }),
           success: function (res) {
-            teamState.members = res && res.members ? res.members : teamState.members;
+            if (res && res.members && res.members.length) {
+              teamState.members = normalizeMembersForDropdown(
+                res.members,
+                teamState.account,
+              );
+            } else {
+              loadAccountMembersFull(function () {
+                scheduleMountSettings();
+              });
+              return;
+            }
             $("#wt-new-member-email").val("");
             $("#wt-new-member-password").val("");
             $status.html('<span style="color:#276749;">Usuário criado com sucesso.</span>');
@@ -967,12 +1066,14 @@ define(["jquery", "underscore", "twigjs"], function ($, _, Twig) {
         bindSettingsButtons();
       };
       loadTeamBootstrap(function () {
-        if (mountSettingsPanel()) {
-          afterPaint();
-          return;
-        }
-        tries += 1;
-        if (tries < 80) window.setTimeout(tick, 120);
+        loadAccountMembersFull(function () {
+          if (mountSettingsPanel()) {
+            afterPaint();
+            return;
+          }
+          tries += 1;
+          if (tries < 80) window.setTimeout(tick, 120);
+        });
       });
     };
     tick();
