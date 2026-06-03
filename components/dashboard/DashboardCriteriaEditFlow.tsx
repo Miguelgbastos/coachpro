@@ -859,7 +859,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
         questionsById={questionsById as Record<string, QuestionDefinition>}
         description={
           stage === "universal"
-            ? "Estas perguntas aplicam-se a qualquer método de vendas e personalizam a análise da IA."
+            ? "14 macrotemas universais — aplicam-se a qualquer método de vendas e personalizam a análise da IA."
             : `Perguntas específicas do framework ${currentExclusiveStep?.frameworkName ?? ""}.`
         }
       />

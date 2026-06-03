@@ -5,6 +5,10 @@ import type {
   QuestionDefinition,
   QuestionOption,
 } from "./types";
+import {
+  LEGACY_UNIVERSAL_ANSWER_KEYS,
+  UNIVERSAL_ANSWER_LABELS,
+} from "./universal-questions";
 
 const BLOCO_IDS: BlocoId[] = [
   "contexto",
@@ -15,7 +19,18 @@ const BLOCO_IDS: BlocoId[] = [
 ];
 
 /** Perguntas removidas do catálogo — respostas salvas são descartadas ao carregar. */
-export const REMOVED_ANSWER_KEYS = new Set(["spinProbDorReal"]);
+export const REMOVED_ANSWER_KEYS = new Set<string>([
+  "spinProbDorReal",
+  ...LEGACY_UNIVERSAL_ANSWER_KEYS,
+]);
+
+export const isRemovedAnswerKey = (key: string): boolean =>
+  REMOVED_ANSWER_KEYS.has(key);
+
+export const getCriteriaAnswerLabel = (answerKey: string): string =>
+  UNIVERSAL_ANSWER_LABELS[answerKey] ??
+  FRAMEWORK_ANSWER_LABELS[answerKey] ??
+  answerKey.replace(/_/g, " ");
 
 /** yesNo antigo → valores select atuais (SPIN: ainda select). Sim = 1ª opção. */
 export const LEGACY_BOOLEAN_TO_SELECT: Record<string, { true: string; false: string }> = {
@@ -55,7 +70,7 @@ const LEGACY_SELECT_TO_TEXT: Record<string, Record<string, string>> = {
   },
 };
 
-/** Rótulos legíveis no prompt de critérios (answerKey → título). */
+/** Rótulos legíveis no prompt de critérios — perguntas exclusivas por framework. */
 export const FRAMEWORK_ANSWER_LABELS: Record<string, string> = {
   spinSitConfirmarOuAssumir: "Na resposta ao cliente, o vendedor deve",
   spinNecProporOuConcluir: "Na condução da venda, o vendedor deve",

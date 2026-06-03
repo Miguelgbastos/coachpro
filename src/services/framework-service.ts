@@ -2,7 +2,7 @@ import { supabase } from "../lib/supabase";
 import type { BlocoId, QuestionDefinition } from "../../components/criteria-onboarding/types";
 import { readClientCache, removeClientCache, writeClientCache } from "../utils/client-cache";
 
-const FRAMEWORK_CATALOG_CACHE_KEY = "frameworks_catalog_v2";
+const FRAMEWORK_CATALOG_CACHE_KEY = "frameworks_catalog_v3";
 const FRAMEWORK_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type FrameworkRow = {

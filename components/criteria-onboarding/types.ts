@@ -1,6 +1,5 @@
 /**
- * Tipos do onboarding de critérios (24 perguntas em 5 blocos).
- * Suporta modo rápido (~8 perguntas) ou completo (24).
+ * Tipos do onboarding de critérios (14 macrotemas universais + exclusivas por framework).
  */
 
 export type OnboardingMode = "quick" | "full";
