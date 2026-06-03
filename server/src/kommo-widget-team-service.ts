@@ -127,57 +127,123 @@ export const listKommoWidgetMemberOptions = async (
   return options.filter((o) => o.user_id.length > 0);
 };
 
+const parseKommoUserRow = (raw: unknown): KommoCrmUserOption | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const row = raw as Record<string, unknown>;
+  const id = Number(row.id);
+  if (!Number.isFinite(id) || id <= 0) return null;
+
+  const name = String(row.name ?? row.login ?? "").trim() || `Usuário ${id}`;
+  const email =
+    typeof row.email === "string" && row.email.trim()
+      ? row.email.trim()
+      : null;
+  const rights = row.rights as { is_active?: boolean } | undefined;
+  const isActive = rights?.is_active === true;
+
+  return { id, name, email, is_active: isActive };
+};
+
+const resolveKommoNextUrl = (baseUrl: string, href: string): string => {
+  const trimmed = href.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+  const base = baseUrl.replace(/\/+$/, "");
+  return trimmed.startsWith("/") ? `${base}${trimmed}` : `${base}/${trimmed}`;
+};
+
+const dedupeKommoCrmUsers = (
+  users: KommoCrmUserOption[],
+): KommoCrmUserOption[] => {
+  const byId = new Map<number, KommoCrmUserOption>();
+  for (const user of users) {
+    if (!user.is_active) continue;
+    if (!byId.has(user.id)) {
+      byId.set(user.id, user);
+    }
+  }
+
+  const sorted = [...byId.values()].sort((a, b) => a.id - b.id);
+  const seenEmails = new Set<string>();
+  const seenNames = new Set<string>();
+  const result: KommoCrmUserOption[] = [];
+
+  for (const user of sorted) {
+    const emailKey = user.email?.trim().toLowerCase() ?? "";
+    if (emailKey && seenEmails.has(emailKey)) continue;
+
+    const nameKey = user.name.trim().toLowerCase();
+    if (nameKey && seenNames.has(nameKey)) continue;
+
+    if (emailKey) seenEmails.add(emailKey);
+    if (nameKey) seenNames.add(nameKey);
+    result.push(user);
+  }
+
+  return result.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+};
+
 export const listKommoCrmUsers = async (params: {
   baseUrl: string;
   bearerToken: string;
 }): Promise<KommoCrmUserOption[]> => {
-  const url = `${params.baseUrl.replace(/\/+$/, "")}/api/v4/users`;
-  const response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${params.bearerToken}`,
-      Accept: "application/json",
-    },
-  });
-  const raw = await response.text();
-  let data: unknown = null;
-  try {
-    data = raw ? JSON.parse(raw) : null;
-  } catch {
-    data = null;
-  }
-  if (!response.ok) {
-    const message =
+  const baseUrl = params.baseUrl.replace(/\/+$/, "");
+  const headers = {
+    Authorization: `Bearer ${params.bearerToken}`,
+    Accept: "application/json",
+  };
+
+  const collected: KommoCrmUserOption[] = [];
+  let nextUrl: string | null = `${baseUrl}/api/v4/users?limit=250`;
+
+  while (nextUrl) {
+    const response = await fetch(nextUrl, { headers });
+    const raw = await response.text();
+    let data: unknown = null;
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok) {
+      const message =
+        typeof data === "object" &&
+        data &&
+        "detail" in data &&
+        typeof (data as { detail?: string }).detail === "string"
+          ? String((data as { detail: string }).detail)
+          : `Falha ao listar usuários Kommo (HTTP ${response.status}).`;
+      throw new Error(message);
+    }
+
+    const embedded =
+      typeof data === "object" && data && "_embedded" in data
+        ? (data as { _embedded?: { users?: unknown[] } })._embedded?.users
+        : null;
+    const users = Array.isArray(embedded) ? embedded : [];
+
+    for (const row of users) {
+      const parsed = parseKommoUserRow(row);
+      if (parsed) collected.push(parsed);
+    }
+
+    const nextHref =
       typeof data === "object" &&
       data &&
-      "detail" in data &&
-      typeof (data as { detail?: string }).detail === "string"
-        ? String((data as { detail: string }).detail)
-        : `Falha ao listar usuários Kommo (HTTP ${response.status}).`;
-    throw new Error(message);
+      "_links" in data &&
+      typeof (data as { _links?: { next?: { href?: string } } })._links?.next
+        ?.href === "string"
+        ? String(
+            (data as { _links: { next: { href: string } } })._links.next.href,
+          )
+        : "";
+    nextUrl = nextHref ? resolveKommoNextUrl(baseUrl, nextHref) : null;
   }
 
-  const embedded =
-    typeof data === "object" && data && "_embedded" in data
-      ? (data as { _embedded?: { users?: unknown[] } })._embedded?.users
-      : null;
-  const users = Array.isArray(embedded) ? embedded : [];
-
-  return users
-    .map((u) => {
-      const row = u as Record<string, unknown>;
-      const id = Number(row.id);
-      if (!Number.isFinite(id) || id <= 0) return null;
-      const name = String(row.name ?? row.login ?? "").trim() || `Usuário ${id}`;
-      const email =
-        typeof row.email === "string" && row.email.trim()
-          ? row.email.trim()
-          : null;
-      const rights = row.rights as { is_active?: boolean } | undefined;
-      const isActive = rights?.is_active !== false;
-      return { id, name, email, is_active: isActive };
-    })
-    .filter((u): u is KommoCrmUserOption => u !== null)
-    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  return dedupeKommoCrmUsers(collected);
 };
 
 export const getKommoWidgetUserMappings = async (

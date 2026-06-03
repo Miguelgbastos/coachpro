@@ -1,5 +1,9 @@
 import type { CriteriaConfig } from "../../types";
 import type { CriteriaOnboardingAnswers } from "../../components/criteria-onboarding/types";
+import {
+  FRAMEWORK_ANSWER_LABELS,
+  formatSelectValueForCriteria,
+} from "../../components/criteria-onboarding/question-value-utils";
 
 const KNOWN_CONTEXTO = new Set([
   "ticketMedio",
@@ -51,9 +55,10 @@ const appendDynamicAnswers = (
   if (!block) return;
   for (const [key, val] of Object.entries(block)) {
     if (knownKeys.has(key)) continue;
-    const formatted = formatAnswerValue(val);
+    const formatted = formatSelectValueForCriteria(key, val);
     if (!formatted.trim()) continue;
-    lines.push(`- ${key}: ${formatted}`);
+    const label = FRAMEWORK_ANSWER_LABELS[key] ?? key;
+    lines.push(`- ${label}: ${formatted}`);
   }
 };
 

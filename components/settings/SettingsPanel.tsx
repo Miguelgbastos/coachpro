@@ -34,11 +34,11 @@ const getStatusColor = (status: ConnectionInstance["status"]) => {
 const getStatusText = (status: ConnectionInstance["status"]) => {
   switch (status) {
     case "active":
-      return "ATIVO";
+      return "Conectado";
     case "connecting":
-      return "CONECTANDO";
+      return "Conectando";
     case "inactive":
-      return "INATIVO";
+      return "Inativo";
   }
 };
 
@@ -422,6 +422,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
 
                 <div className="space-y-6">
+                  {whatsappConnections.length > 0 && (
                   <div>
                     <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
                       WhatsApp
@@ -432,23 +433,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 key={conn.id}
                 className="p-4 sm:p-5 bg-[#161b22] border border-slate-800/80 rounded-xl shadow-sm"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-2 h-2 rounded-full ${getStatusColor(conn.status)}`}
+                      className={`w-2 h-2 rounded-full shrink-0 mt-1.5 ${getStatusColor(conn.status)}`}
                     />
-                    <div>
+                    <div className="min-w-0">
                       <span className="text-xs font-bold text-slate-200">
-                        {conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name}
+                        {conn.phoneNumber ? `+${conn.phoneNumber}` : "WhatsApp"}
                       </span>
-                      {conn.connectedAt && (
-                        <p className="text-[10px] text-slate-400">
-                          Conectado: {conn.connectedAt}
-                        </p>
-                      )}
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {conn.connectedAt
+                          ? `Conectado em ${conn.connectedAt}`
+                          : "Sincroniza conversas via WhatsApp Web"}
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span
                       className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                         conn.status === "active"
@@ -526,21 +527,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
                       ))}
-
-                      {whatsappConnections.length === 0 && (
-                        <div className="p-5 text-center bg-[#0a0d12] rounded-xl border border-dashed border-slate-800/80">
-                          <p className="text-xs text-slate-500">Nenhum WhatsApp conectado</p>
-                          <button
-                            type="button"
-                            onClick={onAddWhatsAppConnection}
-                            className="mt-2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
-                          >
-                            + Conectar WhatsApp
-                          </button>
-                        </div>
-                      )}
                     </div>
                   </div>
+                  )}
 
                   <div>
                     <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">

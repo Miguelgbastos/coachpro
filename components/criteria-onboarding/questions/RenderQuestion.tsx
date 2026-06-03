@@ -1,5 +1,6 @@
 import React from "react";
 import type { QuestionDefinition, CriteriaOnboardingAnswers } from "../types";
+import { normalizeSelectValue } from "../question-value-utils";
 import {
   QuestionText,
   QuestionTextLong,
@@ -70,7 +71,11 @@ export const RenderQuestion: React.FC<RenderQuestionProps> = ({ question, answer
           <QuestionSelect
             questionId={question.id}
             label={question.label}
-            value={typeof value === "string" ? value : ""}
+            value={normalizeSelectValue(
+              question.answerKey,
+              value,
+              question.options ?? [],
+            )}
             onChange={(v) => updateBloco(question.answerKey, v)}
             options={question.options ?? []}
             required={question.required}
