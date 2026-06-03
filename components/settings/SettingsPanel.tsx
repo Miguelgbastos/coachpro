@@ -3,6 +3,7 @@ import { CriteriaConfig } from "@/types";
 import { ConnectionInstance } from "../sidebar/types";
 import {
   supabasePersistence,
+  KOMMO_CHANNEL_INSTANCE_ID,
   type KommoWebhookRow,
 } from "@/src/services/supabase-persistence";
 import type { UserPlan } from "@/src/services/plan-api";
@@ -206,6 +207,23 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const kommoIsInactiveConfigured =
     kommoIsConfigured && !isKommoWebhookRowActive(kommoRow);
 
+  const whatsappConnections = React.useMemo(
+    () => connections.filter((conn) => conn.id !== KOMMO_CHANNEL_INSTANCE_ID),
+    [connections],
+  );
+
+  const kommoStatusLabel = kommoChannelActive
+    ? "Conectado"
+    : kommoIsInactiveConfigured
+      ? "Inativo"
+      : "Não configurado";
+
+  const kommoStatusClass = kommoChannelActive
+    ? "bg-blue-500/15 text-blue-300 border border-blue-500/30"
+    : kommoIsInactiveConfigured
+      ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+      : "bg-slate-700/50 text-slate-400 border border-slate-700/80";
+
   const handleConfigureCriteriaShortcut = () => {
     const hasChannel =
       connections.length > 0 ||
@@ -403,8 +421,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-3">
-            {connections.map((conn) => (
+                <div className="space-y-6">
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
+                      WhatsApp
+                    </h4>
+                    <div className="space-y-3">
+                      {whatsappConnections.map((conn) => (
               <div
                 key={conn.id}
                 className="p-4 sm:p-5 bg-[#161b22] border border-slate-800/80 rounded-xl shadow-sm"
@@ -429,10 +452,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     <span
                       className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
                         conn.status === "active"
-                          ? "bg-emerald-50 text-emerald-600"
+                          ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
                           : conn.status === "connecting"
-                            ? "bg-amber-50 text-amber-600"
-                            : "bg-slate-700/50 text-slate-400"
+                            ? "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                            : "bg-slate-700/50 text-slate-400 border border-slate-700/80"
                       }`}
                     >
                       {getStatusText(conn.status)}
@@ -452,7 +475,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                             setDeactivatingInstanceId(null);
                           }
                         }}
-                        className="px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-60"
+                        className="px-2 py-1 text-[10px] font-bold text-amber-400 hover:bg-amber-500/10 rounded-lg transition-all disabled:opacity-60"
                         title="Desativar conexão"
                         aria-label="Desativar conexão"
                       >
@@ -465,7 +488,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           e.stopPropagation();
                           onReconnect(conn.id);
                         }}
-                        className="px-2 py-1 text-[10px] font-bold text-emerald-600 hover:bg-emerald-50 rounded-lg transition-all"
+                        className="px-2 py-1 text-[10px] font-bold text-emerald-400 hover:bg-emerald-500/10 rounded-lg transition-all"
                         title="Tentar reconectar"
                         aria-label="Reconectar"
                       >
@@ -481,7 +504,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           label: conn.phoneNumber ? `+${conn.phoneNumber}` : conn.name,
                         });
                       }}
-                      className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-95"
+                      className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all active:scale-95"
                       title="Remover conexão"
                       aria-label="Remover conexão"
                     >
@@ -502,43 +525,53 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                 </div>
               </div>
-            ))}
+                      ))}
 
-            {/* Kommo CRM — mesma lista visual que uma instância */}
+                      {whatsappConnections.length === 0 && (
+                        <div className="p-5 text-center bg-[#0a0d12] rounded-xl border border-dashed border-slate-800/80">
+                          <p className="text-xs text-slate-500">Nenhum WhatsApp conectado</p>
+                          <button
+                            type="button"
+                            onClick={onAddWhatsAppConnection}
+                            className="mt-2 text-xs font-bold text-emerald-400 hover:text-emerald-300"
+                          >
+                            + Conectar WhatsApp
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <h4 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
+                      Kommo CRM
+                    </h4>
             <div className="p-4 sm:p-5 bg-[#161b22] border border-slate-800/80 rounded-xl shadow-sm">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-2 h-2 rounded-full bg-blue-500 shrink-0 mt-1.5" />
                   <div className="min-w-0">
                     <span className="text-xs font-bold text-slate-200">
-                      Kommo CRM
+                      Integração Kommo
                     </span>
                     <p className="text-[10px] text-slate-400 mt-0.5">
-                      Webhook para payloads do CRM (uma URL por conta)
+                      {kommoIsConfigured
+                        ? "Recebe leads e eventos do CRM via webhook"
+                        : "Conecte para sincronizar leads na aba Chat"}
                     </p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                      kommoChannelActive
-                        ? "bg-blue-50 text-blue-700"
-                        : kommoIsInactiveConfigured
-                          ? "bg-amber-50 text-amber-700"
-                          : "bg-slate-700/50 text-slate-400"
-                    }`}
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${kommoStatusClass}`}
                   >
-                    {kommoChannelActive
-                      ? "Webhook ativo"
-                      : kommoIsInactiveConfigured
-                        ? "Inativo"
-                        : "Não configurado"}
+                    {kommoStatusLabel}
                   </span>
                   {kommoIsInactiveConfigured && (
                     <button
                       type="button"
                       onClick={() => void onActivateKommoChannel()}
-                      className="px-2 py-1 text-[10px] font-bold text-blue-700 hover:bg-blue-50 rounded-lg transition-all"
+                      className="px-2 py-1 text-[10px] font-bold text-blue-300 hover:bg-blue-500/10 rounded-lg transition-all"
                       title="Ativar Kommo CRM"
                       aria-label="Ativar Kommo CRM"
                     >
@@ -560,7 +593,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                           setDeactivatingKommo(false);
                         }
                       }}
-                      className="px-2 py-1 text-[10px] font-bold text-amber-700 hover:bg-amber-50 rounded-lg transition-all disabled:opacity-60"
+                      className="px-2 py-1 text-[10px] font-bold text-amber-400 hover:bg-amber-500/10 rounded-lg transition-all disabled:opacity-60"
                       title="Desativar Kommo CRM"
                       aria-label="Desativar Kommo CRM"
                     >
@@ -575,7 +608,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         setKommoRemoveError(null);
                         setConfirmRemoveKommoOpen(true);
                       }}
-                      className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-95"
+                      className="p-1.5 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-all active:scale-95"
                       title="Remover integração Kommo CRM"
                       aria-label="Remover integração Kommo CRM"
                     >
@@ -617,7 +650,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               ) : (
                 <>
                   {kommoUrlToShow ? (
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <div className="mt-3">
+                      <p className="text-[10px] font-medium text-slate-500 uppercase tracking-wide mb-2">
+                        URL do webhook
+                      </p>
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                       <div className="flex-1 bg-[#0a0d12] border border-slate-700/80 rounded-lg px-4 py-2 text-sm font-mono text-slate-400 overflow-hidden text-ellipsis whitespace-nowrap min-w-0">
                         {kommoUrlToShow}
                       </div>
@@ -637,6 +674,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       >
                         {kommoWebhookCopied ? "Copiado" : "Copiar"}
                       </button>
+                      </div>
                     </div>
                   ) : null}
                   {kommoIsInactiveConfigured ? (
@@ -649,43 +687,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </div>
                   ) : null}
                   {!kommoUrlToShow && !kommoIsConfigured ? (
-                    <p className="mt-3 text-[11px] text-slate-500">
-                      Use «+ Adicionar Kommo CRM» para gerar o webhook ou a tela inicial com
-                      &quot;Conectar Kommo CRM&quot;. Se o registo já existe na tabela{" "}
-                      <code className="text-[10px]">webhooks_kommo</code> mas aparece como não
-                      configurado, falta política RLS de SELECT — execute{" "}
-                      <code className="text-[10px]">scripts/supabase-webhooks-kommo-rls.sql</code> no
-                      Supabase.
-                    </p>
+                    <div className="mt-3 p-4 text-center rounded-xl border border-dashed border-slate-800/80 bg-[#0a0d12]">
+                      <p className="text-xs text-slate-500 mb-2">Integração não configurada</p>
+                      <button
+                        type="button"
+                        onClick={() => void onPrepareKommoWebhook()}
+                        className="text-xs font-bold text-blue-400 hover:text-blue-300"
+                      >
+                        + Conectar Kommo CRM
+                      </button>
+                    </div>
                   ) : null}
                 </>
               )}
             </div>
-
-            {connections.length === 0 && !kommoUrlToShow && (
-              <div className="p-6 text-center bg-[#0a0d12] rounded-xl border-2 border-dashed border-slate-800/80">
-                <svg
-                  className="w-8 h-8 mx-auto text-slate-600 mb-2"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="2"
-                    d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"
-                  />
-                </svg>
-                <p className="text-xs text-slate-500">Nenhuma conexão WhatsApp ativa</p>
-                <button
-                  onClick={onAddWhatsAppConnection}
-                  className="mt-2 text-xs font-bold text-emerald-600 hover:text-emerald-700"
-                >
-                  Conectar WhatsApp
-                </button>
-              </div>
-            )}
+                  </div>
                 </div>
               </div>
             )}
