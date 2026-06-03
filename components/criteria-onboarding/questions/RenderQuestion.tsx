@@ -1,6 +1,6 @@
 import React from "react";
 import type { QuestionDefinition, CriteriaOnboardingAnswers } from "../types";
-import { normalizeSelectValue } from "../question-value-utils";
+import { normalizeSelectValue, normalizeTextLongValue } from "../question-value-utils";
 import {
   QuestionText,
   QuestionTextLong,
@@ -43,7 +43,7 @@ export const RenderQuestion: React.FC<RenderQuestionProps> = ({ question, answer
           <QuestionText
             questionId={question.id}
             label={question.label}
-            value={typeof value === "string" ? value : ""}
+            value={normalizeTextLongValue(question.answerKey, value)}
             onChange={(v) => updateBloco(question.answerKey, v)}
             required={question.required}
             placeholder={question.placeholder}
@@ -57,7 +57,7 @@ export const RenderQuestion: React.FC<RenderQuestionProps> = ({ question, answer
           <QuestionTextLong
             questionId={question.id}
             label={question.label}
-            value={typeof value === "string" ? value : ""}
+            value={normalizeTextLongValue(question.answerKey, value)}
             onChange={(v) => updateBloco(question.answerKey, v)}
             required={question.required}
             placeholder={question.placeholder}

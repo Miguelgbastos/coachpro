@@ -1,6 +1,6 @@
 /**
  * Provedor de LLM para análises — roteado pelo backend (chaves no servidor).
- * Gemini Structured Output + fallback OpenAI.
+ * OpenAI primário + fallback Gemini.
  */
 import { supabase } from "../lib/supabase";
 import type { LlmJsonSchema } from "./llm-response-schemas";
@@ -68,7 +68,7 @@ const callLlmBackend = async (
   }
 };
 
-/** Gera JSON para análises via backend (Gemini schema + OpenAI fallback). */
+/** Gera JSON para análises via backend (OpenAI primário + fallback Gemini). */
 export const generateAnalysisJson = async (
   systemInstruction: string,
   userText: string,

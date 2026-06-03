@@ -8,6 +8,7 @@ import {
   fetchFrameworks,
   getExclusiveQuestionsGroupedByFramework,
   getSharedQuestionsFromCatalog,
+  mergeQuestionsFromFrameworks,
   ONBOARDING_QUESTION_MODE,
   type FrameworkRow,
 } from "@/src/services/framework-service";
@@ -20,6 +21,7 @@ import {
 } from "@/components/criteria-onboarding/build-wizard-steps";
 import { StepMacrotema } from "@/components/criteria-onboarding/steps/StepMacrotema";
 import { validateQuestionsAnswered } from "@/components/criteria-onboarding/validate-onboarding-answers";
+import { sanitizeCriteriaAnswers } from "@/components/criteria-onboarding/question-value-utils";
 import { supabasePersistence } from "@/src/services/supabase-persistence";
 import { promptService } from "@/src/services/prompt-service";
 import { buildCriteriaFromAnswers, deriveCriteriaConfigFromAnswers } from "@/src/services/criteria-builder";
@@ -227,8 +229,20 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
                 : [];
       setSelectedFrameworkIds(selectedIds);
 
-      if (savedAnswers?.answers) {
-        setAnswers(savedAnswers.answers);
+      const selectedFrameworkRows = allFrameworks.filter((fw) =>
+        selectedIds.includes(fw.id),
+      );
+      const activeQuestions = mergeQuestionsFromFrameworks(
+        selectedFrameworkRows,
+        ONBOARDING_QUESTION_MODE,
+      );
+
+      const sanitizedSavedAnswers = savedAnswers?.answers
+        ? sanitizeCriteriaAnswers(savedAnswers.answers, activeQuestions)
+        : null;
+
+      if (sanitizedSavedAnswers) {
+        setAnswers(sanitizedSavedAnswers);
       } else {
         setAnswers({});
       }
@@ -268,7 +282,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
 
       const { stage: initialStage, stepIndex, isComplete } = resolveInitialFlowState(
         allFrameworks,
-        savedAnswers?.answers ?? null,
+        sanitizedSavedAnswers,
         selectedIds,
         { skipCriteriaStage },
       );
@@ -348,6 +362,12 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
     () => [...universalQuestions, ...exclusiveQuestions],
     [universalQuestions, exclusiveQuestions],
   );
+
+  const buildPersistableAnswers = (): CriteriaOnboardingAnswers =>
+    sanitizeCriteriaAnswers(
+      { ...answers, selectedFrameworkIds },
+      allQuestions,
+    );
 
   const questionsById = useMemo(
     () => questionsToById(allQuestions),
@@ -436,10 +456,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       );
     }
 
-    const mergedAnswers: CriteriaOnboardingAnswers = {
-      ...answers,
-      selectedFrameworkIds,
-    };
+    const mergedAnswers = buildPersistableAnswers();
 
     if (hasAnswerContent(mergedAnswers) || selectedFrameworkIds.length > 0) {
       await supabasePersistence.saveCriteriaAnswers(
@@ -535,10 +552,7 @@ export const DashboardCriteriaEditFlow: React.FC<DashboardCriteriaEditFlowProps>
       return;
     }
 
-    const mergedAnswers: CriteriaOnboardingAnswers = {
-      ...answers,
-      selectedFrameworkIds,
-    };
+    const mergedAnswers = buildPersistableAnswers();
 
     if (requireAllAnswers && allQuestions.length > 0) {
       const allById = questionsToById(allQuestions) as Record<string, QuestionDefinition>;

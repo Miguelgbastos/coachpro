@@ -2114,7 +2114,7 @@ app.get("/health", (req, res) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
-// Insights do dashboard (IA no backend; chave Gemini só no servidor)
+// Insights do dashboard (IA no backend; OpenAI primário + fallback Gemini)
 app.post("/api/llm/generate-json", requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const systemInstruction = String(req.body?.systemInstruction || "").trim();

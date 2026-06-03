@@ -1,10 +1,7 @@
 import { supabaseAdmin } from "../supabase-admin.js";
 import type { AIStageSuggestion, AISuggestionPayload, PipelineStage } from "./types.js";
 import { getPipelineStages, getLeadById } from "./kanban-stage-service.js";
-import {
-  GEMINI_MODELS,
-  buildGeminiGenerationConfig,
-} from "../gemini-config.js";
+import { generateAnalysisJson, getPrimaryLlmModelName } from "../llm-analysis-service.js";
 import { aiStageSuggestionJsonSchema } from "../llm-response-schemas.js";
 
 const db = (): any => {
@@ -12,53 +9,17 @@ const db = (): any => {
   return supabaseAdmin;
 };
 
-const getGeminiKey = (): string => {
-  const key = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY não configurada");
-  return key;
-};
+const STAGE_SUGGESTION_SYSTEM = `Você é um analista de vendas especializado em mover leads no pipeline comercial.
+Analise conversas entre vendedor e cliente e sugira o próximo estágio do pipeline para o lead.
 
-const callGemini = async (
-  prompt: string,
-  models: string[] = GEMINI_MODELS,
-): Promise<string> => {
-  const apiKey = getGeminiKey();
-  let lastError: unknown;
-
-  for (const model of models) {
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: buildGeminiGenerationConfig({
-              json: true,
-              responseJsonSchema: aiStageSuggestionJsonSchema,
-            }),
-          }),
-        },
-      );
-      if (!res.ok) {
-        const body = await res.text();
-        if (res.status === 404) continue;
-        throw new Error(`Gemini ${model}: ${res.status} ${body}`);
-      }
-      const json: any = await res.json();
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) throw new Error("Resposta vazia do Gemini");
-      return text;
-    } catch (err) {
-      lastError = err;
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("404") || msg.includes("NOT_FOUND")) continue;
-      throw err;
-    }
-  }
-  throw lastError ?? new Error("Nenhum modelo Gemini disponível.");
-};
+Regras:
+- Analise intenção de compra, objeções, urgência, pedidos de proposta/preço, ausência de resposta, confirmação de compra
+- "ganhou" só pode ser sugerido se houver confirmação explícita de compra/pagamento na conversa
+- "perdeu" exige sinais claros: desqualificação, cancelamento, inatividade longa com sinal textual
+- NÃO sugira regressões (ex: em_negociacao → qualificando) sem evidência forte
+- Se o lead está no estágio correto, retorne o estágio atual
+- A confiança (0.0 a 1.0) deve refletir a certeza baseada em evidência textual
+- Responda EXCLUSIVAMENTE em JSON válido com a estrutura solicitada no prompt do usuário`;
 
 const buildStageSuggestionPrompt = (params: {
   messages: Array<{ sender: string; text: string; timestamp?: string }>;
@@ -78,9 +39,7 @@ const buildStageSuggestionPrompt = (params: {
     ? `\n### Contexto de negócio / critérios configurados:\n${params.criteriaContext}\n`
     : "";
 
-  return `Você é um analista de vendas especializado em mover leads no pipeline comercial.
-
-Analise a conversa entre vendedor e cliente e sugira o próximo estágio do pipeline para este lead.
+  return `Analise a conversa e sugira o próximo estágio do pipeline para este lead.
 
 ### Estágio atual do lead: ${params.currentStageName}
 
@@ -91,14 +50,6 @@ ${criteria}
 
 ### Conversa (WhatsApp):
 ${conversation}
-
-### Regras:
-- Analise intenção de compra, objeções, urgência, pedidos de proposta/preço, ausência de resposta, confirmação de compra
-- "ganhou" só pode ser sugerido se houver confirmação explícita de compra/pagamento na conversa
-- "perdeu" exige sinais claros: desqualificação, cancelamento, inatividade longa com sinal textual
-- NÃO sugira regressões (ex: em_negociacao → qualificando) sem evidência forte
-- Se o lead está no estágio correto, retorne o estágio atual
-- A confiança (0.0 a 1.0) deve refletir a certeza baseada em evidência textual
 
 ### Responda EXCLUSIVAMENTE em JSON válido com esta estrutura:
 {
@@ -144,14 +95,18 @@ export const analyzeAndSuggestStage = async (params: {
 
   await expirePendingSuggestions(params.leadId);
 
-  const prompt = buildStageSuggestionPrompt({
+  const userText = buildStageSuggestionPrompt({
     messages: params.messages,
     currentStageName: currentStage.name,
     stages,
     criteriaContext: params.criteriaContext,
   });
 
-  const rawText = await callGemini(prompt);
+  const rawText = await generateAnalysisJson(
+    STAGE_SUGGESTION_SYSTEM,
+    userText,
+    aiStageSuggestionJsonSchema,
+  );
   const payload = parseSuggestionPayload(rawText);
 
   const suggestedStage = stages.find((s) => s.slug === payload.suggested_stage);
@@ -173,7 +128,7 @@ export const analyzeAndSuggestStage = async (params: {
       closing_score: payload.closing_score,
       next_best_action: payload.next_best_action,
       risk_flags: payload.risk_flags,
-      model_name: GEMINI_MODELS[0],
+      model_name: getPrimaryLlmModelName(),
       raw_payload: payload,
       status: "pending",
     })

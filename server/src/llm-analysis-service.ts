@@ -1,6 +1,6 @@
 /**
- * Geração LLM no servidor (Gemini Structured Output + fallback OpenAI).
- * Evita chamadas diretas do browser à API Gemini (403 por restrição de chave).
+ * Geração LLM no servidor (OpenAI primário + fallback Gemini).
+ * Evita chamadas diretas do browser às APIs de IA (chaves só no servidor).
  */
 import {
   GEMINI_MODELS,
@@ -25,10 +25,12 @@ const getOpenAIKey = (): string => {
   return key.trim();
 };
 
-const getOpenAIModel = (): string =>
+export const getOpenAIModel = (): string =>
   process.env.OPENAI_MODEL?.trim() ||
   process.env.VITE_OPENAI_MODEL?.trim() ||
   "gpt-4o-mini";
+
+export const getPrimaryLlmModelName = (): string => getOpenAIModel();
 
 const buildOpenAiJsonResponseFormat = (
   responseJsonSchema?: LlmJsonSchema,
@@ -223,23 +225,29 @@ const callOpenAIText = async (
   return typeof content === "string" ? content.trim() : "";
 };
 
-const runWithOpenAiFallback = async (
-  geminiCall: () => Promise<string>,
-  openAiCall: () => Promise<string>,
+const runWithGeminiFallback = async (
+  primaryCall: () => Promise<string>,
+  fallbackCall: () => Promise<string>,
   emptyMessage: string,
 ): Promise<string> => {
   try {
-    const geminiRaw = await geminiCall();
-    if (geminiRaw) return geminiRaw;
+    const primaryRaw = await primaryCall();
+    if (primaryRaw) return primaryRaw;
   } catch (error) {
-    console.warn("[llm-analysis-server] Gemini indisponível; tentando OpenAI.", error);
+    console.warn(
+      "[llm-analysis-server] OpenAI indisponível; tentando Gemini.",
+      error,
+    );
   }
 
-  const openAiRaw = await openAiCall();
-  if (!openAiRaw) {
-    throw new Error(emptyMessage);
+  try {
+    const fallbackRaw = await fallbackCall();
+    if (fallbackRaw) return fallbackRaw;
+  } catch (error) {
+    console.warn("[llm-analysis-server] Gemini fallback falhou.", error);
   }
-  return openAiRaw;
+
+  throw new Error(emptyMessage);
 };
 
 export const generateAnalysisJson = async (
@@ -247,18 +255,18 @@ export const generateAnalysisJson = async (
   userText: string,
   responseJsonSchema?: LlmJsonSchema,
 ): Promise<string> =>
-  runWithOpenAiFallback(
-    () => callGeminiJson(systemInstruction, userText, responseJsonSchema),
+  runWithGeminiFallback(
     () => callOpenAIJson(systemInstruction, userText, responseJsonSchema),
-    "Gemini e OpenAI falharam ao gerar JSON (resposta vazia).",
+    () => callGeminiJson(systemInstruction, userText, responseJsonSchema),
+    "OpenAI e Gemini falharam ao gerar JSON (resposta vazia).",
   );
 
 export const generateAnalysisText = async (
   systemInstruction: string,
   userText: string,
 ): Promise<string> =>
-  runWithOpenAiFallback(
-    () => callGeminiText(systemInstruction, userText),
+  runWithGeminiFallback(
     () => callOpenAIText(systemInstruction, userText),
-    "Gemini e OpenAI falharam ao gerar texto (resposta vazia).",
+    () => callGeminiText(systemInstruction, userText),
+    "OpenAI e Gemini falharam ao gerar texto (resposta vazia).",
   );

@@ -2,7 +2,7 @@
  * Integração com Google Gemini (@google/genai) para análise de conversas,
  * heatmap, coach chat e geração de scripts.
  *
- * Análises (clássica/heatmap/objeções): Gemini primário + OpenAI fallback.
+ * Análises (clássica/heatmap/objeções): OpenAI primário + Gemini fallback via backend.
  * Requer `VITE_GEMINI_API_KEY` e `VITE_OPENAI_API_KEY` no `.env`.
  */
 import {
